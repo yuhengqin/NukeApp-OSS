@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import shlex
 import shutil
+import sys
 import subprocess
 
 
@@ -64,6 +65,11 @@ def sdk_directory(explicit):
     raise SystemExit("Set sdk.dir in local.properties, ANDROID_HOME, or --sdk")
 
 
+def ndk_prebuilt(ndk):
+    host = "darwin-x86_64" if sys.platform == "darwin" else "linux-x86_64"
+    return ndk / "toolchains/llvm/prebuilt" / host
+
+
 def prepare_output(output):
     cache = output / "CMakeCache.txt"
     if cache.is_file():
@@ -80,7 +86,7 @@ def build(args, lock):
     ndk = sdk / "ndk" / toolchain["ndk"]
     cmake = sdk / "cmake" / toolchain["cmake"] / "bin/cmake"
     ninja = cmake.with_name("ninja")
-    readelf = ndk / "toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+    readelf = ndk_prebuilt(ndk) / "bin/llvm-readelf"
     for needed in (ndk / "build/cmake/android.toolchain.cmake", cmake, ninja, readelf):
         if not needed.exists():
             raise SystemExit(f"Missing locked toolchain component: {needed}")
@@ -148,7 +154,8 @@ def export_relink(destination, abi, output, ninja, lock):
         "os.chdir(root)\n"
         "args = json.loads((root / 'link.json').read_text())\n"
         "if len(sys.argv) > 1:\n"
-        f"    toolchain = pathlib.Path(sys.argv[1]) / 'ndk/{lock['toolchain']['ndk']}/toolchains/llvm/prebuilt/linux-x86_64'\n"
+        "    host = 'darwin-x86_64' if sys.platform == 'darwin' else 'linux-x86_64'\n"
+        f"    toolchain = pathlib.Path(sys.argv[1]) / 'ndk/{lock['toolchain']['ndk']}/toolchains/llvm/prebuilt' / host\n"
         "    args[0] = str(toolchain / 'bin/clang++')\n"
         "    args = ['--sysroot=' + str(toolchain / 'sysroot') if item.startswith('--sysroot=') else item for item in args]\n"
         "subprocess.run(args, check=True)\n")

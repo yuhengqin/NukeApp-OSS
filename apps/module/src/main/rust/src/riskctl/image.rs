@@ -181,7 +181,7 @@ pub fn readable(maps: &str, start: u64, end: u64) -> bool {
     true
 }
 
-#[cfg(all(unix, target_pointer_width = "64"))]
+#[cfg(all(unix, not(target_os = "macos"), target_pointer_width = "64"))]
 mod loaded {
     use super::{
         crc32c_update, parse_elf_header, parse_program_headers, readable, ExecSegment, ImageResult,
@@ -392,13 +392,13 @@ mod loaded {
 
 /// Compares the executable code of the loaded library called `file_name` with its file. `maps` is the text of
 /// `/proc/self/maps`, which tells which memory may be read.
-#[cfg(all(unix, target_pointer_width = "64"))]
+#[cfg(all(unix, not(target_os = "macos"), target_pointer_width = "64"))]
 pub fn check_loaded(file_name: &str, maps: Option<&str>) -> ImageResult {
     loaded::check(file_name, maps)
 }
 
-/// Libraries are only inspected on 64-bit Unix systems, which is every supported Android target.
-#[cfg(not(all(unix, target_pointer_width = "64")))]
+/// macOS uses Mach-O and lacks dl_iterate_phdr. All supported Android targets use 64-bit ELF.
+#[cfg(not(all(unix, not(target_os = "macos"), target_pointer_width = "64")))]
 pub fn check_loaded(_file_name: &str, _maps: Option<&str>) -> ImageResult {
     ImageResult::Unavailable
 }

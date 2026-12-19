@@ -531,6 +531,16 @@ fn memory_is_only_read_where_the_map_says_it_is_readable() {
     assert!(!readable("", 0x1000, 0x1100));
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn elf_inspection_is_unavailable_on_macos() {
+    assert_eq!(
+        check_loaded("libSystem.B.dylib", None),
+        ImageResult::Unavailable
+    );
+}
+
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn a_library_that_is_not_loaded_is_reported_as_not_loaded() {
     assert_eq!(

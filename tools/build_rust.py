@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-from build_native import sdk_directory
+from build_native import ndk_prebuilt, sdk_directory
 
 ROOT = Path(__file__).resolve().parents[1]
 # Each crate belongs to one app; it is built for that app's ABIs and its JNI exports are checked against the library
@@ -114,7 +114,7 @@ def main():
         ndk = sdk_directory(args.sdk) / "ndk" / native_lock["toolchain"]["ndk"]
         report = {"rust": VERSION, "ndk": ndk.name, "api": 27, "libraries": {}}
         for crate in crates:
-            build_crate(crate, ndk / "toolchains/llvm/prebuilt/linux-x86_64/bin", report)
+            build_crate(crate, ndk_prebuilt(ndk) / "bin", report)
         (BUILD / "verification.json").write_text(json.dumps(report, indent=2) + "\n")
 
 
