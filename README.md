@@ -1,8 +1,8 @@
 <p align="center"><img src=".github/icon.svg" width="128" alt="NukeApp-OSS"></p>
 
 <p align="center">
-  <a href="https://github.com/dartcv/NukeApp-OSS/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/dartcv/NukeApp-OSS?style=flat-square&logo=github" /></a>
-  <a href="https://github.com/dartcv/NukeApp-OSS/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/dartcv/NukeApp-OSS/ci.yml?branch=dev&style=flat-square&label=CI" /></a>
+  <a href="https://github.com/yuhengqin/NukeApp-OSS/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/yuhengqin/NukeApp-OSS?style=flat-square&logo=github" /></a>
+  <a href="https://github.com/yuhengqin/NukeApp-OSS/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/yuhengqin/NukeApp-OSS/ci.yml?branch=dev&style=flat-square&label=CI" /></a>
   <a href="https://developer.android.com/"><img alt="Android" src="https://img.shields.io/badge/Android-arm64--v8a-3DDC84?style=flat-square&logo=android&logoColor=white" /></a>
 </p>
 
@@ -129,4 +129,4 @@ NukeApp-OSS 站在这些开源项目之上，感谢它们的作者：
 
 ## Star History
 
-[![Star History Chart](https://api.star-history.com/svg?repos=dartcv/NukeApp-OSS&type=Date)](https://star-history.com/#dartcv/NukeApp-OSS&Date)
+[![Star History Chart](https://api.star-history.com/svg?repos=yuhengqin/NukeApp-OSS&type=Date)](https://star-history.com/#yuhengqin/NukeApp-OSS&Date)

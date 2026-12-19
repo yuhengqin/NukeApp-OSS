@@ -72,7 +72,7 @@ import io.github.nuke.oss.ui.home.openInBrowser
 import kotlinx.coroutines.launch
 
 // Where the SDK and its README describe writing and packaging scripts.
-internal const val SCRIPT_DOCS_URL = "https://github.com/dartcv/NukeApp-OSS/tree/dev/sdk/script-sdk"
+internal const val SCRIPT_DOCS_URL = "https://github.com/yuhengqin/NukeApp-OSS/tree/dev/sdk/script-sdk"
 
 private enum class ScriptsTab(
     @StringRes val title: Int,
