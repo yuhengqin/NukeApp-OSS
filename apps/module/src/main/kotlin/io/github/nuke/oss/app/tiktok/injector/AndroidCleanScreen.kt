@@ -20,17 +20,20 @@ import java.lang.ref.WeakReference
 private const val CONSTRAINT = "androidx.constraintlayout.widget.ConstraintLayout"
 
 // Carries the plan out on the main thread. Only weak references to the Views are kept, with the look to bring back.
-internal class AndroidCleanScreen : CleanScreen {
+internal class AndroidCleanScreen(private val alphas: FeedAlphas) : CleanScreen {
     private val activities = ResumedActivity()
     private val main by lazy { Handler(Looper.getMainLooper()) }
-    private class Faded(val view: WeakReference<View>, val alpha: Float)
-    private var faded = emptyList<Faded>()
-    private var gone = emptyList<WeakReference<View>>()
+    private class Hidden(view: View) {
+        val target = WeakReference(view)
+        val original = view.visibility
+    }
+    private var faded = emptyList<Hidden>()
+    private var gone = emptyList<Hidden>()
     private var transparent = false
 
     override fun install(scope: FeatureScope, featureId: String) {
-        activities.install(scope, featureId)
-        scope.own(AutoCloseable { main.post { restoreNow() } })
+        activities.install(scope, featureId, pausedActivity = { restoreNow() })
+        scope.own(AutoCloseable { restore() })
     }
 
     override fun snapshot(): CleanNode? {
@@ -39,21 +42,34 @@ internal class AndroidCleanScreen : CleanScreen {
     }
 
     override fun hide(plan: CleanPlan, keepClickable: Boolean) {
+        val root = activities.get()?.window?.decorView ?: return
         main.post {
+            if (activities.get()?.window?.decorView !== root) return@post
             restoreNow()
             transparent = keepClickable
-            faded = plan.fade.filterIsInstance<View>().map { Faded(WeakReference(it), it.alpha) }
-            gone = plan.gone.filterIsInstance<View>().map { WeakReference(it) }
-            for (entry in faded) entry.view.get()?.let { if (keepClickable) it.alpha = 0f else it.visibility = View.GONE }
-            for (entry in gone) entry.get()?.visibility = View.GONE
+            faded = plan.fade.filterIsInstance<View>().map(::Hidden)
+            gone = plan.gone.filterIsInstance<View>().map(::Hidden)
+            for (entry in faded) entry.target.get()?.let { if (keepClickable) alphas.hide(it, true) else it.visibility = View.GONE }
+            for (entry in gone) entry.target.get()?.visibility = View.GONE
         }
     }
 
-    override fun restore() { main.post { restoreNow() } }
+    override fun restore() {
+        main.post {
+            val changed = gone.isNotEmpty() || faded.isNotEmpty()
+            restoreNow()
+            if (changed) alphas.onControlsRestored?.invoke()
+        }
+    }
 
     private fun restoreNow() {
-        for (entry in faded) entry.view.get()?.let { if (transparent) it.alpha = entry.alpha else it.visibility = View.VISIBLE }
-        for (entry in gone) entry.get()?.visibility = View.VISIBLE
+        fun restoreVisibility(entry: Hidden) {
+            entry.target.get()?.let { if (it.visibility == View.GONE) it.visibility = entry.original }
+        }
+        for (entry in faded) {
+            if (transparent) entry.target.get()?.let { alphas.hide(it, false) } else restoreVisibility(entry)
+        }
+        gone.forEach(::restoreVisibility)
         faded = emptyList()
         gone = emptyList()
     }

@@ -16,15 +16,13 @@ import io.github.nuke.oss.runtime.RuntimeFeature
 
 // The screen in front, for the opacity setting: a snapshot to plan from and the means to set and undo opacities.
 internal interface OpacityScreen {
-    fun install(scope: FeatureScope, featureId: String)
+    fun install(scope: FeatureScope, featureId: String, capTitle: Boolean, refresh: () -> Unit)
     fun snapshot(): CleanNode?
-    // Sets the opacity of the Views, remembering how each looked before the first time it is touched.
-    fun apply(views: List<Any>, alpha: Float)
-    fun restore()
+    fun bind(limits: Map<Any, Float>)
 }
 
-// Makes the bottom, top and right controls of the feed more or less transparent. The host resets some of them when a
-// video starts, so the setting is applied a few times after each video change.
+// Bind controls as the host populates a page. The title setter continues to respect the cap
+// between page changes without walking the view tree on every frame.
 @HookEntry
 internal class ControlOpacity(
     private val events: FeedEvents,
@@ -40,19 +38,22 @@ internal class ControlOpacity(
 
     override fun install(scope: FeatureScope) {
         if (bottom == 1f && top == 1f && right == 1f) return
-        screen.install(scope, ID)
         val timers = scope.own(Timers(scheduler))
-        events.onVideoChanged(scope, ID) {
+        fun refresh() {
             for ((index, delay) in REAPPLY_MS.withIndex()) timers.replace("apply-$index", delay) { sweep() }
         }
+        screen.install(scope, ID, top < 1f, ::refresh)
+        events.onVideoChanged(scope, ID) { refresh() }
     }
 
     private fun sweep() {
         val root = screen.snapshot() ?: return
         val plan = planOpacity(root)
-        if (top != 1f) screen.apply(plan.top, top)
-        if (bottom != 1f) screen.apply(plan.bottom, bottom)
-        if (right != 1f) screen.apply(plan.right, right)
+        screen.bind(buildMap {
+            if (top < 1f) plan.top.forEach { put(it, top) }
+            if (bottom < 1f) plan.bottom.forEach { put(it, bottom) }
+            if (right < 1f) plan.right.forEach { put(it, right) }
+        })
     }
 
     companion object : TikTokFeature {
@@ -64,7 +65,7 @@ internal class ControlOpacity(
         val OPTIONS = listOf(
             NumberOption(BOTTOM, default = 100, min = 1, max = 100),
             NumberOption(TOP, default = 100, min = 1, max = 100),
-            NumberOption(RIGHT, default = 100, min = 1, max = 100),
+            NumberOption(RIGHT, default = 100, min = 0, max = 100),
         )
 
         override fun create(services: TikTokFeatureServices) = with(services) {

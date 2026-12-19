@@ -1,39 +1,107 @@
 package io.github.nuke.oss.app.tiktok.injector
 
+import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.view.View
 import io.github.nuke.oss.app.shared.activity.ResumedActivity
 import io.github.nuke.oss.app.tiktok.feature.screen.OpacityScreen
 import io.github.nuke.oss.app.tiktok.sdk.screen.CleanNode
+import io.github.nuke.oss.hook.api.HookCapability
+import io.github.nuke.oss.hook.api.HookSpec
 import io.github.nuke.oss.runtime.FeatureScope
-import java.lang.ref.WeakReference
+import java.util.WeakHashMap
 
-internal class AndroidOpacityScreen : OpacityScreen {
+// The host request, the opacity cap and clean mode have distinct lifetimes. Neither a capped value
+// nor clean mode's zero is a new host request.
+internal class AlphaState(private var requested: Float) {
+    var limit = 1f
+    var hidden = false
+    private var applied = requested
+
+    fun request(value: Float): Float {
+        requested = value
+        applied = if (hidden) 0f else minOf(requested, limit)
+        return applied
+    }
+
+    fun reconcile(actual: Float): Float = request(if (actual == applied) requested else actual)
+}
+
+// Shared by the two screen adapters of one host. View bindings and writes are main-thread only.
+internal class FeedAlphas : View.OnAttachStateChangeListener {
+    // GONE controls can acquire their first bounds only after clean mode releases them.
+    @Volatile var onControlsRestored: (() -> Unit)? = null
+    private val states = WeakHashMap<View, AlphaState>()
+    private var writing: View? = null
+
+    fun request(view: View, value: Float): Float? =
+        if (view === writing) null else states[view]?.request(value)
+
+    fun bind(limits: Map<View, Float>) {
+        for (view in states.keys.toList()) {
+            if (view !in limits && states[view]?.limit != 1f) update(view) { limit = 1f }
+        }
+        for ((view, cap) in limits) update(view) { limit = cap }
+    }
+
+    fun hide(view: View, hidden: Boolean) {
+        if (hidden || states.containsKey(view)) update(view) { this.hidden = hidden }
+    }
+
+    private fun update(view: View, change: AlphaState.() -> Unit) {
+        val state = states.getOrPut(view) {
+            view.addOnAttachStateChangeListener(this)
+            AlphaState(view.alpha)
+        }
+        state.change()
+        val target = state.reconcile(view.alpha)
+        if (view.alpha != target) {
+            writing = view
+            try { view.alpha = target } finally { writing = null }
+        }
+        if (!state.hidden && state.limit == 1f) {
+            view.removeOnAttachStateChangeListener(this)
+            states.remove(view)
+        }
+    }
+
+    override fun onViewAttachedToWindow(view: View) = Unit
+    override fun onViewDetachedFromWindow(view: View) = update(view) { hidden = false; limit = 1f }
+}
+
+internal class AndroidOpacityScreen(private val loader: ClassLoader, private val alphas: FeedAlphas) : OpacityScreen {
     private val activities = ResumedActivity()
-    private val main by lazy { Handler(Looper.getMainLooper()) }
-    private val originals = ArrayList<Pair<WeakReference<View>, Float>>()
 
-    override fun install(scope: FeatureScope, featureId: String) {
-        activities.install(scope, featureId)
-        scope.own(AutoCloseable { restore() })
+    override fun install(scope: FeatureScope, featureId: String, capTitle: Boolean, refresh: () -> Unit) {
+        activities.install(scope, featureId, resumedActivity = { refresh() }, pausedActivity = { alphas.bind(emptyMap()) })
+        alphas.onControlsRestored = refresh
+        scope.own(AutoCloseable {
+            alphas.onControlsRestored = null
+            Handler(Looper.getMainLooper()).post { if (alphas.onControlsRestored == null) alphas.bind(emptyMap()) }
+        })
+        if (!capTitle) return
+        val title = loader.loadClass("com.ss.android.ugc.aweme.homepage.tab.top.ui.titlebar.MainTitleBarContainer")
+        val setter = title.getDeclaredMethod("setAlpha", Float::class.javaPrimitiveType)
+        scope.hooks.install(setter, HookSpec(
+            id = "TitleAlpha",
+            requiredCapabilities = setOf(HookCapability.ARGUMENT_REWRITE),
+            before = { call ->
+                val view = call.receiver as? View ?: return@HookSpec
+                val value = call.argument(0) as? Float ?: return@HookSpec
+                alphas.request(view, value)?.let { if (it != value) call.setArgument(0, it) }
+            },
+        ))
     }
 
-    override fun snapshot(): CleanNode? = activities.get()?.window?.decorView?.rootView?.let(::snapshotOf)
+    override fun snapshot(): CleanNode? = activities.get()?.window?.decorView?.let(::snapshotOf)
 
-    override fun apply(views: List<Any>, alpha: Float) {
-        main.post {
-            for (view in views.filterIsInstance<View>()) {
-                if (originals.none { it.first.get() === view }) originals += WeakReference(view) to view.alpha
-                view.alpha = alpha
+    override fun bind(limits: Map<Any, Float>) {
+        val bounds = Rect()
+        alphas.bind(buildMap {
+            for ((view, limit) in limits) {
+                if (view is View && view.isAttachedToWindow && view.getGlobalVisibleRect(bounds)) put(view, limit)
             }
-        }
-    }
-
-    override fun restore() {
-        main.post {
-            for ((view, alpha) in originals) view.get()?.alpha = alpha
-            originals.clear()
-        }
+        })
     }
 }

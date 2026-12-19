@@ -517,9 +517,9 @@
     <string name="host_option_opacity_bottom">底部控件（%）</string>
     <string name="host_option_opacity_bottom_description">100 表示不改。</string>
     <string name="host_option_opacity_top">顶部控件（%）</string>
-    <string name="host_option_opacity_top_description">100 表示不改。</string>
+    <string name="host_option_opacity_top_description">限制顶部控件的不透明度，抖音仍可淡出。100 表示不改。</string>
     <string name="host_option_opacity_right">右侧控件（%）</string>
-    <string name="host_option_opacity_right_description">100 表示不改。</string>
+    <string name="host_option_opacity_right_description">0 完全透明，仍占位且可点击。100 表示不改。</string>
     <string name="host_feature_video_controls">隐藏视频主界面控件</string>
     <string name="host_feature_video_controls_description">把所选的控件从视频界面上去掉。</string>
     <string name="host_option_video_controls_hidden">隐藏的控件</string>

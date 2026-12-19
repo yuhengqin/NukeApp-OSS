@@ -46,9 +46,13 @@ internal class CleanMode(
             onPlay = {
                 lastPlay = clock()
                 timers.cancel(RESTORE)
-                if (applies()) timers.replace(HIDE, 0) { hide() }
+                // The first play can precede inflation of the action rail and music cover.
+                for ((index, delay) in BIND_DELAYS.withIndex()) {
+                    timers.replace("$HIDE-$index", delay) { if (applies()) hide(index == 0) }
+                }
             },
             onPause = {
+                for (index in BIND_DELAYS.indices) timers.cancel("$HIDE-$index")
                 timers.replace(RESTORE, SETTLE_MS) {
                     // A pause right after a play is a video change, not the user stopping it.
                     if (clock() - lastPlay >= RESUME_WINDOW_MS) {
@@ -66,10 +70,10 @@ internal class CleanMode(
         return name in PLAYING_SCREENS
     }
 
-    private fun hide() {
+    private fun hide(first: Boolean) {
         val root = screen.snapshot() ?: return
         screen.hide(planCleanScreen(root, rules), keepClickable)
-        if (hideStatusBar) bars.setStatusBarVisible(false)
+        if (first && hideStatusBar) bars.setStatusBarVisible(false)
     }
 
     companion object : TikTokFeature {
@@ -79,6 +83,7 @@ internal class CleanMode(
         const val KEEP_VIDEO_INFO = "keep-video-info"
         const val HIDE_STATUS_BAR = "hide-status-bar"
         const val KEEP_CLICKABLE = "keep-clickable"
+        private val BIND_DELAYS = listOf(0L, 350L, 1500L)
         private const val HIDE = "hide"
         private const val RESTORE = "restore"
         private const val SETTLE_MS = 150L

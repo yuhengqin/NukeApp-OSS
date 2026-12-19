@@ -1,6 +1,7 @@
 package io.github.nuke.oss.app.tiktok
 
 import io.github.nuke.oss.app.tiktok.sdk.feed.FeedEvents
+import io.github.nuke.oss.app.tiktok.injector.AlphaState
 import io.github.nuke.oss.app.tiktok.query.FeedQueries
 import io.github.nuke.oss.app.tiktok.query.OptionQueries
 import io.github.nuke.oss.app.tiktok.sdk.screen.CleanNode.Kind
@@ -126,6 +127,21 @@ class CleanModeTest : HookHarness() {
         assertEquals(listOf(false, false, true), bars.visible)
     }
 
+    @Test fun `late controls are hidden and no pending rebind survives pause`() {
+        screen.root = root()
+        enable(clean(CleanMode.KEEP_CLICKABLE))
+        backend.call(play, Engine())
+        scheduler.advance(100)
+        val rail = node("FeedRightScaleView", Kind.LINEAR)
+        screen.root = root(rail)
+        scheduler.advance(350)
+        assertEquals(listOf(rail.handle), screen.hidden.last().first.fade)
+        backend.call(pause, Engine())
+        scheduler.advance(2000)
+        assertEquals(1, screen.restores)
+        assertEquals(2, screen.hidden.size)
+    }
+
     @Test fun `screens that do not play the feed and a missing screen are left alone`() {
         screen.root = root(node("FeedRightScaleView", Kind.LINEAR))
         foreground.name = "com.ss.android.ugc.aweme.search.SearchResultActivity"
@@ -163,7 +179,7 @@ class CleanModeTest : HookHarness() {
         val plan = planOpacity(root(tabs, title, right, intro, seek, fullEntry, fps))
         assertEquals(listOf(tabs.handle, intro.handle, seek.handle, fullEntry.handle), plan.bottom)
         assertEquals(listOf(title.handle), plan.top)
-        assertEquals(listOf(right.handle, sameStyle.handle, fps.handle), plan.right)
+        assertEquals(listOf(right.handle, fps.handle), plan.right)
     }
 
     @Test fun `the comment panel and what holds it keep their opacity`() {
@@ -174,6 +190,46 @@ class CleanModeTest : HookHarness() {
         val plan = planOpacity(root(holder, right))
         assertEquals(listOf(right.handle), plan.right)
         assertTrue(plan.bottom.isEmpty() && plan.top.isEmpty())
+    }
+
+    @Test fun `each visible path has one cap and sibling rails and covers stay independent`() {
+        val title = node("MainTitleBarContainer").add(node("MainTitleBar").add(node("MainTabStripNew")))
+        val rail = node("FeedRightScaleView").add(node("MeasureOnceRelativeLayout2"))
+        val music = node("FpsControlFrameLayout").add(node("MusicCoverContainerLayout")).add(node("T", Kind.TEXT, text = "听抖音"))
+        val other = node("MusicCoverContainerLayout")
+        val plan = planOpacity(root(title, rail, music, other))
+        assertEquals(listOf(title.handle), plan.top)
+        assertEquals(listOf(rail.handle, music.handle, other.handle), plan.right)
+    }
+
+    @Test fun `the latest host value survives both orders of clean mode and opacity`() {
+        val state = AlphaState(0.7f)
+        state.limit = 0.4f
+        assertEquals(listOf(0.4f, 0.2f, 0f, 0.4f), listOf(1f, 0.2f, 0f, 1f).map(state::request))
+        state.hidden = true
+        assertEquals(0f, state.reconcile(0.4f))
+        assertEquals(0f, state.request(0.65f))
+        state.limit = 1f
+        assertEquals(0f, state.reconcile(0f))
+        state.limit = 0.4f
+        state.hidden = false
+        assertEquals(0.4f, state.reconcile(0f))
+        state.limit = 1f
+        assertEquals(0.65f, state.reconcile(0.4f))
+        state.limit = 0f
+        assertEquals(0f, state.reconcile(0.65f))
+        state.limit = 1f
+        assertEquals(0.3f, state.reconcile(0.3f))
+    }
+
+    @Test fun `only the right controls allow zero`() {
+        val ranges = ControlOpacity.OPTIONS.associate { it.key to it.min }
+        assertEquals(mapOf("bottom" to 1L, "top" to 1L, "right" to 0L), ranges)
+        opacity.root = root(node("FeedRightScaleView", Kind.LINEAR))
+        enable(opacity(right = 0))
+        backend.call(method(Changer::class.java, "change", com.ss.android.ugc.aweme.feed.model.Aweme::class.java, String::class.java), Changer(), com.ss.android.ugc.aweme.feed.model.Aweme("a"), "")
+        scheduler.advance(0)
+        assertEquals(0f, opacity.applied.single().second)
     }
 
     private val opacity = RecordingOpacityScreen()

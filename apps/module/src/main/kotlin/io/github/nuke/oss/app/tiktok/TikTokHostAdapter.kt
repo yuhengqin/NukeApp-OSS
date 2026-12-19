@@ -83,6 +83,7 @@ import io.github.nuke.oss.app.tiktok.injector.AndroidAutoPlayButton
 import io.github.nuke.oss.app.tiktok.injector.AndroidDislikeButton
 import io.github.nuke.oss.app.tiktok.injector.AndroidMessageTimeLabels
 import io.github.nuke.oss.app.tiktok.injector.AndroidOpacityScreen
+import io.github.nuke.oss.app.tiktok.injector.FeedAlphas
 import io.github.nuke.oss.app.tiktok.injector.AndroidProgressLabel
 import io.github.nuke.oss.app.tiktok.injector.AndroidRepeatMarks
 import io.github.nuke.oss.app.tiktok.injector.AndroidFriendPrefixes
@@ -383,13 +384,14 @@ private fun featureServices(
     process: HostProcess = HostProcess.MAIN,
 ): TikTokFeatureServices {
         val moduleStrings = AndroidModuleStrings(environment.event.build, environment.logger)
+        val alphas = FeedAlphas()
         return TikTokFeatureServices(
             resolver, loader, options, environment.logger,
             prompts = prompts,
             systemBars = ::AndroidSystemBars, foreground = ::AndroidForeground, exit = processExit, scheduler = mainThreadScheduler, memory = memory,
             covers = { AndroidCoverDecorator(environment.event.build, environment.logger) },
-            cleanScreen = ::AndroidCleanScreen,
-            opacityScreen = ::AndroidOpacityScreen,
+            cleanScreen = { AndroidCleanScreen(alphas) },
+            opacityScreen = { AndroidOpacityScreen(loader, alphas) },
             messageLabels = ::AndroidMessageTimeLabels,
             chatSwipe = ::AndroidChatSwipe,
             repeatMarks = { AndroidRepeatMarks(moduleStrings) },

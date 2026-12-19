@@ -145,11 +145,11 @@ internal fun planOpacity(root: CleanNode): OpacityPlan {
         when (view.simpleName) {
             "MainBottomTabContainer" -> { bottom += view; top += view }
             "AdHalfWebPageContainer", "AwemeIntroInfoLayout", "MeasureOnceFrameLayout" -> bottom += view
-            "MainTitleBar", "MainTabStripNew" -> top += view
+            "MainTitleBarContainer", "MainTitleBar", "MainTabStripNew" -> top += view
             "FeedRightScaleView", "MusicCoverContainerLayout", "MeasureOnceRelativeLayout2" -> right += view
             "FpsControlFrameLayout" -> view.descendants().filter { it.kind == CleanNode.Kind.TEXT }.forEach { label ->
                 val text = label.text.orEmpty()
-                if (text.contains("同款") || text == "听抖音") { right += label; right += view }
+                if (text.contains("同款") || text == "听抖音") right += view
             }
         }
         if (view.kind == CleanNode.Kind.SEEK_BAR) bottom += view
@@ -157,11 +157,12 @@ internal fun planOpacity(root: CleanNode): OpacityPlan {
     }
     top.removeAll(bottom)
     val comments = commentViews(root)
-    return OpacityPlan(
-        bottom.filter { it !in comments }.map { it.handle },
-        top.filter { it !in comments }.map { it.handle },
-        right.filter { it !in comments }.map { it.handle },
-    )
+    // A child already inherits its parent's alpha. Separate siblings (including a detached music
+    // cover next to the action rail) each need their own cap.
+    fun outermost(region: Set<CleanNode>): List<Any> = region.filter { node ->
+        node !in comments && generateSequence(node.parent) { it.parent }.none { it in region && it !in comments }
+    }.map { it.handle }
+    return OpacityPlan(outermost(bottom), outermost(top), outermost(right))
 }
 
 // The controls the "hide video controls" setting can take off the screen, by the setting's names.

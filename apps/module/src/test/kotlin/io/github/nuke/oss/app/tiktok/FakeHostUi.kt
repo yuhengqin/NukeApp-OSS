@@ -170,10 +170,9 @@ internal class RecordingCleanScreen : io.github.nuke.oss.app.tiktok.sdk.screen.C
 internal class RecordingOpacityScreen : io.github.nuke.oss.app.tiktok.feature.screen.OpacityScreen {
     var root: io.github.nuke.oss.app.tiktok.sdk.screen.CleanNode? = null
     val applied = ArrayList<Pair<List<Any>, Float>>()
-    override fun install(scope: FeatureScope, featureId: String) {}
+    override fun install(scope: FeatureScope, featureId: String, capTitle: Boolean, refresh: () -> Unit) {}
     override fun snapshot() = root
-    override fun apply(views: List<Any>, alpha: Float) { applied += views to alpha }
-    override fun restore() {}
+    override fun bind(limits: Map<Any, Float>) { limits.forEach { (view, alpha) -> applied += listOf(view) to alpha } }
 }
 
 internal class RecordingDislikeButton : io.github.nuke.oss.app.tiktok.feature.feed.DislikeButton {

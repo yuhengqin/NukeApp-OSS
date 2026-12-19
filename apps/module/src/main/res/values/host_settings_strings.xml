@@ -518,9 +518,9 @@
     <string name="host_option_opacity_bottom">Bottom controls (%)</string>
     <string name="host_option_opacity_bottom_description">100 leaves them as they are.</string>
     <string name="host_option_opacity_top">Top controls (%)</string>
-    <string name="host_option_opacity_top_description">100 leaves them as they are.</string>
+    <string name="host_option_opacity_top_description">Caps opacity while allowing the title bar to fade out. 100 leaves it unchanged.</string>
     <string name="host_option_opacity_right">Right controls (%)</string>
-    <string name="host_option_opacity_right_description">100 leaves them as they are.</string>
+    <string name="host_option_opacity_right_description">At 0, controls are invisible but still occupy space and respond to taps. 100 leaves them unchanged.</string>
     <string name="host_feature_video_controls">Hide video controls</string>
     <string name="host_feature_video_controls_description">Takes the chosen controls off the video screen.</string>
     <string name="host_option_video_controls_hidden">Hidden controls</string>
