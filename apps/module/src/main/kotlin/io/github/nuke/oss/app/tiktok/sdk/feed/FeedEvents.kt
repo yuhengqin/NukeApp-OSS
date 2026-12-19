@@ -179,13 +179,18 @@ internal class FeedPager(private val itemId: (Any, Int) -> String?) {
         if (last?.pager?.get() !== view || last.index != index) page = Page(view, index)
     }
 
-    fun next(expected: Page, id: String, visible: (Any) -> Boolean): Boolean {
+    fun matches(expected: Page, id: String, visible: (Any) -> Boolean): Boolean {
         val view = expected.pager.get() ?: return false
         if (page !== expected || !visible(view)) return false
         val index = currentItem.of(view)?.invoke(view) as? Int ?: return false
-        if (index != expected.index || itemId(view, index) != id) return false
+        return index == expected.index && itemId(view, index) == id
+    }
+
+    fun next(expected: Page, id: String, visible: (Any) -> Boolean): Boolean {
+        val view = expected.pager.get() ?: return false
+        if (!matches(expected, id, visible)) return false
         val move = moveTo.get(view.javaClass) ?: return false
-        move.invoke(view, index + 1)
+        move.invoke(view, expected.index + 1)
         return true
     }
 }

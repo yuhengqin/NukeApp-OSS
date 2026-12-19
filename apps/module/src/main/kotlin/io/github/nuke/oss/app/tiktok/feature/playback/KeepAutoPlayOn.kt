@@ -10,6 +10,7 @@ import io.github.nuke.oss.app.shared.reflect.NamedField
 import io.github.nuke.oss.app.shared.reflect.NamedFieldAlias
 import io.github.nuke.oss.app.shared.registry.HookEntry
 import io.github.nuke.oss.app.shared.settings.ChoiceOption
+import io.github.nuke.oss.app.shared.settings.FeatureMemory
 import io.github.nuke.oss.app.shared.settings.NumberOption
 import io.github.nuke.oss.app.shared.settings.OptionValues
 import io.github.nuke.oss.app.shared.settings.ToggleOption
@@ -29,15 +30,22 @@ import java.lang.ref.WeakReference
 import java.lang.reflect.Method
 import java.util.concurrent.atomic.AtomicBoolean
 
-// Floats a draggable autoplay switch over the feed's window. The feed's right-hand bar, which the host has just built,
-// says the feed exists and which window it is in. The switch shows what active reports when it is built and when update
-// is called, and its click calls onClick on the main thread.
-internal interface AutoPlayButton {
+// One switch per Activity or per attached rail. Every instance reflects the same manual choice.
+internal interface AutoPlayButton : AutoCloseable {
+    fun install(scope: FeatureScope, embedded: Boolean)
     fun attach(bar: Any, active: () -> Boolean, onClick: () -> Unit)
     fun update(active: Boolean)
+    fun unavailable()
+}
+
+internal sealed interface SeekAction {
+    data object Start : SeekAction
+    data object Cancel : SeekAction
+    data class Release(val fraction: Double) : SeekAction
 }
 
 internal interface PlaybackPage {
+    fun observeSeek(scope: FeatureScope, loader: ClassLoader, listener: (bar: Any, action: SeekAction) -> Unit)
     fun install(scope: FeatureScope, foreground: (Boolean) -> Unit)
     fun visible(pager: Any): Boolean
 }
@@ -45,7 +53,7 @@ internal interface PlaybackPage {
 // Autoplay, in one of two schemes. Douyin's scheme turns the host's own autoplay on every time its view model is
 // created; the view model exposes the setting as its only no-argument getter of the host's live data type. The module
 // scheme moves the feed on itself: when the panel confirms completion, and after a set time on live rooms and image posts. The
-// optional floating button over the feed turns either scheme off and on again until the process ends.
+// optional button controls either scheme, with persistence only by explicit choice.
 @HookEntry
 internal class KeepAutoPlayOn(
     private val hostClassLoader: ClassLoader,
@@ -53,6 +61,7 @@ internal class KeepAutoPlayOn(
     private val scheduler: TaskScheduler,
     private val button: () -> AutoPlayButton,
     options: OptionValues,
+    private val memory: FeatureMemory,
     private val viewModelName: String = VIEW_MODEL,
     private val liveDataName: String = LIVE_DATA,
     private val rightBarName: String = HideFeedComponents.RIGHT_BAR,
@@ -65,18 +74,20 @@ internal class KeepAutoPlayOn(
         FeedEvents.VIDEO_CHANGED + FeedEvents.PLAYBACK + FeedEvents.PROGRESS + FeedEvents.PANEL_COMPLETION
     } else emptyList()
     private val showButton = options.toggle(BUTTON)
+    private val embedded = options.choice(STYLE) == EMBEDDED
+    private val remember = showButton && options.toggle(REMEMBER)
     private val liveMillis = options.number(LIVE_SECONDS) * 1000
     private val imagesMillis = options.number(IMAGES_SECONDS) * 1000
     private val awemeId = NamedFieldAlias("aid", "aweme_id")
     private val awemeType = NamedFieldAlias("awemeType", "aweme_type")
     private val images = NamedField("images")
-    // The switch the button flips; autoplay starts on, as it does without the button.
+    // An invisible switch must never leave the feature stuck off.
     @Volatile private var switchedOn = true
     @Volatile private var hostSwitch: WeakReference<Any>? = null
     @Volatile private var hostPost: Method? = null
 
     override fun install(scope: FeatureScope) {
-        switchedOn = true
+        switchedOn = !remember || memory.read(ID, ACTIVE)?.toBooleanStrictOrNull() != false
         hostSwitch = null
         hostPost = null
         if (scheme == MODULE) {
@@ -89,12 +100,17 @@ internal class KeepAutoPlayOn(
 
     // The switch only acts while the feature is installed; a button the host keeps after that does nothing.
     private fun installButton(scope: FeatureScope, onToggle: (Boolean) -> Unit) {
-        val ui = button()
+        val ui = scope.own(button())
+        ui.install(scope, embedded)
         val open = AtomicBoolean(true)
         scope.own(AutoCloseable { open.set(false) })
-        val bar = rightBarName.toClass(hostClassLoader)
+        val bar = try {
+            hostClassLoader.loadClass(rightBarName)
+        } catch (_: ClassNotFoundException) {
+            return ui.unavailable()
+        }
         val constructors = bar.resolve().optional(silent = true).constructor { isSynthetic = false }.map { it.self }
-        check(constructors.isNotEmpty()) { "${bar.name} declares no constructor" }
+        if (constructors.isEmpty()) return ui.unavailable()
         constructors.forEachIndexed { index, constructor ->
             constructor.isAccessible = true
             scope.hooks.install(constructor, HookSpec(
@@ -108,6 +124,7 @@ internal class KeepAutoPlayOn(
                                 switchedOn = !switchedOn
                                 onToggle(switchedOn)
                                 ui.update(switchedOn)
+                                if (remember) memory.write(ID, ACTIVE, switchedOn.toString())
                             }
                         }
                     }
@@ -166,12 +183,19 @@ internal class KeepAutoPlayOn(
         var comments = false
         var dwell: Long? = null
         var advanced = false
-        var progressPage: FeedPager.Page? = null
+        class Sample(val page: FeedPager.Page, val position: Long, val duration: Long) {
+            fun atTail() = duration - position <= minOf(duration / 2, SAMPLE_SLACK_MS)
+        }
+        class Drag(val bar: WeakReference<Any>, val sample: Sample)
+        var progress: Sample? = null
+        var drag: Drag? = null
         var generation = 0L
 
         fun invalidate() {
             generation++
-            progressPage = null
+            progress = null
+            drag = null
+            timers.cancel(SEEK)
             timers.cancel(NEXT)
         }
 
@@ -183,7 +207,7 @@ internal class KeepAutoPlayOn(
                 val selected = expected ?: pager.page ?: return@replace
                 if (panelId != null && panelId() != target) return@replace
                 synchronized(lock) {
-                    if (ticket != generation || !switchedOn || comments || advanced || current != target) return@replace
+                    if (ticket != generation || !foreground || !switchedOn || comments || advanced || current != target) return@replace
                     if (dwell == null && (!playing || events.pauseAtEnd)) return@replace
                     // The host can synchronously report a new page inside next().
                     advanced = true
@@ -234,22 +258,52 @@ internal class KeepAutoPlayOn(
                 if (dwell == null) invalidate()
             }
         })
+        // Only a drag on the current pager with identified playback can replace a missing
+        // last progress sample. It never replaces the panel completion or initiates a move.
+        page.observeSeek(scope, hostClassLoader) { source, action ->
+            synchronized(lock) {
+                val started = drag?.takeIf { it.bar.get() === source }
+                val sample = started?.sample ?: progress
+                invalidate()
+                val id = current ?: return@observeSeek
+                if (sample == null || !foreground || comments || !playing || advanced || dwell != null || !switchedOn) return@observeSeek
+                if (!pager.matches(sample.page, id, page::visible)) return@observeSeek
+                val timeout = when (action) {
+                    SeekAction.Start -> {
+                        drag = Drag(WeakReference(source), sample)
+                        DRAG_TIMEOUT_MS
+                    }
+                    is SeekAction.Release -> {
+                        // The thumb may stop just short of max. Accept only a forward seek
+                        // within the existing progress tolerance and the final 1% of the track.
+                        if (started == null || action.fraction !in 0.99..1.0) return@observeSeek
+                        val target = (sample.duration * action.fraction).toLong()
+                        if (target <= sample.position) return@observeSeek
+                        progress = Sample(sample.page, target, sample.duration).takeIf { it.atTail() }
+                        SAMPLE_SLACK_MS
+                    }
+                    SeekAction.Cancel -> return@observeSeek
+                }
+                val ticket = generation
+                timers.replace(SEEK, timeout) { synchronized(lock) { if (ticket == generation) invalidate() } }
+            }
+        }
         events.onProgress(scope, ID) { videoId, position, duration ->
             synchronized(lock) {
-                if (!foreground || dwell != null || advanced || !switchedOn || comments || current != videoId) return@onProgress
+                if (drag != null || !foreground || dwell != null || advanced || !switchedOn || comments || current != videoId) return@onProgress
                 // Progress can veto a stale completion after a seek or loop, but never initiates a move.
                 // Allow one missed final sample at high playback rates.
                 invalidate()
-                if (playing && position in 1..duration && duration - position <= minOf(duration / 2, SAMPLE_SLACK_MS)) {
-                    progressPage = pager.page
+                if (playing && position in 1..duration) {
+                    progress = pager.page?.let { Sample(it, position, duration) }
                 }
             }
         }
         events.onPanelCompletion(scope) { id, panelId ->
             synchronized(lock) {
-                val expected = progressPage ?: return@onPanelCompletion
+                val expected = progress?.takeIf { it.atTail() }?.page ?: return@onPanelCompletion
                 if (id != current || expected !== pager.page || advanced || !playing || comments || !switchedOn) return@onPanelCompletion
-                progressPage = null
+                invalidate()
                 if (!events.pauseAtEnd) scheduleMove(0, expected, panelId)
             }
         }
@@ -267,22 +321,30 @@ internal class KeepAutoPlayOn(
         const val HOST = "host"
         const val MODULE = "module"
         const val BUTTON = "button"
+        const val STYLE = "button-style"
+        const val EMBEDDED = "embedded"
+        const val REMEMBER = "remember"
+        private const val ACTIVE = "active"
         const val LIVE_SECONDS = "live-seconds"
         const val IMAGES_SECONDS = "images-seconds"
         const val VIEW_MODEL = "com.ss.android.ugc.aweme.feed.plato.business.contentconsumption.autoplay.AutoPlayViewModel"
         const val LIVE_DATA = "com.ss.android.ugc.aweme.kiwi.viewmodel.QLiveData"
+        private const val DRAG_TIMEOUT_MS = 15_000L
+        private const val SEEK = "seek"
         private const val NEXT = "next"
         private const val LIVE_TYPE = 101
         private const val SAMPLE_SLACK_MS = 1500L
         val OPTIONS = listOf(
             ChoiceOption(SCHEME, listOf(HOST, MODULE)),
             ToggleOption(BUTTON),
+            ChoiceOption(STYLE, listOf("floating", EMBEDDED)),
+            ToggleOption(REMEMBER),
             NumberOption(LIVE_SECONDS, default = 15, min = 0, max = 3600),
             NumberOption(IMAGES_SECONDS, default = 15, min = 0, max = 3600),
         )
 
         override fun create(services: TikTokFeatureServices) = with(services) {
-            listOf(KeepAutoPlayOn(hostClassLoader, events, scheduler, autoPlayButton, options(ID, OPTIONS)))
+            listOf(KeepAutoPlayOn(hostClassLoader, events, scheduler, autoPlayButton, options(ID, OPTIONS), memory))
         }
     }
 }

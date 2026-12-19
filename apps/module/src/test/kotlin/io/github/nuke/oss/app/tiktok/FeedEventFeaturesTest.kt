@@ -1,5 +1,6 @@
 package io.github.nuke.oss.app.tiktok
 
+import io.github.nuke.oss.app.shared.settings.MemoryFeatureMemory
 import com.ss.android.ugc.aweme.feed.model.Aweme
 import io.github.nuke.oss.R
 import io.github.nuke.oss.app.tiktok.feature.feed.*
@@ -194,6 +195,10 @@ class FeedEventFeaturesTest : HookHarness() {
     )
     private val page = object : PlaybackPage {
         var foreground = true
+        lateinit var seek: (Any, SeekAction) -> Unit
+        override fun observeSeek(scope: io.github.nuke.oss.runtime.FeatureScope, loader: ClassLoader, listener: (Any, SeekAction) -> Unit) {
+            seek = listener
+        }
         lateinit var active: (Boolean) -> Unit
         override fun install(scope: io.github.nuke.oss.runtime.FeatureScope, foreground: (Boolean) -> Unit) {
             active = foreground
@@ -212,7 +217,7 @@ class FeedEventFeaturesTest : HookHarness() {
     private fun module(events: FeedEvents, button: Boolean = true, vararg options: Pair<String, Any>) = KeepAutoPlayOn(
         loader, events, scheduler, { ui },
         values(KeepAutoPlayOn.ID, KeepAutoPlayOn.OPTIONS, "scheme" to KeepAutoPlayOn.MODULE, "button" to button, *options),
-        rightBarName = RightBar::class.java.name, page = page, presenterName = presenter.name,
+        MemoryFeatureMemory(), rightBarName = RightBar::class.java.name, page = page, presenterName = presenter.name,
     )
 
     private val feed by lazy { events(FeedQueries.PLAY_PROGRESS to listOf(progress), *panelQueries) }
@@ -261,6 +266,71 @@ class FeedEventFeaturesTest : HookHarness() {
         tick(37_400, 38_000)
         scheduler.advance(40_000)
         assertTrue(pager.moves.isEmpty())
+        end()
+        scheduler.advance(0)
+        assertEquals(listOf(1), pager.moves)
+    }
+
+    @Test fun `an identified endpoint drag can bridge a missed last sample but cannot trigger autoplay`() {
+        start()
+        tick(89_647, 109_166)
+        page.seek(pager, SeekAction.Start)
+        tick(90_101, 109_166)
+        page.seek(pager, SeekAction.Release(0.9967))
+        scheduler.advance(200)
+        end("b")
+        scheduler.advance(0)
+        assertTrue(pager.moves.isEmpty())
+        end()
+        end()
+        scheduler.advance(0)
+        assertEquals(listOf(1), pager.moves)
+    }
+
+    @Test fun `a stale endpoint or a rewind cannot validate a later completion`() {
+        start()
+        fun reject() {
+            end()
+            scheduler.advance(0)
+            assertTrue(pager.moves.isEmpty())
+        }
+        page.seek(pager, SeekAction.Start)
+        page.seek(pager, SeekAction.Release(0.9967))
+        reject()
+        tick(1000)
+        page.seek(Any(), SeekAction.Start)
+        page.seek(pager, SeekAction.Release(0.9967))
+        reject()
+        tick(29_980)
+        page.seek(pager, SeekAction.Start)
+        page.seek(pager, SeekAction.Release(0.9967))
+        reject()
+        tick(40_000, 600_000)
+        page.seek(pager, SeekAction.Start)
+        page.seek(pager, SeekAction.Release(0.995))
+        reject()
+        tick()
+        page.seek(pager, SeekAction.Start)
+        reject()
+        page.seek(pager, SeekAction.Cancel)
+        reject()
+        tick(1000)
+        page.seek(pager, SeekAction.Start)
+        page.seek(pager, SeekAction.Release(0.9967))
+        scheduler.advance(2000)
+        reject()
+        tick(1000)
+        page.seek(pager, SeekAction.Start)
+        page.seek(pager, SeekAction.Release(0.9967))
+        tick(2800)
+        reject()
+        tick()
+        page.seek(pager, SeekAction.Start)
+        comments(1)
+        comments(0)
+        page.seek(pager, SeekAction.Release(0.9967))
+        reject()
+        tick()
         end()
         scheduler.advance(0)
         assertEquals(listOf(1), pager.moves)

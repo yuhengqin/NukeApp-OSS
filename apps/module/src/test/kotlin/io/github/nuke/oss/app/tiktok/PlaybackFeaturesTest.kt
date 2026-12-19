@@ -1,5 +1,6 @@
 package io.github.nuke.oss.app.tiktok
 
+import io.github.nuke.oss.app.shared.settings.MemoryFeatureMemory
 import io.github.nuke.oss.app.tiktok.feature.general.*
 import io.github.nuke.oss.app.tiktok.feature.playback.*
 import io.github.nuke.oss.app.tiktok.query.OptionQueries
@@ -24,7 +25,7 @@ class PlaybackFeaturesTest : HookHarness() {
     }
 
     private fun autoplay(model: Class<*>) = KeepAutoPlayOn(
-        loader, FeedEvents(resolver(), loader), ManualScheduler(), { RecordingAutoPlayButton() }, values(KeepAutoPlayOn.ID, KeepAutoPlayOn.OPTIONS), model.name, FakeLiveData::class.java.name,
+        loader, FeedEvents(resolver(), loader), ManualScheduler(), { RecordingAutoPlayButton() }, values(KeepAutoPlayOn.ID, KeepAutoPlayOn.OPTIONS), MemoryFeatureMemory(), model.name, FakeLiveData::class.java.name,
     )
 
     @Test fun `autoplay is switched on whenever the view model is created`() {
@@ -45,7 +46,7 @@ class PlaybackFeaturesTest : HookHarness() {
         posted.clear()
         val ui = RecordingAutoPlayButton()
         enable(KeepAutoPlayOn(
-            loader, FeedEvents(resolver(), loader), ManualScheduler(), { ui }, values(KeepAutoPlayOn.ID, KeepAutoPlayOn.OPTIONS, "button" to true),
+            loader, FeedEvents(resolver(), loader), ManualScheduler(), { ui }, values(KeepAutoPlayOn.ID, KeepAutoPlayOn.OPTIONS, "button" to true), MemoryFeatureMemory(),
             AutoPlayModel::class.java.name, FakeLiveData::class.java.name, RightBar::class.java.name,
         ))
         val constructor = AutoPlayModel::class.java.getDeclaredConstructor(String::class.java)
@@ -61,6 +62,58 @@ class PlaybackFeaturesTest : HookHarness() {
         button.onClick()
         assertEquals(listOf<Any?>(true, false, false, true), posted)
         assertEquals(listOf(false, true), ui.updates)
+    }
+
+    @Test fun `only manual changes persist and a hidden or temporary switch starts on`() {
+        val memory = MemoryFeatureMemory()
+        fun installed(ui: RecordingAutoPlayButton, button: Boolean = true, remember: Boolean = true): AutoCloseable {
+            val session = PlaybackFeaturesTest()
+            val feature = KeepAutoPlayOn(
+                loader, FeedEvents(resolver(), loader), ManualScheduler(), { ui },
+                values(KeepAutoPlayOn.ID, KeepAutoPlayOn.OPTIONS, "button" to button, "remember" to remember, "button-style" to "embedded"),
+                memory, AutoPlayModel::class.java.name, FakeLiveData::class.java.name, RightBar::class.java.name,
+            )
+            session.enable(feature)
+            session.backend.call(AutoPlayModel::class.java.getDeclaredConstructor(String::class.java), null, "a")
+            repeat(2) { session.backend.call(RightBar::class.java.getDeclaredConstructor()) }
+            return AutoCloseable { session.disable(feature) }
+        }
+        val first = RecordingAutoPlayButton()
+        val feature = installed(first)
+        assertTrue(first.embedded)
+        assertNull(memory.read(KeepAutoPlayOn.ID, "active"))
+        first.attached.first().onClick()
+        assertTrue(first.attached.none { it.active() })
+        assertEquals("false", memory.read(KeepAutoPlayOn.ID, "active"))
+        feature.close()
+        assertTrue(first.closed)
+        val second = RecordingAutoPlayButton()
+        val restored = installed(second)
+        assertFalse(second.attached.first().active())
+        assertEquals(false, posted.last())
+        restored.close()
+        installed(RecordingAutoPlayButton(), button = false).close()
+        assertEquals(true, posted.last())
+        val temporary = RecordingAutoPlayButton()
+        installed(temporary, remember = false).close()
+        assertTrue(temporary.attached.all { it.active() })
+        assertEquals("false", memory.read(KeepAutoPlayOn.ID, "active"))
+        val third = RecordingAutoPlayButton()
+        installed(third)
+        third.attached.last().onClick()
+        assertEquals("true", memory.read(KeepAutoPlayOn.ID, "active"))
+    }
+
+    @Test fun `an unavailable rail reports the missing button without disabling playback`() {
+        val ui = RecordingAutoPlayButton()
+        enable(KeepAutoPlayOn(
+            loader, FeedEvents(resolver(), loader), ManualScheduler(), { ui },
+            values(KeepAutoPlayOn.ID, KeepAutoPlayOn.OPTIONS, "button" to true, "button-style" to "embedded"),
+            MemoryFeatureMemory(), AutoPlayModel::class.java.name, FakeLiveData::class.java.name, "missing.Rail",
+        ))
+        assertTrue(ui.unavailable)
+        backend.call(AutoPlayModel::class.java.getDeclaredConstructor(String::class.java), null, "a")
+        assertEquals(true, posted.last())
     }
 
     @Test fun `two live data getters make the autoplay setting ambiguous`() {

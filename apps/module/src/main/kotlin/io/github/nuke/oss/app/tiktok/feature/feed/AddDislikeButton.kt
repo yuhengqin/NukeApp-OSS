@@ -49,8 +49,8 @@ internal fun dislikeSlot(placement: DislikePlacement, children: List<List<String
 }
 
 // Puts the button in a right-hand column the host has just built. The button's click calls onClick with the column's
-// Context once the button exists; the column's children appear after its constructor, so the work is retried.
-internal interface DislikeButton {
+// Context once the button exists; the column's children appear after its constructor, so binding waits for layout.
+internal interface DislikeButton : AutoCloseable {
     fun attach(bar: Any, placement: DislikePlacement, onClick: (context: Any) -> Unit)
 }
 
@@ -135,7 +135,7 @@ internal class AddDislikeButton(
         val constructors = bar.resolve().optional(silent = true).constructor { isSynthetic = false }.map { it.self }
         check(constructors.isNotEmpty()) { "${bar.name} declares no constructor" }
         val current = java.util.concurrent.atomic.AtomicReference<WeakReference<Any>?>()
-        val ui = button()
+        val ui = scope.own(button())
         events.onVideoChanged(scope, ID) { aweme -> current.set(WeakReference(aweme)) }
         constructors.forEachIndexed { index, constructor ->
             constructor.isAccessible = true

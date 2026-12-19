@@ -178,6 +178,7 @@ internal class RecordingOpacityScreen : io.github.nuke.oss.app.tiktok.feature.sc
 internal class RecordingDislikeButton : io.github.nuke.oss.app.tiktok.feature.feed.DislikeButton {
     class Attached(val bar: Any, val placement: io.github.nuke.oss.app.tiktok.feature.feed.DislikePlacement, val onClick: (Any) -> Unit)
     val attached = ArrayList<Attached>()
+    override fun close() = Unit
     override fun attach(bar: Any, placement: io.github.nuke.oss.app.tiktok.feature.feed.DislikePlacement, onClick: (context: Any) -> Unit) {
         attached += Attached(bar, placement, onClick)
     }
@@ -187,6 +188,12 @@ internal class RecordingAutoPlayButton : io.github.nuke.oss.app.tiktok.feature.p
     class Attached(val bar: Any, val active: () -> Boolean, val onClick: () -> Unit)
     val attached = ArrayList<Attached>()
     val updates = ArrayList<Boolean>()
+    var embedded = false
+    var unavailable = false
+    var closed = false
+    override fun install(scope: FeatureScope, embedded: Boolean) { this.embedded = embedded }
+    override fun unavailable() { unavailable = true }
+    override fun close() { closed = true }
     override fun attach(bar: Any, active: () -> Boolean, onClick: () -> Unit) {
         attached += Attached(bar, active, onClick)
     }

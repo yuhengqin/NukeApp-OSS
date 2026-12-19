@@ -371,8 +371,15 @@
     <string name="host_option_autoplay_scheme_description">The module advances only in the foreground with comments closed. Pause when playback ends takes priority.</string>
     <string name="host_choice_autoplay_host">Douyin</string>
     <string name="host_choice_autoplay_module">Module</string>
-    <string name="host_option_autoplay_button">Floating switch</string>
-    <string name="host_option_autoplay_button_description">Floats a draggable autoplay button over the video feed. Tap it to turn autoplay off and on again until Douyin restarts.</string>
+    <string name="host_option_autoplay_button">Show autoplay switch</string>
+    <string name="host_option_autoplay_button_description">Tap to turn autoplay off or back on. With the switch hidden, autoplay starts on.</string>
+    <string name="host_option_autoplay_style">Button style</string>
+    <string name="host_option_autoplay_style_description">Drag the floating button to move it. The embedded button follows right-side opacity.</string>
+    <string name="host_autoplay_floating">Floating</string>
+    <string name="host_autoplay_embedded">In the right column</string>
+    <string name="host_option_autoplay_remember">Remember the last switch state</string>
+    <string name="host_option_autoplay_remember_description">Restore your last tap after restart. Off by default, so autoplay starts on.</string>
+    <string name="host_autoplay_unavailable">The embedded autoplay switch is unavailable. Choose the floating style in settings.</string>
     <string name="host_autoplay_on_description">Autoplay on</string>
     <string name="host_autoplay_off_description">Autoplay off</string>
     <string name="host_option_autoplay_live">Live rooms (seconds)</string>

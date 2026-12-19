@@ -370,8 +370,15 @@
     <string name="host_option_autoplay_scheme_description">模块方案仅在前台播放结束时翻页。阅读评论时不翻页，同时开启「播放结束自动暂停」时优先暂停。</string>
     <string name="host_choice_autoplay_host">抖音方案</string>
     <string name="host_choice_autoplay_module">模块方案</string>
-    <string name="host_option_autoplay_button">悬浮开关</string>
-    <string name="host_option_autoplay_button_description">在视频页上方浮出一个可拖动的自动播按钮，点击即可临时关闭或重新打开自动连播，抖音重启后恢复。</string>
+    <string name="host_option_autoplay_button">显示连播按钮</string>
+    <string name="host_option_autoplay_button_description">点击切换自动连播。隐藏按钮时，启动后默认开启连播。</string>
+    <string name="host_option_autoplay_style">按钮样式</string>
+    <string name="host_option_autoplay_style_description">悬浮按钮可拖动。内嵌按钮跟随右栏透明度。</string>
+    <string name="host_autoplay_floating">悬浮</string>
+    <string name="host_autoplay_embedded">右栏内嵌</string>
+    <string name="host_option_autoplay_remember">记住上次开关状态</string>
+    <string name="host_option_autoplay_remember_description">重启后恢复上次手动选择。默认不记忆，每次启动时开启连播。</string>
+    <string name="host_autoplay_unavailable">当前无法在右栏显示连播按钮，可在设置中选择悬浮样式。</string>
     <string name="host_autoplay_on_description">自动播已开启</string>
     <string name="host_autoplay_off_description">自动播已关闭</string>
     <string name="host_option_autoplay_live">直播间连播时长（秒）</string>

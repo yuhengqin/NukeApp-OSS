@@ -18,6 +18,7 @@ import io.github.nuke.oss.app.tiktok.feature.feed.DislikePlacement
 import io.github.nuke.oss.app.tiktok.feature.feed.dislikeSlot
 import io.github.nuke.oss.core.BuildIdentity
 import io.github.nuke.oss.core.Logger
+import java.util.WeakHashMap
 
 // Builds the dislike button from the module's own icon and label and inserts it into the host's right-hand column.
 // The column is a LinearLayout whose children are made after its constructor, so the insert waits until the column
@@ -25,19 +26,37 @@ import io.github.nuke.oss.core.Logger
 internal class AndroidDislikeButton(private val build: BuildIdentity, private val logger: Logger) : DislikeButton {
     private val main by lazy { Handler(Looper.getMainLooper()) }
 
+    private val columns = WeakHashMap<LinearLayout, View.OnLayoutChangeListener>()
+    @Volatile private var closed = false
+
     override fun attach(bar: Any, placement: DislikePlacement, onClick: (context: Any) -> Unit) {
         val column = bar as? LinearLayout ?: return logger.log("feature=${AddDislikeButton.ID} bar_skipped not a LinearLayout")
-        main.post { attempt(column, placement, onClick, ATTEMPTS) }
+        main.post {
+            if (closed || column in columns) return@post
+            // A preloaded column can spend arbitrarily long without measured icons.
+            val listener = View.OnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+                if (view.findViewWithTag<View>(TAG) == null) main.post { attempt(view as LinearLayout, placement, onClick) }
+            }
+            columns[column] = listener
+            column.addOnLayoutChangeListener(listener)
+            attempt(column, placement, onClick)
+        }
     }
 
-    private fun attempt(column: LinearLayout, placement: DislikePlacement, onClick: (Any) -> Unit, left: Int) {
-        if (column.findViewWithTag<View>(TAG) != null) return
-        val icon = if (descendants(column).size > MIN_VIEWS) iconSize(column) else null
-        if (icon == null) {
-            if (left > 0) main.postDelayed({ attempt(column, placement, onClick, left - 1) }, RETRY_MS)
-            else logger.log("feature=${AddDislikeButton.ID} button_skipped column never grew")
-            return
+    override fun close() {
+        closed = true
+        main.post {
+            for ((column, listener) in columns) {
+                column.removeOnLayoutChangeListener(listener)
+                column.findViewWithTag<View>(TAG)?.let { column.removeView(it) }
+            }
+            columns.clear()
         }
+    }
+
+    private fun attempt(column: LinearLayout, placement: DislikePlacement, onClick: (Any) -> Unit) {
+        if (closed || !column.isAttachedToWindow || column.findViewWithTag<View>(TAG) != null) return
+        val icon = iconSize(column) ?: return
         val module = when (val opened = ModulePackage.open(column.context, build)) {
             is ModulePackage.Opened.Ready -> opened.context
             is ModulePackage.Opened.Unavailable -> return logger.log("feature=${AddDislikeButton.ID} button_skipped ${opened.reason}")
@@ -45,7 +64,7 @@ internal class AndroidDislikeButton(private val build: BuildIdentity, private va
         val children = (0 until column.childCount).map { index -> descriptions(column.getChildAt(index)) }
         val slot = dislikeSlot(placement, children)
         val button = build(module, column.context, icon)
-        button.setOnClickListener { onClick(column.context) }
+        button.setOnClickListener { if (!closed) onClick(column.context) }
         if (slot >= 0) column.addView(button, slot) else column.addView(button)
     }
 
@@ -78,6 +97,9 @@ internal class AndroidDislikeButton(private val build: BuildIdentity, private va
         .filterIsInstance<ImageView>()
         .firstOrNull { it.javaClass.simpleName in ICONS && it.width > 0 && it.height > 0 }
         ?.let { it.width to it.height }
+        // Presets can hide every host icon. The embedded switch still anchors this rail.
+        ?: column.findViewWithTag<View>(AndroidAutoPlayButton.TAG)?.takeIf { it.height > 0 }
+            ?.let { (it.height * 3 / 4).let { size -> size to size } }
 
     private fun descriptions(view: View): List<String> =
         descendants(view).mapNotNull { it.contentDescription?.toString() }
@@ -95,9 +117,6 @@ internal class AndroidDislikeButton(private val build: BuildIdentity, private va
     private companion object {
         const val TAG = "nuke-dislike"
         val ICONS = setOf("DiggAnimationView", "FeedCommentImageView", "FeedShareImageView")
-        const val ATTEMPTS = 20
-        const val RETRY_MS = 100L
-        const val MIN_VIEWS = 20
         const val LABEL_SP = 11.7f
         const val LABEL_TOP = 5
         const val MARGIN = 10

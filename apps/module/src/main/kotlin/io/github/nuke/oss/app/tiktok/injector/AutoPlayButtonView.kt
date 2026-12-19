@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.Color
-import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
@@ -16,62 +15,144 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.Toast
 import io.github.nuke.oss.R
 import io.github.nuke.oss.app.shared.activity.ModulePackage
+import io.github.nuke.oss.app.shared.activity.ResumedActivity
 import io.github.nuke.oss.app.tiktok.feature.playback.AutoPlayButton
 import io.github.nuke.oss.app.tiktok.feature.playback.KeepAutoPlayOn
 import io.github.nuke.oss.core.BuildIdentity
 import io.github.nuke.oss.core.Logger
+import io.github.nuke.oss.runtime.FeatureScope
 import java.util.Collections
 import java.util.WeakHashMap
 
-// Floats the autoplay switch over the feed's Activity: one draggable round button added to the Activity's content, so it
-// needs no overlay permission and lives and dies with that window. The host's right-hand bar only says which Activity
-// the feed is in; the button shows while one of those bars is on screen and hides when the user leaves the feed. All
-// View work runs on the main thread.
-internal class AndroidAutoPlayButton(private val build: BuildIdentity, private val logger: Logger) : AutoPlayButton {
-    private val main by lazy { Handler(Looper.getMainLooper()) }
-    private val floating: MutableSet<FloatingSwitch> = Collections.newSetFromMap(WeakHashMap())
-    // Where the user left the switch, as fractions of the free space in the window, so the next window starts there.
+// Main-thread only. A detached column can return with the same instance. Keep the listener
+// on the column, but release its switch and click target until it attaches again.
+internal class AndroidAutoPlayButton(private val build: BuildIdentity, private val logger: Logger) :
+    AutoPlayButton, View.OnAttachStateChangeListener {
+    private val main = Handler(Looper.getMainLooper())
+    private val bars: MutableSet<View> = Collections.newSetFromMap(WeakHashMap())
+    private val switches: MutableSet<SwitchImage> = Collections.newSetFromMap(WeakHashMap())
+    private var embedded = false
+    private var reported = false
+    private var active: () -> Boolean = { false }
+    private var onClick: () -> Unit = {}
+    @Volatile private var closed = false
     private var fromLeft = START_LEFT
     private var fromTop = START_TOP
 
+    override fun install(scope: FeatureScope, embedded: Boolean) {
+        this.embedded = embedded
+        if (!embedded) return
+        val activities = ResumedActivity()
+        activities.install(scope, KeepAutoPlayOn.ID, resumedActivity = { activity ->
+            if (activity.javaClass.simpleName == "MainActivity") main.postDelayed({
+                if (!closed && !reported && activities.get() === activity && switches.isEmpty()) {
+                    reported = true
+                    val opened = ModulePackage.open(activity, build)
+                    if (opened is ModulePackage.Opened.Ready) {
+                        Toast.makeText(activity, opened.context.getString(R.string.host_autoplay_unavailable), Toast.LENGTH_LONG).show()
+                    }
+                    unavailable()
+                }
+            }, 5000L)
+        })
+    }
+
+    override fun unavailable() = logger.log("feature=${KeepAutoPlayOn.ID} button_unavailable embedded=$embedded")
+
     override fun attach(bar: Any, active: () -> Boolean, onClick: () -> Unit) {
-        val view = bar as? View ?: return logger.log("feature=${KeepAutoPlayOn.ID} bar_skipped not a View")
-        main.post { float(view, active, onClick) }
+        val view = bar as? View ?: return unavailable()
+        main.post {
+            if (closed || !bars.add(view)) return@post
+            this.active = active
+            this.onClick = onClick
+            view.addOnAttachStateChangeListener(this)
+            if (view.isAttachedToWindow) onViewAttachedToWindow(view)
+        }
+    }
+
+    override fun onViewAttachedToWindow(bar: View) {
+        // Wait until the host has finished dispatching attach to the column's existing children.
+        main.post {
+            if (closed || !bar.isAttachedToWindow || bar !in bars) return@post
+            val activity = activityOf(bar.context) ?: return@post unavailable()
+            val parent = if (embedded) {
+                (bar as? LinearLayout)?.takeIf { it.orientation == LinearLayout.VERTICAL }
+            } else activity.findViewById<ViewGroup>(android.R.id.content)
+            if (parent == null) return@post unavailable()
+            switches.firstOrNull { it.parent === parent }?.let {
+                it.bars += bar
+                it.show(active())
+                return@post
+            }
+            val opened = ModulePackage.open(activity, build)
+            if (opened !is ModulePackage.Opened.Ready) return@post unavailable()
+            val module = opened.context
+            val view = if (embedded) {
+                val density = activity.resources.displayMetrics.density
+                SwitchImage(activity, module).apply {
+                    layoutParams = LinearLayout.LayoutParams((60 * density).toInt(), (48 * density).toInt()).apply {
+                        gravity = Gravity.END
+                    }
+                    val padding = (10 * density).toInt()
+                    setPadding(padding, padding, padding, padding)
+                }
+            } else FloatingSwitch(activity, module, fromLeft, fromTop) { left, top ->
+                fromLeft = left
+                fromTop = top
+            }
+            view.tag = TAG
+            view.bars += bar
+            view.setOnClickListener { if (!closed) onClick() }
+            view.show(active())
+            switches += view
+            parent.addView(view)
+        }
+    }
+
+    override fun onViewDetachedFromWindow(bar: View) {
+        // Modifying the child list during detach can break the host's traversal.
+        for (view in switches.toList()) if (view.bars.remove(bar) && view.bars.isEmpty()) {
+            view.setOnClickListener(null)
+            switches.remove(view)
+            main.post { (view.parent as? ViewGroup)?.removeView(view) }
+        }
     }
 
     override fun update(active: Boolean) {
-        main.post { floating.forEach { it.show(active) } }
+        main.post { if (!closed) switches.forEach { it.show(active) } }
     }
 
-    private fun float(bar: View, active: () -> Boolean, onClick: () -> Unit) {
-        val activity = activityOf(bar.context) ?: return logger.log("feature=${KeepAutoPlayOn.ID} button_skipped no Activity")
-        val content = activity.findViewById<ViewGroup>(android.R.id.content)
-            ?: return logger.log("feature=${KeepAutoPlayOn.ID} button_skipped no content view")
-        val existing = content.findViewWithTag<FloatingSwitch>(TAG)
-        if (existing != null) {
-            existing.bars += bar
-            return
+    override fun close() {
+        closed = true
+        main.post {
+            bars.forEach { it.removeOnAttachStateChangeListener(this) }
+            bars.clear()
+            switches.toList().forEach {
+                it.setOnClickListener(null)
+                (it.parent as? ViewGroup)?.removeView(it)
+            }
+            switches.clear()
+            onClick = {}
+            active = { false }
         }
-        val module = when (val opened = ModulePackage.open(activity, build)) {
-            is ModulePackage.Opened.Ready -> opened.context
-            is ModulePackage.Opened.Unavailable -> return logger.log("feature=${KeepAutoPlayOn.ID} button_skipped ${opened.reason}")
+    }
+
+    private open class SwitchImage(context: Context, module: Context) : ImageView(context) {
+        val bars: MutableSet<View> = Collections.newSetFromMap(WeakHashMap())
+        private val onText = module.getString(R.string.host_autoplay_on_description)
+        private val offText = module.getString(R.string.host_autoplay_off_description)
+
+        init { setImageDrawable(module.getDrawable(R.drawable.ic_host_autoplay)) }
+
+        fun show(on: Boolean) {
+            isSelected = on
+            imageAlpha = if (on) 255 else 115
+            contentDescription = if (on) onText else offText
         }
-        val view = FloatingSwitch(
-            activity, module.getDrawable(R.drawable.ic_host_autoplay),
-            module.getString(R.string.host_autoplay_on_description), module.getString(R.string.host_autoplay_off_description),
-            fromLeft, fromTop,
-        ) { left, top ->
-            fromLeft = left
-            fromTop = top
-        }
-        view.tag = TAG
-        view.bars += bar
-        view.setOnClickListener { onClick() }
-        view.show(active())
-        floating += view
-        content.addView(view)
     }
 
     private fun activityOf(context: Context): Activity? {
@@ -86,18 +167,16 @@ internal class AndroidAutoPlayButton(private val build: BuildIdentity, private v
     // The round button. A touch that moves past the touch slop drags it within its parent; one that does not is a click.
     private class FloatingSwitch(
         context: Context,
-        icon: Drawable?,
-        private val onText: String,
-        private val offText: String,
+        module: Context,
         private var fromLeft: Float,
         private var fromTop: Float,
         private val moved: (left: Float, top: Float) -> Unit,
-    ) : ImageView(context) {
-        val bars: MutableSet<View> = Collections.newSetFromMap(WeakHashMap())
+    ) : SwitchImage(context, module) {
         private val size = (SIZE_DP * context.resources.displayMetrics.density).toInt()
         private val margin = MARGIN_DP * context.resources.displayMetrics.density
         private val slop = ViewConfiguration.get(context).scaledTouchSlop
-        private var placed = false
+        private var placedWidth = 0
+        private var placedHeight = 0
         private var dragging = false
         private var touchX = 0f
         private var touchY = 0f
@@ -110,7 +189,6 @@ internal class AndroidAutoPlayButton(private val build: BuildIdentity, private v
         }
 
         init {
-            setImageDrawable(icon)
             setPadding(size / 4, size / 4, size / 4, size / 4)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -119,11 +197,6 @@ internal class AndroidAutoPlayButton(private val build: BuildIdentity, private v
             elevation = ELEVATION
             visibility = GONE
             layoutParams = FrameLayout.LayoutParams(size, size, Gravity.TOP or Gravity.START)
-        }
-
-        fun show(on: Boolean) {
-            alpha = if (on) ON_ALPHA else OFF_ALPHA
-            contentDescription = if (on) onText else offText
         }
 
         override fun onAttachedToWindow() {
@@ -139,8 +212,9 @@ internal class AndroidAutoPlayButton(private val build: BuildIdentity, private v
         // The window's size is only known after its first layout, so the first position waits for it.
         private fun place() {
             val box = parent as? View ?: return
-            if (placed || box.width <= 0) return
-            placed = true
+            if (box.width <= 0 || box.height <= 0 || (placedWidth == box.width && placedHeight == box.height)) return
+            placedWidth = box.width
+            placedHeight = box.height
             moveTo(fromLeft * (box.width - size), fromTop * (box.height - size))
         }
 
@@ -190,14 +264,12 @@ internal class AndroidAutoPlayButton(private val build: BuildIdentity, private v
         }
     }
 
-    private companion object {
+    companion object {
         const val TAG = "nuke-autoplay"
-        const val START_LEFT = 1f
-        const val START_TOP = 0.45f
-        const val SIZE_DP = 44
-        const val MARGIN_DP = 8
-        const val ELEVATION = 8f
-        const val ON_ALPHA = 0.9f
-        const val OFF_ALPHA = 0.45f
+        private const val START_LEFT = 1f
+        private const val START_TOP = 0.45f
+        private const val SIZE_DP = 44
+        private const val MARGIN_DP = 8
+        private const val ELEVATION = 8f
     }
 }
