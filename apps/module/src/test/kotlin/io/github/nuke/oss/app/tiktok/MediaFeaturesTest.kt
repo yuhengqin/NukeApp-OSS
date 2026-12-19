@@ -261,7 +261,7 @@ class MediaFeaturesTest : HookHarness() {
             DownloadQueries.COMMENT_WHITE_LIST to method(WhiteList::class.java, "list", Params::class.java),
             DownloadQueries.SAVE_PARAMS to SaveItem::class.java.getDeclaredField("params"),
             DownloadQueries.PARAMS_COMMENT to Params::class.java.getDeclaredField("comment"),
-            DownloadQueries.COMMENT_AUDIO_CONTENT to AudioStruct::class.java.getDeclaredField("content"),
+            *if (audio) arrayOf(DownloadQueries.COMMENT_AUDIO_CONTENT to AudioStruct::class.java.getDeclaredField("content")) else emptyArray(),
         ),
         loader, { files }, prompts, logger, inline,
     )

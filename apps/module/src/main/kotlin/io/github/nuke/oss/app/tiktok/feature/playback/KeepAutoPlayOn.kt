@@ -49,8 +49,10 @@ internal class KeepAutoPlayOn(
     private val rightBarName: String = HideFeedComponents.RIGHT_BAR,
 ) : RuntimeFeature, UsesDexQueries {
     override val id = ID
-    override val dexQueries = FeedEvents.VIDEO_CHANGED + FeedEvents.PAGER + FeedEvents.PLAYBACK + FeedEvents.PROGRESS
     private val scheme = options.choice(SCHEME)
+    override val dexQueries = if (scheme == MODULE) {
+        (FeedEvents.VIDEO_CHANGED + FeedEvents.PAGER + FeedEvents.PLAYBACK + FeedEvents.PROGRESS).distinct()
+    } else emptyList()
     private val showButton = options.toggle(BUTTON)
     private val liveMillis = options.number(LIVE_SECONDS) * 1000
     private val imagesMillis = options.number(IMAGES_SECONDS) * 1000

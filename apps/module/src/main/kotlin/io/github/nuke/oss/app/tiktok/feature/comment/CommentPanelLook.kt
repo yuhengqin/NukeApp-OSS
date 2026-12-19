@@ -52,10 +52,11 @@ internal class CommentPanelLook(
     private val logger: Logger,
 ) : RuntimeFeature, UsesDexQueries {
     override val id = ID
-    override val dexQueries = listOf(CommentQueries.LIST_PAGE) + SharePanelEntries.QUERIES
     private val transparent = options.toggle(TRANSPARENT)
     private val colorText = options.text(TEXT_COLOR)
     private val background = options.toggle(BACKGROUND)
+    override val dexQueries = listOf(CommentQueries.LIST_PAGE) +
+        if (background) SharePanelEntries.QUERIES else emptyList()
 
     override fun install(scope: FeatureScope) {
         val color = colorText.takeIf { it.isNotBlank() }?.let { MessageSendTime.parseColor(it) ?: error("$it is not a #RRGGBB color") }

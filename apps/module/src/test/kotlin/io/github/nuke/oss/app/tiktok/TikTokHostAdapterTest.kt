@@ -52,6 +52,7 @@ class TikTokHostAdapterTest {
     private val prompts = HostPromptsFactory { _, _, _, _ -> RecordingPrompts() }
     private var bugReports: Boolean? = false
     private val diagnostics = MemoryDiagnosticsStore()
+    private val options = MemoryOptionStore()
     private val hooks = DefaultHookService(backend, HookFailureSink {})
     private val manager = FeatureManager("g", hooks, Logger {})
 
@@ -84,7 +85,7 @@ class TikTokHostAdapterTest {
             override val backgroundFile = java.io.File("unused-background")
             override fun read() = UiConfig()
             override fun write(config: UiConfig) = error("Registration never writes the appearance")
-        }, MemoryOptionStore(), io.github.nuke.oss.app.shared.settings.MemoryFeatureMemory(), object : SetupStore {
+        }, options, io.github.nuke.oss.app.shared.settings.MemoryFeatureMemory(), object : SetupStore {
             override fun bugReports() = bugReports
             override fun setBugReports(enabled: Boolean) { bugReports = enabled }
         }, diagnostics, io.github.nuke.oss.app.shared.settings.ModuleConfig(
@@ -173,6 +174,42 @@ class TikTokHostAdapterTest {
         register(services(lookup = { if (it == "TikTokQueries.DOUBLE_DIGG") Result.failure(IllegalStateException("gone")) else Result.success(DexMethod(method).serialize()) }))
         assertEquals(listOf("DisableDoubleTapDigg"), diagnostics.read().map { it.featureId } - SettingsEntry.ID)
         assertEquals(FeatureState.DISABLED, state().state)
+    }
+
+    private fun heldWithMissingQueries(vararg missing: String): Set<String> {
+        register(services(lookup = { name ->
+            if (name in missing) Result.failure(IllegalStateException("gone")) else Result.success(DexMethod(method).serialize())
+        }))
+        return diagnostics.read().filter { it.phase == FailurePhases.DEX_FIND }.mapTo(mutableSetOf()) { it.featureId }
+    }
+
+    @Test fun `missing queries for unused modes do not lock working alternatives`() {
+        options.write("HideFeedComponents", "comment", "true")
+        options.write("CommentDetails", "bookmarks", "false")
+        val held = heldWithMissingQueries(
+            "FeedQueries.PLAY_PROGRESS", "FeedQueries.AWEME_KIND", "OptionQueries.COUNTDOWN_TASK",
+            "FeedQueries.COMPONENT_LIFECYCLE", "ShareQueries.BIND_ROWS", "DownloadQueries.COMMENT_AUDIO_CONTENT",
+        )
+        val independent = setOf(
+            "KeepAutoplayOn", "FilterFeedVideos", "TimedClose", "HideFeedComponents",
+            "CommentDetails", "CommentPanelLook", "SaveCommentEmoji",
+        )
+        assertEquals(emptySet<String>(), held.intersect(independent))
+        assertTrue(held.containsAll(listOf("ShowVideoFields", "CheckSentComments", "SaveCommentAudio")))
+    }
+
+    @Test fun `selecting a mode that requires a missing query still locks the feature`() {
+        options.write("KeepAutoplayOn", "scheme", "module")
+        options.write("FilterFeedVideos", "images", "true")
+        options.write("TimedClose", "scheme", "host")
+        options.write("HideFeedComponents", "components", "like")
+        options.write("CommentPanelLook", "background", "true")
+        val held = heldWithMissingQueries(
+            "FeedQueries.PLAY_PROGRESS", "FeedQueries.AWEME_KIND", "OptionQueries.COUNTDOWN_TASK",
+            "FeedQueries.COMPONENT_LIFECYCLE", "ShareQueries.BIND_ROWS",
+        )
+        val required = setOf("KeepAutoplayOn", "FilterFeedVideos", "TimedClose", "HideFeedComponents", "CommentDetails", "CommentPanelLook")
+        assertEquals(emptySet<String>(), required - held)
     }
 
     @Test fun `a feature with alternative queries is held only when none of them was located`() {

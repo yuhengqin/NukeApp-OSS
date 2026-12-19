@@ -205,8 +205,11 @@ internal class FilterFeedVideos(
     now: () -> Long = System::currentTimeMillis,
 ) : RuntimeFeature, UsesDexQueries {
     override val id = ID
-    override val dexQueries = listOf(FeedQueries.FEED_RESULTS, FeedQueries.AWEME_KIND)
     private val filter = FeedFilter(options, now)
+    override val dexQueries = listOfNotNull(
+        FeedQueries.FEED_RESULTS.takeIf { filter.active },
+        FeedQueries.AWEME_KIND.takeIf { filter.needsKind },
+    )
 
     override fun install(scope: FeatureScope) {
         if (!filter.active) return

@@ -43,8 +43,8 @@ internal class HideFeedComponents(
     private val rightBarName: String = RIGHT_BAR,
 ) : RuntimeFeature, UsesDexQueries {
     override val id = ID
-    override val dexQueries = listOf(FeedQueries.COMPONENT_LIFECYCLE)
     private val names = options.lines(COMPONENTS).toSet()
+    override val dexQueries = if (names.isNotEmpty()) listOf(FeedQueries.COMPONENT_LIFECYCLE) else emptyList()
     private val hideComment = options.toggle(COMMENT)
     private val hideShare = options.toggle(SHARE)
     private val seen = ConcurrentHashMap.newKeySet<String>()

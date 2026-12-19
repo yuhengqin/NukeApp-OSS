@@ -41,9 +41,9 @@ internal class SaveCommentMedia(
     private val logger: Logger,
     private val runner: BackgroundRunner = threadRunner,
 ) : RuntimeFeature, UsesDexQueries {
-    override val dexQueries = listOf(
+    override val dexQueries = listOfNotNull(
         DownloadQueries.SAVE_VISIBLE, DownloadQueries.SAVE_CLICK, DownloadQueries.COMMENT_WHITE_LIST,
-        DownloadQueries.SAVE_PARAMS, DownloadQueries.PARAMS_COMMENT, DownloadQueries.COMMENT_AUDIO_CONTENT,
+        DownloadQueries.SAVE_PARAMS, DownloadQueries.PARAMS_COMMENT, DownloadQueries.COMMENT_AUDIO_CONTENT.takeIf { audio },
     )
     private val audioField = NamedField("commentAudio")
     private val emojiField = NamedField("emoji")
@@ -55,9 +55,10 @@ internal class SaveCommentMedia(
     override fun install(scope: FeatureScope) {
         prompts.install(scope)
         val (visible, click, whiteList) = resolver.methods(hostClassLoader, DownloadQueries.SAVE_VISIBLE, DownloadQueries.SAVE_CLICK, DownloadQueries.COMMENT_WHITE_LIST)
-        val (paramsField, commentField, contentField) = resolver.fields(hostClassLoader, DownloadQueries.SAVE_PARAMS, DownloadQueries.PARAMS_COMMENT, DownloadQueries.COMMENT_AUDIO_CONTENT)
+        val (paramsField, commentField) = resolver.fields(hostClassLoader, DownloadQueries.SAVE_PARAMS, DownloadQueries.PARAMS_COMMENT)
+        val contentField = if (audio) resolver.fields(hostClassLoader, DownloadQueries.COMMENT_AUDIO_CONTENT).single() else null
         listOf(visible, click, whiteList).forEach { it.isAccessible = true }
-        listOf(paramsField, commentField, contentField).forEach { it.isAccessible = true }
+        listOfNotNull(paramsField, commentField, contentField).forEach { it.isAccessible = true }
         val media = files()
         active.set(true)
         scope.own(AutoCloseable { active.set(false) })
@@ -110,8 +111,8 @@ internal class SaveCommentMedia(
     }
 
     // The addresses this kind can save for the comment, best first; empty when it has nothing for this kind.
-    private fun urls(comment: Any, content: java.lang.reflect.Field): List<String> {
-        if (audio) {
+    private fun urls(comment: Any, content: java.lang.reflect.Field?): List<String> {
+        if (content != null) {
             val struct = audioField.of(comment)?.get(comment) ?: return emptyList()
             val json = MiniJson.obj(MiniJson.parse(content.get(struct) as? String ?: return emptyList())) ?: return emptyList()
             val first = MiniJson.obj(MiniJson.array(json["video_list"])?.firstOrNull()) ?: return emptyList()

@@ -73,8 +73,9 @@ internal class CommentDetails(
     private val now: () -> Long = { System.nanoTime() / 1_000_000 },
 ) : RuntimeFeature, UsesDexQueries {
     override val id = ID
-    override val dexQueries = listOf(CommentQueries.LONG_PRESS_PANEL) + SharePanelEntries.QUERIES
     private val bookmarks = options.toggle(BOOKMARKS)
+    override val dexQueries = listOf(CommentQueries.LONG_PRESS_PANEL) +
+        if (bookmarks) SharePanelEntries.QUERIES else emptyList()
     private val fields = listOf("cid", "awemeId", "text", "createTime", "diggCount", "replyCommentTotal", "ipLabel", "status", "user")
         .associateWith(::NamedField)
     private val nickname = NamedField("nickname")

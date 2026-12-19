@@ -50,9 +50,9 @@ internal class TimedClose(
     private val signals: () -> ActivitySignals = ::ActivitySignals,
 ) : RuntimeFeature, UsesDexQueries {
     override val id = ID
-    override val dexQueries = listOf(OptionQueries.COUNTDOWN_TASK)
     private val idleMillis = options.number(MINUTES) * 60_000
     private val scheme = options.choice(SCHEME)
+    override val dexQueries = if (scheme == HOST) listOf(OptionQueries.COUNTDOWN_TASK) else emptyList()
     @Volatile private var countdown: AutoCloseable? = null
 
     override fun install(scope: FeatureScope) {
