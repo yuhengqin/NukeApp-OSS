@@ -44,6 +44,7 @@ import com.adamglin.phosphoricons.regular.MagnifyingGlass
 import com.adamglin.phosphoricons.regular.Trash
 import io.github.nuke.oss.BuildConfig
 import io.github.nuke.oss.R
+import io.github.nuke.oss.app.shared.init.ManualRescan
 import io.github.nuke.oss.app.shared.diagnostics.FailurePhases
 import io.github.nuke.oss.app.shared.diagnostics.FailureRecord
 import io.github.nuke.oss.app.shared.settings.ConfigImportRejected
@@ -169,6 +170,8 @@ private fun phaseLabel(phase: String): String = when (phase) {
 @Composable
 internal fun ModuleDebugPage(
     state: HostSettingsUiState,
+    rescan: ManualRescan?,
+    onRefresh: () -> Unit,
     onBugReports: (Boolean) -> Unit,
     onUnlock: (String) -> Unit,
     onCleanConfig: () -> Unit,
@@ -213,6 +216,7 @@ internal fun ModuleDebugPage(
                         leadingIcon = { NukeIconBadge(PhosphorIcons.Regular.Bug) },
                         onClick = onExportFailures,
                     )
+                    if (rescan != null) RescanRow(rescan, onRefresh, onRestartHost)
                     NukeSettingRow(
                         title = stringResource(R.string.host_debug_clean),
                         subtitle = stringResource(R.string.host_debug_clean_description),
@@ -244,7 +248,10 @@ internal fun ModuleDebugPage(
     }
 
     items.firstOrNull { it.feature.id == selected }?.let { item ->
-        DebugDetailDialog(item, item.detailText(state.safeMode, state.host), onDismiss = { selected = null }) {
+        val history = state.history.filter { it.featureId == item.feature.id }.joinToString("") {
+            "\n\nRecovered: ${formatTime(it.timestamp)} [${it.phase}]\n${it.message ?: it.errorClass}"
+        }
+        DebugDetailDialog(item, item.detailText(state.safeMode, state.host) + history, onDismiss = { selected = null }) {
             onUnlock(item.feature.id)
             selected = null
         }

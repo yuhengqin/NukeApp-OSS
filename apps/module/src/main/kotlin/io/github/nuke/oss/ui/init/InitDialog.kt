@@ -162,7 +162,7 @@ private fun AnalysisDialog(stage: InitStage, onRetry: () -> Unit, onClose: () ->
 }
 
 @Composable
-private fun analysisMessage(stage: InitStage): String = when (stage) {
+internal fun analysisMessage(stage: InitStage): String = when (stage) {
     is InitStage.Analyzing -> when (stage.step) {
         AnalysisStep.LOADING_NATIVE -> stringResource(R.string.init_step_native)
         AnalysisStep.OPENING_DEX -> stringResource(R.string.init_step_environment, 0, stage.total)

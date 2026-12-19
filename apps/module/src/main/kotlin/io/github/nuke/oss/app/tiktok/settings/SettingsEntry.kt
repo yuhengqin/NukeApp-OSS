@@ -13,6 +13,7 @@ import android.os.Bundle
 import com.highcapable.kavaref.KavaRef.Companion.resolve
 import com.highcapable.kavaref.extension.toClass
 import io.github.nuke.oss.R
+import io.github.nuke.oss.app.shared.init.ManualRescan
 import io.github.nuke.oss.app.shared.activity.ModuleActivityHook
 import io.github.nuke.oss.app.shared.activity.ModulePackage
 import io.github.nuke.oss.app.shared.dex.DexResolver
@@ -64,6 +65,7 @@ internal class SettingsEntry(
     private val featureFiles: java.io.File? = null,
     private val pets: PetConsole? = null,
     private val mcp: McpConsole? = null,
+    private val rescan: ManualRescan? = null,
 ) : RuntimeFeature {
     override val id = ID
 
@@ -147,6 +149,7 @@ internal class SettingsEntry(
             featureFiles = featureFiles,
             pets = pets,
             mcp = mcp,
+            rescan = rescan,
         )
         // A debug build is reinstalled under the same version name, so a host process still running the earlier code can
         // find the installed resources renumbered; the row is skipped then rather than failing the host's screen.

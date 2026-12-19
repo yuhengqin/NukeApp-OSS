@@ -46,6 +46,7 @@ import com.adamglin.phosphoricons.regular.ShareNetwork
 import com.adamglin.phosphoricons.regular.ShieldCheck
 import io.github.nuke.oss.R
 import io.github.nuke.oss.BuildConfig
+import io.github.nuke.oss.app.shared.init.ManualRescan
 import io.github.nuke.oss.app.shared.settings.ActivityRecord
 import io.github.nuke.oss.app.shared.integrity.DeviceTrust
 import io.github.nuke.oss.app.shared.settings.HostAccount
@@ -109,6 +110,8 @@ internal fun HostSettingsScreen(
     protocol: ProtocolConsole?,
     pets: PetConsole?,
     mcp: McpConsole?,
+    rescan: ManualRescan?,
+    onRefresh: () -> Unit,
     featureFiles: java.io.File?,
     onUiChange: (UiConfig) -> Unit,
     onBugReports: (Boolean) -> Unit,
@@ -148,7 +151,7 @@ internal fun HostSettingsScreen(
                     key == APPEARANCE && live -> AppearanceDestination(state.ui, onUiChange, onPickBackground, onRemoveBackground, back)
                     key == ABOUT -> AboutDestination(BuildConfig.VERSION_NAME, back)
                     key == SCRIPTS && live -> ScriptsDestination(scripts, back)
-                    key == DEBUG && live -> ModuleDebugPage(state, onBugReports, onUnlock, onCleanConfig, onExportFailures, onRestartHost, back)
+                    key == DEBUG && live -> ModuleDebugPage(state, rescan, onRefresh, onBugReports, onUnlock, onCleanConfig, onExportFailures, onRestartHost, back)
                     category != null -> HomePage(stringResource(category.title), back) {
                         item(key = category.key) {
                             NukeSettingGroup(title = stringResource(category.title)) {

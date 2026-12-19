@@ -90,6 +90,8 @@ class HostSettingsActivity : ComponentActivity() {
                 protocol = settings.protocol,
                 pets = settings.pets,
                 mcp = settings.mcp,
+                rescan = settings.rescan,
+                onRefresh = settings::refresh,
                 featureFiles = settings.featureFiles,
                 onUiChange = settings::setUi,
                 onBugReports = settings::setBugReports,

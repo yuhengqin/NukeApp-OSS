@@ -73,7 +73,7 @@ internal class HostInit(
     // features on, and only when the choices are confirmed, so it never touches a switch the user set later.
     templates: List<FeatureTemplate> = emptyList(),
     private val enable: (featureId: String) -> Unit = {},
-    private val background: (Runnable) -> Unit = { work -> Thread(work, "NukeInit").apply { isDaemon = true }.start() },
+    private val background: (Runnable) -> Unit = ::analysisThread,
 ) : RuntimeFeature {
     private val running = AtomicBoolean()
     private val mutableState = MutableStateFlow(InitState(
@@ -139,21 +139,13 @@ internal class HostInit(
     private fun startAnalysis() {
         if (!running.compareAndSet(false, true)) return
         setStage(STARTING)
-        background(Runnable {
-            try {
-                val analysis = analyze { step, done, total -> setStage(InitStage.Analyzing(step, done, total)) }
-                val failed = analysis.failures.keys
-                logger.log("feature=$id init_analyzed searched=${analysis.searched} failed=${failed.size} " +
-                    failed.take(MAX_LOGGED_FAILURES).joinToString(","))
-                setStage(InitStage.Restarting(analysis.searched, failed.size))
-            } catch (error: Exception) {
-                fail(error)
-            } catch (error: LinkageError) {
-                fail(error)
-            } finally {
-                running.set(false)
-            }
-        })
+        runAnalysis(background, ::fail, { running.set(false) }) {
+            val analysis = analyze { step, done, total -> setStage(InitStage.Analyzing(step, done, total)) }
+            val failed = analysis.failures.keys
+            logger.log("feature=$id init_analyzed searched=${analysis.searched} failed=${failed.size} " +
+                failed.take(MAX_LOGGED_FAILURES).joinToString(","))
+            setStage(InitStage.Restarting(analysis.searched, failed.size))
+        }
     }
 
     private fun fail(error: Throwable) {
@@ -168,3 +160,26 @@ internal class HostInit(
         val STARTING = InitStage.Analyzing(AnalysisStep.LOADING_NATIVE, 0, 0)
     }
 }
+
+// First launch and manual scans share DexKit's worker and error boundary. Only first launch
+// owns setup choices, template writes and automatic restart.
+internal fun analysisThread(work: Runnable) {
+    Thread(work, "NukeInit").apply { isDaemon = true }.start()
+}
+
+internal fun runAnalysis(
+    background: (Runnable) -> Unit,
+    fail: (Throwable) -> Unit,
+    finish: () -> Unit = {},
+    work: () -> Unit,
+) = background(Runnable {
+    try {
+        work()
+    } catch (error: Exception) {
+        fail(error)
+    } catch (error: LinkageError) {
+        fail(error)
+    } finally {
+        finish()
+    }
+})

@@ -47,6 +47,7 @@ internal data class HostSettingsUiState(
     // The last failure of each feature, keyed by feature ID; a feature listed here is locked until it is unlocked.
     val failures: Map<String, FailureRecord> = emptyMap(),
     val safeMode: Boolean = false,
+    val history: List<FailureRecord> = emptyList(),
     // The outcome of the last configuration or failure export, or configuration import, until the dialog that shows it is
     // dismissed.
     val configNotice: ConfigNotice? = null,
@@ -87,7 +88,7 @@ internal class HostSettingsViewModel(private val session: HostSettingsSession?) 
                 session.host, entries, HostSession.LIVE, UiAppearance(session.ui).read(), session.ui.backgroundFile,
                 session.setup.bugReports(), session.account(),
                 session.diagnostics.failures(), session.diagnostics.safeMode(),
-                restartBaseline = restartPending(entries),
+                history = session.diagnostics.history(), restartBaseline = restartPending(entries),
             )
         },
     )
@@ -99,7 +100,10 @@ internal class HostSettingsViewModel(private val session: HostSettingsSession?) 
         val target = session ?: return
         val next = target.account()
         mutableState.update {
-            it.copy(account = it.account.refreshedBy(next), features = target.entries(), failures = target.diagnostics.failures())
+            it.copy(
+                account = it.account.refreshedBy(next), features = target.entries(),
+                failures = target.diagnostics.failures(), history = target.diagnostics.history(),
+            )
         }
     }
 
@@ -113,6 +117,7 @@ internal class HostSettingsViewModel(private val session: HostSettingsSession?) 
     // Resets every preference and record of the module in this host; the caller restarts the host, since running
     // features and this screen still hold the old values.
     fun cleanConfig() {
+        session?.rescan?.cancel()
         session?.config?.clean()
     }
 
@@ -240,6 +245,8 @@ internal class HostSettingsViewModel(private val session: HostSettingsSession?) 
 
     // The host's pet feeding, when it has one.
     val pets: PetConsole? get() = session?.pets
+
+    val rescan get() = session?.rescan
 
     // The host's MCP server, when it has one.
     val mcp: McpConsole? get() = session?.mcp

@@ -1,5 +1,6 @@
 package io.github.nuke.oss.app.shared.settings
 
+import io.github.nuke.oss.app.shared.init.ManualRescan
 import io.github.nuke.oss.app.shared.script.ScriptRuntime
 
 import android.content.Intent
@@ -33,6 +34,7 @@ internal class HostSettingsSession(
     val pets: PetConsole? = null,
     // Null when the host has no MCP server.
     val mcp: McpConsole? = null,
+    val rescan: ManualRescan? = null,
 ) {
     fun environment(version: ModuleVersion): EnvironmentInfo = readEnvironment(version)
     fun account(): HostAccount = readAccount()

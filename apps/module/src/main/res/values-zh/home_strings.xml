@@ -122,4 +122,19 @@
     <string name="home_card_blur_off">卡片直接透出背景</string>
     <string name="home_background_remove">移除背景</string>
     <string name="home_background_failed">无法使用这张图片。请选择本机可读取、体积更小的图片文件。</string>
+    <string name="rescan_title">重新适配（保留配置）</string>
+    <string name="rescan_desc">重新查找全部目标，包括上次未匹配的项目。保留现有配置和故障锁。</string>
+    <string name="rescan_start">开始适配</string>
+    <string name="rescan_ok">适配成功</string>
+    <string name="rescan_partial">部分成功</string>
+    <string name="rescan_none">全部未匹配</string>
+    <string name="rescan_counts">成功 %1$d 项，失败 %2$d 项。重启抖音后生效。</string>
+    <string name="rescan_failed">适配中断（%1$s）。上轮结果已保留，请重试。</string>
+    <string name="rescan_mirror">子进程同步失败，已保留上轮结果。请重试，完成后重启抖音。</string>
+    <string name="rescan_unlock_sync">解锁已保存，子进程同步失败。请重试或重启抖音。</string>
+    <string name="rescan_recover">可解锁</string>
+    <string name="rescan_confirm">解锁「%1$s」？故障摘要将保留在详情中，重启后按原开关生效。</string>
+    <string name="rescan_unlocked">已解锁 %1$d 项，待重启。</string>
+    <string name="rescan_cancelling">正在取消，等待当前查询结束…</string>
+    <string name="rescan_archive_failed">故障摘要保存失败，功能仍锁定，请重试。</string>
 </resources>

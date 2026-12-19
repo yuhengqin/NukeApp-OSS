@@ -37,7 +37,7 @@ data class DexStatus(val total: Int, val located: Int, val failed: Int, val pend
 // object registered twice is rejected. scope identifies the module build and host build the cached descriptors
 // belong to.
 class DexResolver(
-    private val cache: DexCache,
+    private var cache: DexCache,
     private val scope: String,
     private val search: DexSearch,
     private val catalog: Map<String, DexQuery>,
@@ -54,7 +54,8 @@ class DexResolver(
 
     fun nameOf(query: DexQuery): String = requireNotNull(names[query]) { "Dex query is not in the catalog" }
 
-    // The descriptors of the queries, in argument order.
+    // Each call reads one generation. Only publication takes the same lock, never the full manual search.
+    @Synchronized
     fun resolve(queries: List<DexQuery>): List<String> {
         val resolved = HashMap<String, String>()
         val missing = LinkedHashMap<String, DexQuery>()
@@ -82,13 +83,16 @@ class DexResolver(
     }
 
     // The names of the queries with neither a cached descriptor nor a recorded failure, which an analysis would search.
+    @Synchronized
     fun pending(): List<String> = catalog.filter { (name, query) ->
         cache.get(key(name, query)).isNullOrEmpty() && cache.get(failureKey(name, query)) == null
     }.keys.toList()
 
+    @Synchronized
     fun status() = DexStatus(catalog.size, cachedEntries().size, failures().size, pending().size)
 
     // The queries the analysis could not locate in this scope, by name, with the reason it recorded.
+    @Synchronized
     fun failures(): Map<String, String> = catalog.mapNotNull { (name, query) ->
         cache.get(failureKey(name, query))?.let { name to it }
     }.toMap()
@@ -98,10 +102,11 @@ class DexResolver(
     fun analyze(onProgress: (step: AnalysisStep, done: Int, total: Int) -> Unit): DexAnalysis {
         val pending = pending().associateWith { catalog.getValue(it) }
         val failures = LinkedHashMap<String, String>()
-        var done = 0
+        val seen = HashSet<String>()
         if (pending.isNotEmpty()) {
             search.search(pending, { step -> onProgress(step, 0, pending.size) }) { name, outcome ->
                 val query = pending.getValue(name)
+                check(seen.add(name)) { "Duplicate Dex outcome: $name" }
                 val descriptor = outcome.getOrNull()
                 if (descriptor.isNullOrEmpty()) {
                     val reason = (outcome.exceptionOrNull()?.toString() ?: "no descriptor").take(MAX_REASON)
@@ -110,18 +115,53 @@ class DexResolver(
                 } else {
                     cache.put(key(name, query), descriptor)
                 }
-                onProgress(AnalysisStep.SEARCHING, ++done, pending.size)
+                onProgress(AnalysisStep.SEARCHING, seen.size, pending.size)
             }
-            check(done == pending.size) { "Dex search reported $done of ${pending.size} queries" }
+            check(seen.size == pending.size) { "Dex search reported ${seen.size} of ${pending.size} queries" }
         }
         return DexAnalysis(pending.size, failures)
     }
 
     // The cached descriptor of every query that has one, by cache key. A process that must not search or write takes
     // these over and reads them through a cache of its own.
+    @Synchronized
     fun cachedEntries(): Map<String, String> = catalog.mapNotNull { (name, query) ->
         cache.get(key(name, query))?.takeIf { it.isNotEmpty() }?.let { key(name, query) to it }
     }.toMap()
+
+    // The mirror is also the durable cache after a manual scan. Both processes switch at the same
+    // rename. The original FastKV cache remains available for the first launch and older installations.
+    @Synchronized
+    internal fun outcomes(): Map<String, String> = cachedEntries() + failures().mapKeys { (name, _) ->
+        failureKey(name, catalog.getValue(name))
+    }
+
+    internal fun complete(entries: Map<String, String>): Boolean =
+        entries.size == catalog.size && catalog.all { (name, query) ->
+            !entries[key(name, query)].isNullOrEmpty() xor !entries[failureKey(name, query)].isNullOrEmpty()
+        }
+
+    @Synchronized
+    internal fun adopt(entries: Map<String, String>) {
+        require(complete(entries)) { "Incomplete Dex results" }
+        cache = object : DexCache {
+            override fun get(key: String) = entries[key]
+            override fun put(key: String, descriptor: String) = error("Published Dex results are immutable")
+        }
+    }
+
+    internal fun rescan(
+        progress: (AnalysisStep, Int, Int) -> Unit,
+    ): Pair<Map<String, String>, DexAnalysis> {
+        val staged = LinkedHashMap<String, String>()
+        val fresh = DexResolver(object : DexCache {
+            override fun get(key: String) = staged[key]
+            override fun put(key: String, descriptor: String) { staged[key] = descriptor }
+        }, scope, search, catalog)
+        val analysis = fresh.analyze(progress)
+        check(complete(staged)) { "Incomplete Dex scan" }
+        return staged to analysis
+    }
 
     private fun key(name: String, query: DexQuery) = "$scope|$name|v${query.version}"
     private fun failureKey(name: String, query: DexQuery) = "${key(name, query)}|failed"

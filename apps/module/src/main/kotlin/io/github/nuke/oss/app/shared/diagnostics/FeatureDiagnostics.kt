@@ -1,5 +1,6 @@
 package io.github.nuke.oss.app.shared.diagnostics
 
+import io.github.nuke.oss.app.shared.data.MiniJson
 import io.github.nuke.oss.app.shared.dex.DexQueryUnavailable
 import io.github.nuke.oss.core.Logger
 import io.github.nuke.oss.runtime.FailurePhase
@@ -20,16 +21,24 @@ internal data class FailureRecord(
     val stackTrace: String,
     val timestamp: Long,
 ) {
-    // One stored string per record: the fields joined by NUL, which is removed from the text first.
-    fun encode(): String = listOf(phase, errorClass, message ?: NO_MESSAGE, stackTrace, timestamp.toString())
-        .joinToString(SEPARATOR) { it.replace(SEPARATOR, "") }
+    // FastKV rejects literal NUL bytes when reopening a string and can discard the entire
+    // preferences file. Escape field contents, including control characters, in one JSON array.
+    fun encode(): String = MiniJson.write(listOf(phase, errorClass, message, stackTrace, timestamp))
 
     companion object {
         private const val SEPARATOR = "\u0000"
         private const val NO_MESSAGE = "\u0001"
 
-        // A stored value that does not read back is dropped rather than shown half parsed.
         fun decode(featureId: String, stored: String): FailureRecord? {
+            if (stored.startsWith("[")) {
+                val fields = MiniJson.array(MiniJson.parse(stored)) ?: return null
+                if (fields.size != 5 || (fields[2] != null && fields[2] !is String)) return null
+                return FailureRecord(
+                    featureId, fields[0] as? String ?: return null, fields[1] as? String ?: return null,
+                    fields[2] as? String, fields[3] as? String ?: return null, fields[4] as? Long ?: return null,
+                )
+            }
+            // Legacy records already decoded by the store still hold a lock.
             val fields = stored.split(SEPARATOR)
             if (fields.size != 5) return null
             val time = fields[4].toLongOrNull() ?: return null
@@ -77,6 +86,9 @@ internal fun diagnosticsWorker(): Executor =
 // The host's private storage for diagnostics: the failure records, and safe mode, under which no feature is installed
 // at start except the settings entry and the init, as NukeApp's security mode keeps only its core hooks.
 internal interface DiagnosticsStore : FailureStore {
+    // Keep the summary outside failure.* so it cannot lock the feature again.
+    fun archive(record: FailureRecord): Boolean
+    fun history(): List<FailureRecord>
     fun safeMode(): Boolean
     fun setSafeMode(enabled: Boolean)
 }

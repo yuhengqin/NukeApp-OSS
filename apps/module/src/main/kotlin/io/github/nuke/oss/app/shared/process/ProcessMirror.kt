@@ -8,7 +8,7 @@ import java.io.IOException
 // processes, so a child never opens it: the main process leaves this one file, written whole and moved into place, and
 // a child only reads it once when it starts. scope is the module and host build it belongs to; a file of another scope
 // reads as absent. switches holds every feature's switch, locked the features held off after a failure, and dex the
-// located Dex descriptors by cache key.
+// Dex outcomes by cache key, including recorded lookup failures.
 internal data class MirrorState(
     val scope: String,
     val switches: Map<String, Boolean>,
@@ -21,6 +21,7 @@ internal class ProcessMirror(private val file: File) {
     // Written by the main process only. A failure to write is reported to the caller, which logs it: the children then
     // keep what the previous launch left, or nothing.
     @Throws(IOException::class)
+    @Synchronized
     fun write(state: MirrorState) {
         val text = MiniJson.write(linkedMapOf(
             "scope" to state.scope,
@@ -31,21 +32,27 @@ internal class ProcessMirror(private val file: File) {
         ))
         file.parentFile?.mkdirs()
         val temporary = File(file.parentFile, file.name + ".tmp")
-        temporary.writeText(text)
-        if (!temporary.renameTo(file)) {
-            temporary.delete()
-            throw IOException("Cannot replace ${file.name}")
+        try {
+            temporary.outputStream().use { output ->
+                output.write(text.toByteArray())
+                output.fd.sync()
+            }
+            if (!temporary.renameTo(file)) throw IOException("Cannot replace ${file.name}")
+        } finally {
+            if (temporary.isFile) temporary.delete()
         }
     }
 
     // Changes one switch in the current file. Without a file for this scope there is nothing to change yet.
     @Throws(IOException::class)
+    @Synchronized
     fun updateSwitch(scope: String, featureId: String, enabled: Boolean) {
         val current = read(scope) ?: return
         write(current.copy(switches = current.switches + (featureId to enabled)))
     }
 
     // A child that finds no file installs nothing, which is right until the main process writes a fresh one.
+    @Synchronized
     fun delete() {
         file.delete()
         File(file.parentFile, file.name + ".tmp").delete()

@@ -124,4 +124,19 @@
     <string name="home_background_failed">Could not use that image. Choose a smaller image file that this device can read.</string>
     <string name="home_language_english" translatable="false">English</string>
     <string name="home_language_chinese" translatable="false">简体中文</string>
+    <string name="rescan_title">Rescan (keep settings)</string>
+    <string name="rescan_desc">Check all targets again, including past failures. Settings and failure locks are kept.</string>
+    <string name="rescan_start">Start scan</string>
+    <string name="rescan_ok">Scan complete</string>
+    <string name="rescan_partial">Partial success</string>
+    <string name="rescan_none">No targets found</string>
+    <string name="rescan_counts">%1$d found, %2$d failed. Restart the host to apply.</string>
+    <string name="rescan_failed">Scan interrupted (%1$s). Previous results are intact. Retry the scan.</string>
+    <string name="rescan_mirror">Could not sync child processes. Previous results are intact. Retry and restart the host.</string>
+    <string name="rescan_unlock_sync">Unlock saved locally. Child processes are out of sync. Retry or restart the host.</string>
+    <string name="rescan_recover">Ready to unlock</string>
+    <string name="rescan_confirm">Unlock %1$s? A failure summary will remain in the details. Restart to apply.</string>
+    <string name="rescan_unlocked">Unlocked %1$d. Restart required.</string>
+    <string name="rescan_cancelling">Cancelling after the current lookup…</string>
+    <string name="rescan_archive_failed">Could not save the summary. The feature stays locked. Please retry.</string>
 </resources>

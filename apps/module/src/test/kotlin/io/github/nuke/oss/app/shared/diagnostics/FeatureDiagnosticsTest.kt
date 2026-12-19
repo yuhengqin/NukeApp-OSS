@@ -5,6 +5,7 @@ import io.github.nuke.oss.core.Logger
 import io.github.nuke.oss.runtime.FailurePhase
 import io.github.nuke.oss.script.ScriptException
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -28,7 +29,10 @@ class FeatureDiagnosticsTest {
 
     @Test fun `a separator inside the text cannot split a record`() {
         val record = FailureRecord("f", FailurePhases.INSTALL, "E", "a\u0000b", "trace", 7)
-        assertEquals(record.copy(message = "ab"), FailureRecord.decode("f", record.encode()))
+        assertFalse(record.encode().contains('\u0000'))
+        assertEquals(record, FailureRecord.decode("f", record.encode()))
+        assertEquals(record.copy(message = "ab"), FailureRecord.decode("f", "install\u0000E\u0000ab\u0000trace\u00007"))
+        assertNull(FailureRecord.decode("f", "[1,2,null,4,5]"))
         assertNull(FailureRecord.decode("f", "garbage"))
         assertNull(FailureRecord.decode("f", "a\u0000b\u0000c\u0000d\u0000not-a-time"))
     }

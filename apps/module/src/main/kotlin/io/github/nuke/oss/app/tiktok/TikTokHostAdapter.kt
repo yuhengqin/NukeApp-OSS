@@ -1,6 +1,8 @@
 package io.github.nuke.oss.app.tiktok
 
 import io.fastkv.FastKV
+import io.github.nuke.oss.app.shared.init.ManualRescan
+import io.github.nuke.oss.app.shared.settings.load
 import io.github.nuke.oss.app.shared.activity.AndroidForeground
 import io.github.nuke.oss.app.shared.activity.HostPrompts
 import io.github.nuke.oss.app.shared.activity.HostPromptsFactory
@@ -63,6 +65,7 @@ import io.github.nuke.oss.app.shared.settings.UiConfig
 import io.github.nuke.oss.app.shared.settings.UiConfigStore
 import io.github.nuke.oss.app.shared.settings.UiConfigValues
 import io.github.nuke.oss.app.shared.settings.ValuesUiConfigStore
+import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeatureServices
 import io.github.nuke.oss.app.tiktok.protocol.PacketHost
 import io.github.nuke.oss.app.tiktok.feature.chat.streak.AutoStreak
@@ -162,12 +165,13 @@ class TikTokHostAdapter internal constructor(
         // Every @HookEntry of this package, from the generated registry. Only the first migrated feature defaults to
         // on; the rest, new and unverified on a real
         // host, start off as well.
-        val services = featureServices(
-            environment, loader, host.resolver, optionRegistry::values, host.memory, host.streakDirectory,
+        fun servicesFor(values: (String, List<Option>) -> OptionValues) = featureServices(
+            environment, loader, host.resolver, values, host.memory, host.streakDirectory,
             { id -> prompts.create(id, environment.event.build, environment.logger) { UiAppearance(host.ui).read() } },
         )
+        val services = servicesFor(optionRegistry::values)
         val features = generatedHookEntries.filter { HostProcess.MAIN in it.processes }
-            .flatMap { entry -> entry.create(services).map { Built(it, entry.enabledByDefault, entry.processes) } }
+            .flatMap { entry -> entry.create(services).map { Built(it, entry.enabledByDefault, entry) } }
         val pending = host.resolver.pending()
         if (pending.isNotEmpty()) {
             // A new host or module build: like NukeCore, install nothing this launch and let the init ask its choices,
@@ -214,9 +218,19 @@ class TikTokHostAdapter internal constructor(
         val protocol = features.map { it.feature }.filterIsInstance<ProtocolConsole>().singleOrNull()
         val pets = features.map { it.feature }.filterIsInstance<PetConsole>().singleOrNull()
         val mcp = features.map { it.feature }.filterIsInstance<McpConsole>().singleOrNull()
+        val rescan = ManualRescan(host.resolver, host.diagnostics, requirements = { ids ->
+            // Recreate only the affected declarations with saved options. No hooks are installed.
+            val saved = servicesFor(host.options::load)
+            features.filter { it.feature.id in ids }.map { it.entry }.distinct()
+                .flatMap { it.create(saved) }.mapNotNull { feature ->
+                    (feature as? UsesDexQueries)?.let { feature.id to it }
+                }.toMap()
+        }, publish = { entries, locks ->
+            publishMirror(host, features, host.diagnostics.safeMode(), locks, entries)
+        })
         manager.register(SettingsEntry(
             controller, host.ui, host.setup, host.diagnostics, host.config, host.resolver, loader, environment.event.build, collector,
-            environment.logger, scripts, activity, protocol, File(paths.dataDir, FEATURE_FILES), pets, mcp,
+            environment.logger, scripts, activity, protocol, File(paths.dataDir, FEATURE_FILES), pets, mcp, rescan,
         ))
         manager.setEnabled(SettingsEntry.ID, true)
     }
@@ -264,7 +278,7 @@ class TikTokHostAdapter internal constructor(
         }
     }
 
-    private data class Built(val feature: RuntimeFeature, val default: Boolean, val processes: Set<HostProcess>)
+    private data class Built(val feature: RuntimeFeature, val default: Boolean, val entry: TikTokFeature)
 
     // A feature that cannot work without a query the analysis did not locate is recorded as a Dex failure and held off
     // now, switched on or not, so the settings list shows it failed before anyone turns it on. Unlocking it on the debug
@@ -289,19 +303,21 @@ class TikTokHostAdapter internal constructor(
     }
 
     // What the child processes read: the switches of the features that run in them, the held-off features, safe mode and
-    // the located Dex descriptors. Only after the Dex analysis, so a child never sees a half-analysed build.
+    // the complete Dex results. Only after the Dex analysis, so a child never sees a half-analysed build.
     private fun writeMirror(environment: HostEnvironment, host: TikTokServices, features: List<Built>, safeMode: Boolean, locked: Set<String>) {
-        val shared = features.filter { it.processes != HostProcess.MAIN_ONLY }
-        if (shared.isEmpty()) return
-        val state = MirrorState(
-            host.scope, shared.associate { it.feature.id to host.switches.read(it.feature.id, it.default) }, safeMode, locked,
-            host.resolver.cachedEntries(),
-        )
         try {
-            host.mirror.write(state)
+            publishMirror(host, features, safeMode, locked, host.resolver.outcomes())
         } catch (error: java.io.IOException) {
             environment.logger.log("process_mirror_failed ${error.javaClass.simpleName}")
         }
+    }
+
+    private fun publishMirror(
+        host: TikTokServices, features: List<Built>, safeMode: Boolean, locked: Set<String>, outcomes: Map<String, String>,
+    ) = synchronized(host.mirror) {
+        val shared = features.filter { it.entry.processes != HostProcess.MAIN_ONLY }
+        val switches = shared.associate { it.feature.id to host.switches.read(it.feature.id, it.default) }
+        host.mirror.write(MirrorState(host.scope, switches, safeMode, locked, outcomes))
     }
 
     // A child process of the host: no settings screen, no init and no store of its own. It installs the features that
@@ -436,6 +452,7 @@ private fun hostServices(paths: HostPaths, buildId: String): TikTokServices {
     val mirror = ProcessMirror(File(directory, TikTokHostAdapter.MIRROR_FILE))
     val dexCache = FastKvDexCache(directory, scope)
     val resolver = DexResolver(dexCache, scope, DexKitSearch(paths.apkPath), generatedDexQueries)
+    mirror.read(scope)?.dex?.takeIf(resolver::complete)?.let(resolver::adopt)
     val store = FastKV.Builder(directory.path, "feature-state").build()
     val background = File(directory, "home-background")
     // An absent switch takes the feature's default; the settings entry writes explicit values.
@@ -484,7 +501,19 @@ private fun hostServices(paths: HostPaths, buildId: String): TikTokServices {
             val id = key.removePrefix(FAILURE_PREFIX).takeIf { key.startsWith(FAILURE_PREFIX) } ?: return@mapNotNull null
             (value as? String)?.let { FailureRecord.decode(id, it) }
         }.sortedByDescending { it.timestamp }
+        override fun archive(record: FailureRecord): Boolean {
+            val key = "$HISTORY_PREFIX${record.timestamp}.${record.featureId}"
+            val summary = record.encode()
+            store.putString(key, summary)
+            return store.getString(key, null) == summary
+        }
+        override fun history(): List<FailureRecord> = store.all.mapNotNull { (key, value) ->
+            if (!key.startsWith(HISTORY_PREFIX) || value !is String) return@mapNotNull null
+            FailureRecord.decode(key.removePrefix(HISTORY_PREFIX).substringAfter('.'), value)
+        }.sortedByDescending { it.timestamp }
+        @Synchronized
         override fun write(record: FailureRecord) { store.putString(FAILURE_PREFIX + record.featureId, record.encode()) }
+        @Synchronized
         override fun clear(featureId: String) { store.remove(FAILURE_PREFIX + featureId) }
         override fun safeMode() = store.getBoolean(SAFE_MODE_KEY, false)
         override fun setSafeMode(enabled: Boolean) { store.putBoolean(SAFE_MODE_KEY, enabled) }
@@ -544,4 +573,5 @@ private val UI_PREFERENCES = mapOf(
 
 private const val BUG_REPORTS_KEY = "setup.bug_reports"
 private const val SAFE_MODE_KEY = "setup.safe_mode"
+private const val HISTORY_PREFIX = "recovered."
 private const val FAILURE_PREFIX = "failure."
