@@ -63,7 +63,10 @@ class ModuleActivityHookTest {
         override fun newActivity(loader: ClassLoader, className: String, intent: Any?): Any = wrapperActivity
     }
 
-    class OuterInstrumentation : WrappingInstrumentation()
+    // A different overload must neither be hooked nor hide the inherited three-argument override.
+    class OuterInstrumentation : WrappingInstrumentation() {
+        fun newActivity(className: String): String = className
+    }
 
     private val wrapperMethod = WrappingInstrumentation::class.java.getDeclaredMethod(
         "newActivity", ClassLoader::class.java, String::class.java, Any::class.java,

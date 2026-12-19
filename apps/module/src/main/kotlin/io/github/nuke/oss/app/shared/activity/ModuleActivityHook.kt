@@ -34,10 +34,14 @@ internal class ModuleActivityHook(
     fun cover(instrumentation: Any) {
         var type: Class<*>? = instrumentation.javaClass
         while (type != null && type != newActivity.declaringClass) {
-            type.resolve().optional(silent = true).firstMethodOrNull {
-                name = newActivity.name
-                parameters(*newActivity.parameterTypes)
-            }?.let { hook(it.self) }
+            // On Android 13, enumerating all methods of FactInstrumentation fails because
+            // an unrelated overload mentions ComponentCaller. ART can resolve this signature alone.
+            val override = try {
+                type.getDeclaredMethod(newActivity.name, *newActivity.parameterTypes)
+            } catch (_: NoSuchMethodException) {
+                null // This wrapper inherits newActivity from the next class in the chain.
+            }
+            if (override != null) hook(override)
             type = type.superclass
         }
     }

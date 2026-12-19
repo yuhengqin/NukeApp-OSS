@@ -85,10 +85,9 @@ internal class SettingsEntry(
         ))
         val contacts = DouyinContacts.open(resolver, hostClassLoader, logger, ID)
         val layout = SettingsLayout(hostClassLoader)
-        val newActivity = Instrumentation::class.resolve().firstMethod {
-            name = "newActivity"
-            parameters(ClassLoader::class, String::class, Intent::class)
-        }.self
+        val newActivity = Instrumentation::class.java.getDeclaredMethod(
+            "newActivity", ClassLoader::class.java, String::class.java, Intent::class.java,
+        )
         val activityHook = ModuleActivityHook(newActivity, ::createSettingsActivity, logger, ID).also { it.install(scope) }
         for (activity in activities) {
             val fields = layout.fieldsOf(activity)
