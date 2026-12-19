@@ -5,6 +5,7 @@ import io.github.nuke.oss.app.shared.activity.AndroidForeground
 import io.github.nuke.oss.app.shared.activity.HostPrompts
 import io.github.nuke.oss.app.shared.activity.HostPromptsFactory
 import io.github.nuke.oss.app.shared.activity.AndroidSystemBars
+import io.github.nuke.oss.app.shared.activity.WindowBars
 import io.github.nuke.oss.app.shared.activity.mainThreadScheduler
 import io.github.nuke.oss.app.shared.activity.processExit
 import io.github.nuke.oss.app.shared.dex.DexKitSearch
@@ -385,10 +386,11 @@ private fun featureServices(
 ): TikTokFeatureServices {
         val moduleStrings = AndroidModuleStrings(environment.event.build, environment.logger)
         val alphas = FeedAlphas()
+        val bars = WindowBars()
         return TikTokFeatureServices(
             resolver, loader, options, environment.logger,
             prompts = prompts,
-            systemBars = ::AndroidSystemBars, foreground = ::AndroidForeground, exit = processExit, scheduler = mainThreadScheduler, memory = memory,
+            systemBars = { AndroidSystemBars(bars) }, foreground = ::AndroidForeground, exit = processExit, scheduler = mainThreadScheduler, memory = memory,
             covers = { AndroidCoverDecorator(environment.event.build, environment.logger) },
             cleanScreen = { AndroidCleanScreen(alphas) },
             opacityScreen = { AndroidOpacityScreen(loader, alphas) },
