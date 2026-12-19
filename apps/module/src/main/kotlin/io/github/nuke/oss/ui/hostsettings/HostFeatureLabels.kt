@@ -176,6 +176,7 @@ internal val featureLabels = mapOf(
 internal class OptionLabel(val title: Int, val description: Int? = null, val choices: Map<String, Int> = emptyMap())
 
 internal val optionLabels = mapOf<String, OptionLabel>(
+    "PromptKeywords/words" to OptionLabel(R.string.host_prompt_keywords, R.string.host_prompt_hint),
     "HideHomeBottomTabs/hidden" to OptionLabel(
         R.string.host_option_hidden_tabs, R.string.host_option_hidden_tabs_description,
         mapOf(

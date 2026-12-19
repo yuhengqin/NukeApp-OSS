@@ -23,6 +23,8 @@ internal class HostSettingsController(
         for (feature in configurable) require(features.any { it.id == feature.featureId }) { "Options for unknown feature ${feature.featureId}" }
     }
 
+    val promptKeywords = optionStore?.let(::PromptKeywords)
+
     fun entries(): List<HostFeature> {
         val states = snapshot().associateBy { it.id }
         return features.map { feature ->

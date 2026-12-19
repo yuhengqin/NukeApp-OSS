@@ -85,6 +85,7 @@ class HostSettingsActivity : ComponentActivity() {
                 onQueryChange = { query = it },
                 onToggle = settings::setEnabled,
                 onOptions = settings::setOptions,
+                onKeywords = settings::setKeywords,
                 loadContacts = settings::contacts,
                 loadActivity = settings::activity,
                 protocol = settings.protocol,

@@ -881,4 +881,8 @@
     <string name="host_option_auto_spark_claim_hour">小时</string>
     <string name="host_option_auto_spark_claim_hour_description">每天的领取时间，按手机当前时区。</string>
     <string name="host_option_auto_spark_claim_minute">分钟</string>
+    <string name="host_prompt_keywords">提示框关键词</string>
+    <string name="host_prompt_pending">待适配。目前仅保存关键词，不会自动拦截提示。</string>
+    <string name="host_prompt_hint">每行一词，自动去除首尾空白、空行和重复项。清空后不匹配。目前仅保存关键词，不会自动拦截提示。</string>
+    <string name="host_prompt_single">单字容易误匹配，建议改用更完整的词。</string>
 </resources>

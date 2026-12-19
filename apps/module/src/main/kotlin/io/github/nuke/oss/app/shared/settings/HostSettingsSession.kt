@@ -36,6 +36,7 @@ internal class HostSettingsSession(
     val mcp: McpConsole? = null,
     val rescan: ManualRescan? = null,
 ) {
+    val promptKeywords get() = controller.promptKeywords
     fun environment(version: ModuleVersion): EnvironmentInfo = readEnvironment(version)
     fun account(): HostAccount = readAccount()
     fun entries(): List<HostFeature> = controller.entries()

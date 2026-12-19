@@ -47,6 +47,7 @@ internal data class HostSettingsUiState(
     // The last failure of each feature, keyed by feature ID; a feature listed here is locked until it is unlocked.
     val failures: Map<String, FailureRecord> = emptyMap(),
     val safeMode: Boolean = false,
+    val keywords: List<String> = emptyList(),
     val history: List<FailureRecord> = emptyList(),
     // The outcome of the last configuration or failure export, or configuration import, until the dialog that shows it is
     // dismissed.
@@ -88,6 +89,7 @@ internal class HostSettingsViewModel(private val session: HostSettingsSession?) 
                 session.host, entries, HostSession.LIVE, UiAppearance(session.ui).read(), session.ui.backgroundFile,
                 session.setup.bugReports(), session.account(),
                 session.diagnostics.failures(), session.diagnostics.safeMode(),
+                keywords = session.promptKeywords?.read().orEmpty(),
                 history = session.diagnostics.history(), restartBaseline = restartPending(entries),
             )
         },
@@ -103,6 +105,7 @@ internal class HostSettingsViewModel(private val session: HostSettingsSession?) 
             it.copy(
                 account = it.account.refreshedBy(next), features = target.entries(),
                 failures = target.diagnostics.failures(), history = target.diagnostics.history(),
+                keywords = target.promptKeywords?.read().orEmpty(),
             )
         }
     }
@@ -185,7 +188,7 @@ internal class HostSettingsViewModel(private val session: HostSettingsSession?) 
         mutableState.update {
             it.copy(
                 configNotice = notice, features = target.entries(), ui = UiAppearance(target.ui).read(),
-                bugReports = target.setup.bugReports(),
+                bugReports = target.setup.bugReports(), keywords = target.promptKeywords?.read().orEmpty(),
             )
         }
     }
@@ -197,6 +200,12 @@ internal class HostSettingsViewModel(private val session: HostSettingsSession?) 
         val target = session ?: return
         target.diagnostics.setSafeMode(enabled)
         mutableState.update { it.copy(safeMode = enabled) }
+    }
+
+    fun setKeywords(lines: List<String>) {
+        val keywords = session?.promptKeywords ?: return
+        keywords.save(lines)
+        mutableState.update { it.copy(keywords = keywords.read()) }
     }
 
     fun setEnabled(featureId: String, enabled: Boolean) {

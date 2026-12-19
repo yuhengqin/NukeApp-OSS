@@ -882,4 +882,8 @@
     <string name="host_option_auto_spark_claim_hour">Hour</string>
     <string name="host_option_auto_spark_claim_hour_description">The daily claim time, in this phone\'s time zone.</string>
     <string name="host_option_auto_spark_claim_minute">Minute</string>
+    <string name="host_prompt_keywords">Prompt keywords</string>
+    <string name="host_prompt_pending">Awaiting verification. Keywords are saved without blocking any prompts.</string>
+    <string name="host_prompt_hint">One keyword per line. Blank lines and duplicates are removed. Clear the list to disable matching. No prompt types are enabled yet.</string>
+    <string name="host_prompt_single">A single character may match unrelated prompts. Use a longer phrase.</string>
 </resources>

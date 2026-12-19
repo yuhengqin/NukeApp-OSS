@@ -55,6 +55,7 @@ import io.github.nuke.oss.app.shared.settings.McpConsole
 import io.github.nuke.oss.app.shared.settings.ProtocolConsole
 import io.github.nuke.oss.app.shared.settings.HostContactList
 import io.github.nuke.oss.app.shared.settings.HostFeature
+import io.github.nuke.oss.app.shared.settings.PromptKeywords
 import io.github.nuke.oss.app.shared.settings.UiConfig
 import io.github.nuke.oss.designsystem.NukeDivider
 import io.github.nuke.oss.designsystem.NukeEmptyState
@@ -105,6 +106,7 @@ internal fun HostSettingsScreen(
     onQueryChange: (String) -> Unit,
     onToggle: (String, Boolean) -> Unit,
     onOptions: (String, Map<String, Any>) -> Unit,
+    onKeywords: (List<String>) -> Unit,
     loadContacts: suspend () -> HostContactList,
     loadActivity: suspend (String) -> List<ActivityRecord>,
     protocol: ProtocolConsole?,
@@ -143,7 +145,7 @@ internal fun HostSettingsScreen(
             ui = state.ui,
             backgroundFile = state.backgroundFile,
             home = { open ->
-                Home(state, query, onQueryChange, onToggle, openOptions, onSafeMode, onExportConfig, onImportConfig, onRestartHost, close, open)
+                Home(state, query, onQueryChange, onToggle, openOptions, onKeywords, onSafeMode, onExportConfig, onImportConfig, onRestartHost, close, open)
             },
             destination = { key, back ->
                 val category = FeatureCategory.entries.firstOrNull { it.key == key }
@@ -155,6 +157,10 @@ internal fun HostSettingsScreen(
                     category != null -> HomePage(stringResource(category.title), back) {
                         item(key = category.key) {
                             NukeSettingGroup(title = stringResource(category.title)) {
+                                if (category == FeatureCategory.SYSTEM && live) {
+                                    KeywordRow(state.keywords, onKeywords)
+                                    NukeDivider()
+                                }
                                 val features = state.features.filter { categoryOf(it.id) == category }
                                 features.forEachIndexed { index, feature ->
                                     if (index > 0) NukeDivider()
@@ -251,6 +257,7 @@ private fun Home(
     onQueryChange: (String) -> Unit,
     onToggle: (String, Boolean) -> Unit,
     onOpenOptions: (String) -> Unit,
+    onKeywords: (List<String>) -> Unit,
     onSafeMode: (Boolean) -> Unit,
     onExportConfig: () -> Unit,
     onImportConfig: () -> Unit,
@@ -269,10 +276,12 @@ private fun Home(
         val texts = listOf(feature.id) + label?.let { listOf(stringResource(it.title), stringResource(it.description)) }.orEmpty()
         texts.any { it.contains(needle, ignoreCase = true) }
     }
+    val keywordMatch = live && searching && stringResource(R.string.host_prompt_keywords).contains(needle, ignoreCase = true)
     val sections = CategorySection.entries.mapNotNull { section ->
         val tiles = FeatureCategory.entries.filter { it.section == section }.mapNotNull { category ->
             val count = state.features.count { categoryOf(it.id) == category }
-            if (count == 0) null else HomeTile(stringResource(category.title), category.icon, category.key, count.toString())
+            val total = if (category == FeatureCategory.SYSTEM && live) count + 1 else count
+            if (total == 0) null else HomeTile(stringResource(category.title), category.icon, category.key, total.toString())
         }
         if (tiles.isEmpty()) null else Triple(section.name, stringResource(section.title), tiles)
     }
@@ -302,12 +311,13 @@ private fun Home(
         }
         if (searching) {
             item(key = "results") {
-                if (matches.isEmpty()) {
+                if (matches.isEmpty() && !keywordMatch) {
                     NukeEmptyState(stringResource(R.string.home_search_empty_title), stringResource(R.string.manager_search_empty, needle))
                 } else {
                     NukeSettingGroup(title = stringResource(R.string.home_search_results)) {
+                        if (keywordMatch) KeywordRow(state.keywords, onKeywords)
                         matches.forEachIndexed { index, feature ->
-                            if (index > 0) NukeDivider()
+                            if (index > 0 || keywordMatch) NukeDivider()
                             FeatureRow(feature, enabled = live, locked = state.isLocked(feature), onToggle = { onToggle(feature.id, it) }) {
                                 onOpenOptions(feature.id)
                             }
@@ -441,6 +451,23 @@ private fun UnavailableGroup() {
             subtitle = stringResource(R.string.host_settings_invalid_description),
             trailingContent = { StatusDot(NukeTheme.colors.danger, true) },
         )
+    }
+}
+
+@Composable
+private fun KeywordRow(keywords: List<String>, onSave: (List<String>) -> Unit) {
+    var editing by rememberSaveable { mutableStateOf(false) }
+    NukeSettingRow(
+        title = stringResource(R.string.host_prompt_keywords),
+        subtitle = stringResource(R.string.host_prompt_pending),
+        trailingContent = { NukeNavChevron(true) },
+        onClick = { editing = true },
+    )
+    if (editing) {
+        LinesEditor(PromptKeywords.ID, PromptKeywords.option, keywords, { editing = false }) {
+            onSave(it)
+            editing = false
+        }
     }
 }
 

@@ -29,6 +29,7 @@ import io.github.nuke.oss.app.shared.settings.FriendsOption
 import io.github.nuke.oss.app.shared.settings.HostContactList
 import io.github.nuke.oss.app.shared.settings.HostFeature
 import io.github.nuke.oss.app.shared.settings.LinesOption
+import io.github.nuke.oss.app.shared.settings.PromptKeywords
 import io.github.nuke.oss.app.shared.settings.MultiOption
 import io.github.nuke.oss.app.shared.settings.NumberOption
 import io.github.nuke.oss.app.shared.settings.Option
@@ -238,12 +239,16 @@ private fun TextEditor(featureId: String, option: TextOption, initial: String, o
 }
 
 @Composable
-private fun LinesEditor(featureId: String, option: LinesOption, initial: List<String>, onDismiss: () -> Unit, onSave: (List<String>) -> Unit) {
+internal fun LinesEditor(featureId: String, option: LinesOption, initial: List<String>, onDismiss: () -> Unit, onSave: (List<String>) -> Unit) {
     var text by remember(option) { mutableStateOf(initial.joinToString("\n")) }
-    val lines = text.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
+    val keywords = featureId == PromptKeywords.ID
+    val lines = if (keywords) PromptKeywords.normalize(listOf(text)) else text.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
     OptionsDialog(optionTitle(featureId, option), onDismiss, { onSave(lines) }, saveEnabled = lines != initial, hint = null) {
         OptionsBodyText(optionLabel(featureId, option.key)?.description?.let { stringResource(it) }
             ?: stringResource(R.string.host_option_lines_hint))
+        if (keywords && PromptKeywords.hasSingleCharacter(lines)) {
+            OptionsBodyText(stringResource(R.string.host_prompt_single), warning = true)
+        }
         NukeTextField(value = text, onValueChange = { text = it }, singleLine = false, minLines = 4, maxLines = 10)
     }
 }
