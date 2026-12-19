@@ -5,6 +5,7 @@ import com.highcapable.kavaref.extension.toClass
 import io.github.nuke.oss.app.shared.dex.DexResolver
 import io.github.nuke.oss.app.shared.dex.UsesDexQueries
 import io.github.nuke.oss.app.shared.dex.methods
+import io.github.nuke.oss.app.shared.reflect.ClassCache
 import io.github.nuke.oss.app.shared.reflect.NamedCall
 import io.github.nuke.oss.app.shared.reflect.NamedField
 import io.github.nuke.oss.app.shared.registry.HookEntry
@@ -142,7 +143,7 @@ internal class SetVideoQuality(
         return null
     }
 
-    private val publicFieldCache = object : ClassValue<List<java.lang.reflect.Field>>() {
+    private val publicFieldCache = object : ClassCache<List<java.lang.reflect.Field>>() {
         override fun computeValue(type: Class<*>) = type.fields.filter { !Modifier.isStatic(it.modifiers) && !it.type.isPrimitive }
             .onEach { it.isAccessible = true }
     }
