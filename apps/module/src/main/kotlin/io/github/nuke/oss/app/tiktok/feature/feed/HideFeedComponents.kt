@@ -16,9 +16,7 @@ import io.github.nuke.oss.app.shared.settings.ToggleOption
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeatureServices
 import io.github.nuke.oss.app.tiktok.query.FeedQueries
-import io.github.nuke.oss.app.tiktok.sdk.screen.CleanPlan
-import io.github.nuke.oss.app.tiktok.sdk.screen.CleanScreen
-import io.github.nuke.oss.app.tiktok.sdk.screen.planRightButtons
+import io.github.nuke.oss.app.tiktok.injector.AndroidRightButtons
 import io.github.nuke.oss.core.Logger
 import io.github.nuke.oss.hook.api.CallOutcome
 import io.github.nuke.oss.hook.api.HookCapability
@@ -27,30 +25,38 @@ import io.github.nuke.oss.runtime.FeatureScope
 import io.github.nuke.oss.runtime.RuntimeFeature
 import java.util.concurrent.ConcurrentHashMap
 
-// Keeps chosen components out of the feed. The feed is built from a set of components the host passes along in its
-// component data actions and lifecycle step; the chosen names are removed from that set before it is used. The comment
-// and share buttons are not part of the set, so they are hidden as Views after the right-edge bar is built. Names are the
-// host's own enum names; each one seen is written to the module log once, so the list can be filled in from it.
+internal interface RightButtons : AutoCloseable {
+    fun attach(bar: Any, comment: Boolean, share: Boolean)
+}
+
+// Flux names remove complete actions including counts. Comment and share need a separate
+// view binding on this host. Keep their old option keys and the custom component list.
 @HookEntry
 internal class HideFeedComponents(
     private val resolver: DexResolver,
     private val hostClassLoader: ClassLoader,
     options: OptionValues,
-    private val screen: CleanScreen,
+    private val buttons: () -> RightButtons,
     private val scheduler: TaskScheduler,
     private val logger: Logger,
     private val actionNames: List<String> = ACTIONS,
     private val rightBarName: String = RIGHT_BAR,
 ) : RuntimeFeature, UsesDexQueries {
     override val id = ID
-    private val names = options.lines(COMPONENTS).toSet()
+    private val presets = PRESETS.filterKeys { options.toggle(it) }.values.toSet()
+    private val names = options.lines(COMPONENTS).toSet() + presets
     override val dexQueries = if (names.isNotEmpty()) listOf(FeedQueries.COMPONENT_LIFECYCLE) else emptyList()
     private val hideComment = options.toggle(COMMENT)
     private val hideShare = options.toggle(SHARE)
     private val seen = ConcurrentHashMap.newKeySet<String>()
 
     override fun install(scope: FeatureScope) {
-        if (names.isNotEmpty()) installComponentSets(scope)
+        if (names.isNotEmpty()) {
+            installComponentSets(scope)
+            if (presets.isNotEmpty()) scope.own(Timers(scheduler)).after(DIAGNOSTIC_MS) {
+                for (name in presets - seen) logger.log("feature=$ID component_not_seen name=$name")
+            }
+        }
         if (hideComment || hideShare) installRightButtons(scope)
     }
 
@@ -100,15 +106,13 @@ internal class HideFeedComponents(
         val components = set as? MutableSet<*> ?: return
         for (component in components.toList()) {
             val name = component?.toString() ?: continue
-            if (seen.size < MAX_LOGGED && seen.add(name)) logger.log("feature=$ID component_seen name=$name chosen=${name in names}")
+            if ((seen.size < MAX_LOGGED || name in presets) && seen.add(name)) logger.log("feature=$ID component_seen name=$name chosen=${name in names}")
             if (name in names && name !in KEPT) components.remove(component)
         }
     }
 
-    // The bar is built before its children exist, so the buttons are looked for again for a few seconds.
     private fun installRightButtons(scope: FeatureScope) {
-        screen.install(scope, ID)
-        val timers = scope.own(Timers(scheduler))
+        val ui = scope.own(buttons())
         val bar = rightBarName.toClass(hostClassLoader)
         val constructors = bar.resolve().optional(silent = true).constructor { isSynthetic = false }.map { it.self }
         check(constructors.isNotEmpty()) { "${bar.name} declares no constructor" }
@@ -118,16 +122,10 @@ internal class HideFeedComponents(
                 id = "RightBar$index",
                 requiredCapabilities = setOf(HookCapability.CONSTRUCTOR_OBSERVE_AFTER),
                 after = { call ->
-                    if (call.outcome is CallOutcome.Returned) for ((step, delay) in RETRY_MS.withIndex()) timers.replace("buttons-$step", delay) { sweep() }
+                    if (call.outcome is CallOutcome.Returned) call.receiver?.let { ui.attach(it, hideComment, hideShare) }
                 },
             ))
         }
-    }
-
-    private fun sweep() {
-        val root = screen.snapshot() ?: return
-        val views = planRightButtons(root, hideComment, hideShare)
-        if (views.isNotEmpty()) screen.hide(CleanPlan(emptyList(), views), keepClickable = false)
     }
 
     companion object : TikTokFeature {
@@ -137,7 +135,8 @@ internal class HideFeedComponents(
         const val SHARE = "share"
         const val RIGHT_BAR = "com.ss.android.ugc.aweme.feed.ui.FeedRightScaleView"
         private const val MAX_LOGGED = 128
-        private val RETRY_MS = listOf(300L, 800L, 1500L, 3000L)
+        private const val DIAGNOSTIC_MS = 10_000L
+        private val PRESETS = mapOf("like" to "digg", "favorite" to "collect", "music" to "music_cover")
         // The comment and share entries are never removed from the set: they are left to the View step.
         private val KEPT = setOf("comment", "share")
         val ACTIONS = listOf(
@@ -146,10 +145,10 @@ internal class HideFeedComponents(
             "com.ss.android.ugc.aweme.flux.core.data.FluxComponentDataAction\$BindComponentsData",
             "com.ss.android.ugc.aweme.flux.core.data.FluxComponentDataAction\$DisplayComponentsData",
         )
-        val OPTIONS = listOf(LinesOption(COMPONENTS), ToggleOption(COMMENT), ToggleOption(SHARE))
+        val OPTIONS = listOf(LinesOption(COMPONENTS), ToggleOption(COMMENT), ToggleOption(SHARE)) + PRESETS.keys.map { ToggleOption(it) }
 
         override fun create(services: TikTokFeatureServices) = with(services) {
-            listOf(HideFeedComponents(resolver, hostClassLoader, options(ID, OPTIONS), cleanScreen(), scheduler, logger))
+            listOf(HideFeedComponents(resolver, hostClassLoader, options(ID, OPTIONS), { AndroidRightButtons(logger) }, scheduler, logger))
         }
     }
 }

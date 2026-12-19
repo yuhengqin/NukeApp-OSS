@@ -378,13 +378,21 @@ class CleanModeTest : HookHarness() {
 
     private val logged = ArrayList<String>()
 
+    private val rightButtons = object : RightButtons {
+        val attached = ArrayList<Pair<Boolean, Boolean>>()
+        var closed = false
+        override fun attach(bar: Any, comment: Boolean, share: Boolean) { attached += comment to share }
+        override fun close() { closed = true }
+    }
+
     private fun components(
-        names: List<String> = emptyList(), comment: Boolean = false, share: Boolean = false,
+        names: List<String> = emptyList(), comment: Boolean = false, share: Boolean = false, presets: Boolean = false,
         step: java.lang.reflect.Method = method(Lifecycle::class.java, "step", StepAction::class.java, Any::class.java),
     ) = HideFeedComponents(
         resolver(FeedQueries.COMPONENT_LIFECYCLE to listOf(step)), loader,
-        values(HideFeedComponents.ID, HideFeedComponents.OPTIONS, "components" to names, "comment" to comment, "share" to share),
-        screen, scheduler, io.github.nuke.oss.core.Logger { logged += it },
+        values(HideFeedComponents.ID, HideFeedComponents.OPTIONS, "components" to names, "comment" to comment, "share" to share,
+            "like" to presets, "favorite" to presets, "music" to presets),
+        { rightButtons }, scheduler, io.github.nuke.oss.core.Logger { logged += it },
         listOf("missing.Action", ComponentAction::class.java.name), RightBar::class.java.name,
     )
 
@@ -403,7 +411,7 @@ class CleanModeTest : HookHarness() {
         val feature = HideFeedComponents(
             resolver(FeedQueries.COMPONENT_LIFECYCLE to listOf(method(Lifecycle::class.java, "step", StepAction::class.java, Any::class.java))), loader,
             values(HideFeedComponents.ID, HideFeedComponents.OPTIONS, "components" to listOf("like")),
-            screen, scheduler, io.github.nuke.oss.core.Logger { logged += it }, listOf(CopyingAction::class.java.name), RightBar::class.java.name,
+            { rightButtons }, scheduler, io.github.nuke.oss.core.Logger { logged += it }, listOf(CopyingAction::class.java.name), RightBar::class.java.name,
         )
         enable(feature)
         val action = backend.call(CopyingAction::class.java.getDeclaredConstructor(MutableSet::class.java), null, mutableSetOf<Any>(Component("like"), Component("keep")))
@@ -423,22 +431,44 @@ class CleanModeTest : HookHarness() {
         failsToInstall(components(names = listOf("a"), step = method(OneParamLifecycle::class.java, "step", StepAction::class.java)), "does not take two parameters")
     }
 
-    @Test fun `the comment and share buttons are found by id name and class`() {
-        val comment = node("HPFrameLayout", Kind.FRAME).let { CleanNode(it.simpleName, it.className, null, null, Kind.FRAME, Any(), "comment_layout") }
-        val otherFrame = CleanNode("HPFrameLayout", "x.HPFrameLayout", null, null, Kind.FRAME, Any(), "like_layout")
-        val shareButton = node("FrameLayoutHoldTouchListener", Kind.FRAME)
-        val tree = { root(comment, otherFrame, shareButton) }
-        assertEquals(listOf(comment.handle), planRightButtons(tree(), comment = true, share = false))
-        assertEquals(listOf(shareButton.handle), planRightButtons(tree(), comment = false, share = true))
-        assertEquals(listOf(comment.handle, shareButton.handle), planRightButtons(tree(), comment = true, share = true))
+    @Test fun `presets merge with custom choices without removing related actions`() {
+        enable(components(names = listOf("other"), presets = true))
+        val set = listOf("other", "digg", "like", "collect", "music_cover", "music_cover_block", "avatar", "comment", "share")
+            .mapTo(mutableSetOf<Any>()) { Component(it) }
+        val constructor = ComponentAction::class.java.getDeclaredConstructor(MutableSet::class.java, String::class.java)
+        backend.call(constructor, null, set, "x")
+        assertEquals(setOf("like", "music_cover_block", "avatar", "comment", "share"), set.map { it.toString() }.toSet())
+        scheduler.advance(10_000)
+        assertFalse(logged.any { "not_seen" in it })
     }
 
-    @Test fun `building the right bar schedules the button sweeps`() {
-        screen.root = root(CleanNode("HPFrameLayout", "x.HPFrameLayout", null, null, Kind.FRAME, Any(), "comment_layout"))
-        enable(components(comment = true))
-        backend.call(RightBar::class.java.getDeclaredConstructor())
-        scheduler.advance(4000)
-        assertEquals(4, screen.hidden.size)
-        assertEquals(1, screen.hidden[0].first.gone.size)
+    @Test fun `a missing preset is diagnosed without guessing another component`() {
+        enable(components(presets = true))
+        val set = mutableSetOf<Any>(Component("music"), Component("digg"))
+        backend.call(ComponentAction::class.java.declaredConstructors.single(), null, set, "x")
+        scheduler.advance(10_000)
+        assertEquals("music", set.single().toString())
+        assertEquals(2, logged.count { "component_not_seen" in it })
+    }
+
+    @Test fun `only confirmed direct actions include the icon and count`() {
+        val comment = CleanNode("HPFrameLayout", "x.HPFrameLayout", null, null, Kind.FRAME, Any(), "comment_layout")
+        val unrelated = node("FrameLayoutHoldTouchListener")
+        val touch = CleanNode("FrameLayoutHoldTouchListener", "x.Touch", null, null, Kind.FRAME, Any(), "share_container")
+        val share = node("FrameLayoutHoldTouchListener").add(node("Column").add(touch.add(node("FeedShareImageView"))).add(node("Count")))
+        val bar = node("FeedRightScaleView").add(unrelated).add(comment).add(share)
+        assertEquals(listOf(comment.handle), planRightButtons(bar, comment = true, share = false))
+        assertEquals(listOf(share.handle), planRightButtons(bar, comment = false, share = true))
+        assertEquals(listOf(comment.handle, share.handle), planRightButtons(bar, comment = true, share = true))
+        assertTrue(planRightButtons(root(comment, share), true, true).isEmpty())
+    }
+
+    @Test fun `each bar receives the legacy options and the binding closes with the feature`() {
+        val feature = components(comment = true)
+        enable(feature)
+        repeat(2) { backend.call(RightBar::class.java.getDeclaredConstructor()) }
+        assertEquals(List(2) { true to false }, rightButtons.attached)
+        disable(feature)
+        assertTrue(rightButtons.closed)
     }
 }

@@ -215,10 +215,17 @@ internal fun planVideoControls(root: CleanNode, chosen: Set<String>): List<Any> 
     return hidden.map { it.handle }
 }
 
-// The comment and share buttons on the right edge of the feed. They are told apart from their neighbours by the ID
-// name of the comment button's frame and by the share button's class.
-internal fun planRightButtons(root: CleanNode, comment: Boolean, share: Boolean): List<Any> =
-    root.descendants().filter { view ->
-        (comment && view.idName == "comment_layout" && view.simpleName == "HPFrameLayout") ||
-            (share && view.simpleName == "FrameLayoutHoldTouchListener")
+// Match the whole action, including its count. A nested touch listener or a similarly named
+// widget elsewhere in the feed is not itself an action.
+internal fun planRightButtons(bar: CleanNode, comment: Boolean, share: Boolean): List<Any> {
+    if (bar.simpleName != "FeedRightScaleView") return emptyList()
+    return bar.children.filter { child ->
+        when (child.simpleName) {
+            "HPFrameLayout" -> comment && child.idName == "comment_layout"
+            "FrameLayoutHoldTouchListener" -> share && child.descendants().any {
+                it.idName == "share_container" && it.descendants().any { icon -> icon.simpleName == "FeedShareImageView" }
+            }
+            else -> false
+        }
     }.map { it.handle }
+}

@@ -537,9 +537,12 @@
     <string name="host_option_video_controls_follow">隐藏关注按钮</string>
     <string name="host_option_video_controls_follow_description">只在你的界面里把作者当作已关注。</string>
     <string name="host_feature_feed_components">隐藏视频主界面控件（组件）</string>
-    <string name="host_feature_feed_components_description">把所选的组件（例如点赞按钮）从视频界面里去掉。</string>
+    <string name="host_feature_feed_components_description">隐藏的按钮和计数无法点击。暂不支持单独隐藏头像或抖音自带的「不喜欢」。关注标志由「隐藏视频主界面控件」管理。</string>
     <string name="host_option_feed_components_names">要去掉的组件</string>
     <string name="host_option_feed_components_names_description">每行一个名字。抖音用到的每个组件名第一次出现时会写入模块日志。</string>
+    <string name="host_option_feed_components_like">隐藏点赞按钮</string>
+    <string name="host_option_feed_components_favorite">隐藏收藏按钮</string>
+    <string name="host_option_feed_components_music">隐藏音乐封面（保留「听抖音」）</string>
     <string name="host_option_feed_components_comment">隐藏评论按钮</string>
     <string name="host_option_feed_components_share">隐藏分享按钮</string>
     <string name="host_feature_long_press_speed">边缘长按倍速</string>

@@ -538,9 +538,12 @@
     <string name="host_option_video_controls_follow">Hide the follow button</string>
     <string name="host_option_video_controls_follow_description">Marks the author as followed on your screen only.</string>
     <string name="host_feature_feed_components">Hide feed components</string>
-    <string name="host_feature_feed_components_description">Keeps chosen components, such as the like button, off the video screen.</string>
+    <string name="host_feature_feed_components_description">Hidden buttons and counts cannot be tapped. Separate avatar and native Not interested presets are unavailable. Manage the follow badge in Hide video controls.</string>
     <string name="host_option_feed_components_names">Components to remove</string>
     <string name="host_option_feed_components_names_description">One name per line. Each component name Douyin uses is written to the module log the first time it is seen.</string>
+    <string name="host_option_feed_components_like">Hide likes</string>
+    <string name="host_option_feed_components_favorite">Hide favorites</string>
+    <string name="host_option_feed_components_music">Hide the music cover (keeps Listen to Douyin)</string>
     <string name="host_option_feed_components_comment">Hide the comment button</string>
     <string name="host_option_feed_components_share">Hide the share button</string>
     <string name="host_feature_long_press_speed">Edge long-press speed</string>
