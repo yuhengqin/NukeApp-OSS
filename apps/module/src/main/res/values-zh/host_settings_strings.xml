@@ -616,7 +616,7 @@
     <string name="host_feature_hide_comment_buttons">隐藏评论点赞/踩</string>
     <string name="host_feature_hide_comment_buttons_description">隐藏每条评论下面的点赞或踩按钮。</string>
     <string name="host_feature_comment_panel_look">评论区外观</string>
-    <string name="host_feature_comment_panel_look_description">让评论列表背景透明、露出视频，可改文字颜色，也可在后面显示你选的图片。重启抖音后生效。</string>
+    <string name="host_feature_comment_panel_look_description">在抖音「背景设置」中选择是否对评论区生效。这里只覆盖指定的字色和背景，重启抖音后生效。</string>
     <string name="host_feature_check_sent_comments">检测评论是否发送成功</string>
     <string name="host_feature_check_sent_comments_description">记录你发出的评论，用抖音自己的网页登录信息查公开的网页评论列表，看别人能不能看到。分享面板里的“我发的评论”列出这些评论；打开自动检测时，每条新评论在一段时间后检测一次。非公开评论区（朋友、私密作品等）里的评论无法检测。</string>
     <string name="host_feature_comment_precise_time">评论精确时间</string>
@@ -843,7 +843,7 @@
     <string name="host_option_author_full">全部信息</string>
     <string name="host_option_author_full_description">增加“复制全部”和“保存全部”，用抖音自带的 Gson 把作者的全部字段输出成 JSON。保存到 Downloads/Nuke。</string>
     <string name="host_option_comment_panel_transparent">透明背景</string>
-    <string name="host_option_comment_panel_transparent_description">清除评论列表的背景。</string>
+    <string name="host_option_comment_panel_transparent_description">清除评论列表底色，底层可能是深色。文字难读时请设置对比明显的字色。</string>
     <string name="host_option_comment_panel_text_color">文字颜色</string>
     <string name="host_option_comment_panel_text_color_description">#RRGGBB 或 #AARRGGBB；留空保持抖音原来的颜色。写错会让安装失败。</string>
     <string name="host_sent_comments_entry">我发的评论</string>
@@ -884,10 +884,11 @@
     <string name="host_comment_background_choose">选择图片</string>
     <string name="host_comment_background_remove">移除背景</string>
     <string name="host_comment_background_set">背景已设置，下次打开评论区生效</string>
-    <string name="host_comment_background_removed">背景已移除</string>
+    <string name="host_comment_background_removed">已移除图片，下次打开评论区生效</string>
+    <string name="host_comment_background_remove_failed">无法移除评论区背景，请重试。</string>
     <string name="host_comment_background_failed">设置背景失败：%1$s</string>
     <string name="host_option_comment_panel_background">背景图片</string>
-    <string name="host_option_comment_panel_background_description">在分享面板加“评论区背景”，用来选择或移除图片。图片从下次打开评论区起显示在评论列表后面。</string>
+    <string name="host_option_comment_panel_background_description">通过分享面板的「评论区背景」选择或移除图片，下次打开评论区生效。图片优先于透明背景。</string>
     <string name="host_feature_auto_spark_claim">自动领取火星</string>
     <string name="host_feature_auto_spark_claim_description">每天从设定的时间起，领取一次与所选好友之间已经获得的火星，和消息页长按菜单里的“一键领取火星”是同一套逻辑：只处理有火花且会话已被抖音加载的好友，不替你完成任务，提交过的请求不会重发。抖音运行时才会领取；过了时间才启动抖音，会在启动后补领当天这一次。</string>
     <string name="host_option_auto_spark_claim_friends">好友</string>

@@ -1,6 +1,8 @@
 package io.github.nuke.oss.app.tiktok.feature.comment
 
-import com.highcapable.kavaref.KavaRef.Companion.resolve
+import android.os.Bundle
+import android.view.LayoutInflater
+import android.view.ViewGroup
 import io.github.nuke.oss.R
 import io.github.nuke.oss.app.shared.activity.FilePicker
 import io.github.nuke.oss.app.shared.activity.HostPrompts
@@ -25,20 +27,20 @@ import io.github.nuke.oss.runtime.FeatureScope
 import io.github.nuke.oss.runtime.RuntimeFeature
 import java.io.File
 import java.io.IOException
+import java.lang.ref.WeakReference
+import java.util.WeakHashMap
 
 // Restyles a comment list page's View tree: transparent clears the backgrounds so the video shows through, textColor
 // recolors its text and input fields, and background, when given, becomes the page's own background image. The page
 // keeps growing as comments load, so the style is applied again as it lays out, for as long as the page View is attached.
 // Main thread only.
-internal interface CommentPanelStyle {
+internal interface CommentPanelStyle : AutoCloseable {
+    fun release(page: Any)
     fun apply(page: Any, transparent: Boolean, textColor: Int?, background: File?)
 }
 
-// Comment panel customisation, for the View-based comment list: the page View gets transparent backgrounds,
-// a chosen text color and, with background on, an image of your choice once its onCreateView returns. The image is
-// chosen with "Comment background" in the share panel (the system picker), copied into the host's private storage and
-// read again whenever a comment page is built, so a new image shows from the next comment panel on. The Compose input bar is not
-// customised: its class is obfuscated in the current host.
+// The host can keep the same page attached across closes and even across posts. Reset is
+// the next opportunity to read a changed or removed image on an already created page.
 @HookEntry
 internal class CommentPanelLook(
     private val resolver: DexResolver,
@@ -55,25 +57,39 @@ internal class CommentPanelLook(
     private val transparent = options.toggle(TRANSPARENT)
     private val colorText = options.text(TEXT_COLOR)
     private val background = options.toggle(BACKGROUND)
-    override val dexQueries = listOf(CommentQueries.LIST_PAGE) +
+    private val customized = transparent || colorText.isNotBlank() || background
+    override val dexQueries = if (!customized) emptyList() else listOf(CommentQueries.LIST_PAGE) +
         if (background) SharePanelEntries.QUERIES else emptyList()
 
     override fun install(scope: FeatureScope) {
+        if (!customized) return
         val color = colorText.takeIf { it.isNotBlank() }?.let { MessageSendTime.parseColor(it) ?: error("$it is not a #RRGGBB color") }
-        check(transparent || color != null || background) { "Nothing to change: choose transparent, a text color or a background" }
-        val page = resolver.methods(hostClassLoader, CommentQueries.LIST_PAGE).single().declaringClass
-        val created = page.resolve().optional(silent = true).method {
-            name = "onCreateView"
-            parameters { it.size == 3 && it[0].name == "android.view.LayoutInflater" && it[1].name == "android.view.ViewGroup" && it[2].name == "android.os.Bundle" }
-            isSynthetic = false
-        }.map { it.self }
-        check(created.size == 1) { "Expected one onCreateView in ${page.name}, found ${created.size}" }
-        val onCreateView = created.single().apply { isAccessible = true }
-        val ui = style()
+        val reset = resolver.methods(hostClassLoader, CommentQueries.LIST_PAGE).single()
+        val page = reset.declaringClass
+        // 40.7.0 inherits creation from LifecycleDispatchFragment. The same method runs for
+        // unrelated fragments, so check the actual receiver before touching the result.
+        val create = try {
+            page.getMethod("onCreateView", LayoutInflater::class.java, ViewGroup::class.java, Bundle::class.java)
+        } catch (missing: NoSuchMethodException) {
+            throw IllegalStateException("No onCreateView in ${page.name} or its parents", missing)
+        }
+        val ui = scope.own(style())
+        val views = WeakHashMap<Any, WeakReference<Any>>()
+        fun apply(view: Any) = ui.apply(view, transparent, color, backgroundFile.takeIf { background && it.isFile })
         if (background) chooseBackground(scope)
-        scope.hooks.install(onCreateView, HookSpec(id = "PageView", after = { call ->
-            val view = (call.outcome as? CallOutcome.Returned)?.value
-            if (view != null) ui.apply(view, transparent, color, backgroundFile.takeIf { background && it.isFile })
+        scope.hooks.install(create, HookSpec(id = "PageView", after = { call ->
+            val owner = call.receiver ?: return@HookSpec
+            if (!page.isInstance(owner)) return@HookSpec
+            val view = (call.outcome as? CallOutcome.Returned)?.value ?: return@HookSpec
+            views.put(owner, WeakReference(view))?.get()?.let(ui::release)
+            apply(view)
+        }))
+        scope.hooks.install(reset, HookSpec(id = "ResetPage", after = { call ->
+            if (call.outcome is CallOutcome.Returned) views[call.receiver]?.get()?.let(::apply)
+        }))
+        val destroy = page.methods.singleOrNull { it.name == "onDestroyView" && it.parameterCount == 0 && !it.isSynthetic }
+        if (destroy != null) scope.hooks.install(destroy, HookSpec(id = "DestroyPage", before = { call ->
+            if (page.isInstance(call.receiver)) views.remove(call.receiver)?.get()?.let(ui::release)
         }))
     }
 
@@ -87,8 +103,8 @@ internal class CommentPanelLook(
             val items = listOf<Any>(R.string.host_comment_background_choose, R.string.host_comment_background_remove)
             prompts.choose(R.string.host_comment_background_entry, items, android.R.string.cancel, onUnavailable = {}, onCancel = {}) { index ->
                 if (index == 1) {
-                    backgroundFile.delete()
-                    return@choose prompts.toast(R.string.host_comment_background_removed)
+                    val removed = !backgroundFile.exists() || backgroundFile.delete()
+                    return@choose prompts.toast(if (removed) R.string.host_comment_background_removed else R.string.host_comment_background_remove_failed)
                 }
                 files.pick(listOf("image/*"), MAX_IMAGE_BYTES) { picked ->
                     when (picked) {

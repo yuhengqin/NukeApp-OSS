@@ -617,7 +617,7 @@
     <string name="host_feature_hide_comment_buttons">Hide comment like/dislike</string>
     <string name="host_feature_hide_comment_buttons_description">Hide the like or the dislike button under each comment.</string>
     <string name="host_feature_comment_panel_look">Comment panel look</string>
-    <string name="host_feature_comment_panel_look_description">Makes the comment list transparent so the video shows through, can recolor its text and can show an image of your choice behind it. Restart Douyin to apply.</string>
+    <string name="host_feature_comment_panel_look_description">Choose whether to apply the theme to comments in Douyin background settings. Only selected text and background overrides apply after restarting Douyin.</string>
     <string name="host_feature_check_sent_comments">Check sent comments</string>
     <string name="host_feature_check_sent_comments_description">Records the comments you publish and checks whether others can see them, using the public web comment list and Douyin\'s own web login. My comments in the share panel lists them; with auto-check on, each new comment is checked once after a delay. Comments outside public comment lists cannot be checked.</string>
     <string name="host_feature_comment_precise_time">Exact comment times</string>
@@ -844,7 +844,7 @@
     <string name="host_option_author_full">Full information</string>
     <string name="host_option_author_full_description">Adds Copy all and Save all, which print every field of the author as JSON with Douyin\'s own Gson. Save writes to Downloads/Nuke.</string>
     <string name="host_option_comment_panel_transparent">Transparent background</string>
-    <string name="host_option_comment_panel_transparent_description">Clears the backgrounds of the comment list.</string>
+    <string name="host_option_comment_panel_transparent_description">Clears the comment list background. The surface underneath can be dark. Choose a contrasting text color if needed.</string>
     <string name="host_option_comment_panel_text_color">Text color</string>
     <string name="host_option_comment_panel_text_color_description">#RRGGBB or #AARRGGBB; empty keeps Douyin\'s colors. A wrong value makes the install fail.</string>
     <string name="host_sent_comments_entry">My comments</string>
@@ -885,10 +885,11 @@
     <string name="host_comment_background_choose">Choose an image</string>
     <string name="host_comment_background_remove">Remove the background</string>
     <string name="host_comment_background_set">Background set; it shows from the next comment panel</string>
-    <string name="host_comment_background_removed">Background removed</string>
+    <string name="host_comment_background_removed">Image removed. Reopen comments to see the change.</string>
+    <string name="host_comment_background_remove_failed">Could not remove the comment background. Try again.</string>
     <string name="host_comment_background_failed">Could not set the background: %1$s</string>
     <string name="host_option_comment_panel_background">Background image</string>
-    <string name="host_option_comment_panel_background_description">Adds Comment background to the share panel to choose an image (or remove it). The image shows behind the comment list from the next comment panel on.</string>
+    <string name="host_option_comment_panel_background_description">Choose or remove an image in Comment background on the share panel. It applies the next time you open comments and takes priority over transparency.</string>
     <string name="host_feature_auto_spark_claim">Claim sparks automatically</string>
     <string name="host_feature_auto_spark_claim_description">Once a day, from the chosen time, claims the spark rewards you have already earned with the chosen friends, the way Claim sparks in the message tab menu does. Only friends with a streak whose chat Douyin has loaded are checked, tasks are never completed for you, and a submission is never sent twice. Runs while Douyin is running; if Douyin starts after the time, the day is caught up then.</string>
     <string name="host_option_auto_spark_claim_friends">Friends</string>

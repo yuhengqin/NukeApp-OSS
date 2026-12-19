@@ -13,6 +13,15 @@ class CommentPanelLookTest : HookHarness() {
         fun reset(param: Any?) {}
         fun onCreateView(inflater: android.view.LayoutInflater?, parent: android.view.ViewGroup?, state: android.os.Bundle?): Any = PageView()
     }
+    open class SharedFragment {
+        fun onCreateView(inflater: android.view.LayoutInflater?, parent: android.view.ViewGroup?, state: android.os.Bundle?): Any = PageView()
+        open fun onDestroyView() {}
+    }
+    class CommentPage : SharedFragment() {
+        fun reset(param: Any?) {}
+        override fun onDestroyView() {}
+    }
+    class OtherPage : SharedFragment()
     class NoView { fun reset(param: Any?) {} }
 
     private val style = RecordingCommentPanelStyle()
@@ -44,12 +53,41 @@ class CommentPanelLookTest : HookHarness() {
         failsToInstall(feature(reset, CommentPanelLook.TEXT_COLOR to "red"), "is not a #RRGGBB color")
     }
 
-    @Test fun `nothing to change fails the install`() {
-        failsToInstall(feature(reset, CommentPanelLook.TRANSPARENT to false), "Nothing to change")
+    @Test fun `clearing all overrides leaves the native theme alone without a required query`() {
+        val feature = feature(reset, CommentPanelLook.TRANSPARENT to false)
+        assertTrue(feature.dexQueries.isEmpty())
+        enable(feature)
+        backend.call(created, Page(), null, null, null)
+        assertTrue(style.applied.isEmpty())
+    }
+
+    @Test fun `inherited creation only binds the located page and reuse rereads the image`() {
+        val resetPage = method(CommentPage::class.java, "reset", Any::class.java)
+        val create = method(SharedFragment::class.java, "onCreateView", android.view.LayoutInflater::class.java,
+            android.view.ViewGroup::class.java, android.os.Bundle::class.java)
+        val feature = feature(resetPage, CommentPanelLook.BACKGROUND to true, CommentPanelLook.TRANSPARENT to false)
+        enable(feature)
+        backend.call(create, OtherPage(), null, null, null)
+        val page = CommentPage()
+        backend.call(resetPage, page, null)
+        assertTrue(style.applied.isEmpty())
+        val root = backend.call(create, page, null, null, null)!!
+        backgroundFile.writeBytes(byteArrayOf(1))
+        backend.call(resetPage, page, null)
+        backgroundFile.delete()
+        backend.call(resetPage, page, null)
+        assertEquals(listOf(null, backgroundFile, null), style.backgrounds)
+        assertTrue(style.applied.all { it.first === root && !it.second && it.third == null })
+        backend.call(method(CommentPage::class.java, "onDestroyView"), page)
+        assertEquals(listOf(root), style.released)
+        backend.call(resetPage, page, null)
+        assertEquals(3, style.applied.size)
+        disable(feature)
+        assertTrue(style.closed)
     }
 
     @Test fun `a page without onCreateView fails the install`() {
-        failsToInstall(feature(method(NoView::class.java, "reset", Any::class.java)), "Expected one onCreateView")
+        failsToInstall(feature(method(NoView::class.java, "reset", Any::class.java)), "No onCreateView")
         assertTrue(style.applied.isEmpty())
     }
 
@@ -70,6 +108,16 @@ class CommentPanelLookTest : HookHarness() {
         prompts.choices.last().onChosen(1)
         backend.call(created, Page(), null, null, null)
         assertEquals(null, style.backgrounds.last())
+    }
+
+    @Test fun `removal failure is reported and preserves the previous entry`() {
+        enable(feature(reset, CommentPanelLook.BACKGROUND to true))
+        backgroundFile.mkdirs()
+        val child = backgroundFile.resolve("occupied").apply { writeText("test") }
+        entries.added.single().onClick(Any(), Any()) {}
+        prompts.choices.single().onChosen(1)
+        assertTrue(child.isFile)
+        assertEquals(io.github.nuke.oss.R.string.host_comment_background_remove_failed, prompts.toasts.single().first)
     }
 
     @Test fun `without the background option there is no entry`() {

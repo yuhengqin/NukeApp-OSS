@@ -381,6 +381,10 @@ internal class RecordingRecallMarks : io.github.nuke.oss.app.tiktok.feature.chat
 internal class RecordingCommentPanelStyle : io.github.nuke.oss.app.tiktok.feature.comment.CommentPanelStyle {
     val applied = ArrayList<Triple<Any, Boolean, Int?>>()
     val backgrounds = ArrayList<java.io.File?>()
+    val released = ArrayList<Any>()
+    var closed = false
+    override fun release(page: Any) { released += page }
+    override fun close() { closed = true }
     override fun apply(page: Any, transparent: Boolean, textColor: Int?, background: java.io.File?) {
         applied += Triple(page, transparent, textColor)
         backgrounds += background

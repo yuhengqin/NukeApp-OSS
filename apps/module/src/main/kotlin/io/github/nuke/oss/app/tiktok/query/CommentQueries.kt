@@ -125,7 +125,7 @@ internal object CommentQueries {
         }
     }
 
-    // The comment list page; it logs when it is reset for another post. Its class builds the page's View in onCreateView.
+    // The comment list page logs when it is reset for another post. Creation may be inherited.
     val LIST_PAGE = method {
         matcher { usingStrings("CommentListPageFragment: resetPageParam() => differentAweme = ", "search_show_comment_style") }
     }
