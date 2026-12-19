@@ -42,8 +42,6 @@ internal class SaveCommentMedia(
     )
     private val audioField = NamedField("commentAudio")
     private val emojiField = NamedField("emoji")
-    private val animateUrl = NamedField("animateUrl")
-    private val staticUrl = NamedField("staticUrl")
 
     override fun install(scope: FeatureScope) {
         prompts.install(scope)
@@ -83,8 +81,7 @@ internal class SaveCommentMedia(
             return mediaUrls(listOf(first["main_url"], first["backup_url"]).filterIsInstance<String>())
         }
         val emoji = emojiField.of(comment)?.get(comment) ?: return emptyList()
-        fun list(field: NamedField) = field.of(emoji)?.get(emoji)?.let { (it.callByName("getUrlList") as? List<*>)?.filterIsInstance<String>() }.orEmpty()
-        return mediaUrls(list(animateUrl)).ifEmpty { mediaUrls(list(staticUrl)) }
+        return StickerSources.read(emoji)
     }
 
     companion object : TikTokFeature {

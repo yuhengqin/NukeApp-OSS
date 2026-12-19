@@ -38,6 +38,15 @@ internal enum class VideoInfoFormat { TEXT, TIME, MILLISECONDS, SECONDS, BYTES, 
 internal data class VideoInfoDisplayField(val label: String, val value: String)
 internal data class VideoInfoDisplaySection(val title: String, val fields: List<VideoInfoDisplayField>)
 
+internal data class PostDownloads(
+    val postId: String,
+    val imageCount: Int,
+    val imageIndex: Int?,
+    val image: List<String>,
+    val video: List<String>,
+    val music: List<String>,
+)
+
 // Reads only the known useful fields, not the whole Aweme object graph.
 internal object VideoFieldsReader {
     private const val MAX_IMAGES = 100
@@ -71,6 +80,22 @@ internal object VideoFieldsReader {
     fun musicSources(aweme: Any): List<String> {
         val music = field(aweme, "music")
         return urls(field(music, "play_url") ?: field(music, "playUrl"))
+    }
+
+    private fun imageSources(image: Any?) = sequenceOf("watermarkFreeDownloadUrlList", "downloadUrlList", "urlList")
+        .flatMap { urls(field(image, it)) }.distinct().toList()
+
+    fun downloads(aweme: Any): PostDownloads? {
+        val id = postId(aweme) ?: return null
+        val images = (field(aweme, "images") as? List<*>).orEmpty()
+        // The host indexes its list with photosCurPos. Only a single image is unambiguous without it.
+        val position = when (images.size) {
+            0 -> null
+            1 -> 0
+            else -> (field(aweme, "photosCurPos") as? Int)?.takeIf { it in images.indices }
+        }
+        return PostDownloads(id, images.size, position?.plus(1), position?.let { imageSources(images[it]) }.orEmpty(),
+            videoSources(aweme), musicSources(aweme))
     }
 
     fun read(aweme: Any, checkCancelled: () -> Unit = {}): VideoFieldsMetadata {
@@ -168,8 +193,7 @@ internal object VideoFieldsReader {
             checkCancelled()
             if (image != null) section(R.string.host_video_info_image, index + 1) {
                 resolution(image)
-                val original = url(field(image, "watermarkFreeDownloadUrlList"))
-                    ?: url(field(image, "downloadUrlList")) ?: url(field(image, "urlList"))
+                val original = imageSources(image).firstOrNull()
                 addValue(R.string.host_video_info_image_url, original)
                 if (field(image, "video") != null) addValue(R.string.host_video_info_live_photo, true, VideoInfoFormat.FLAG)
             }
@@ -182,7 +206,7 @@ internal object VideoFieldsReader {
         val url = value?.trim()?.let { if (it.startsWith("//")) "https:$it" else it } ?: return null
         if (url.length > 8192) return null
         val parsed = runCatching { URI(url) }.getOrNull() ?: return null
-        return url.takeIf { parsed.scheme?.lowercase() in listOf("http", "https") && !parsed.host.isNullOrBlank() }
+        return url.takeIf { parsed.scheme?.lowercase() in listOf("http", "https") && !parsed.host.isNullOrBlank() && parsed.userInfo == null }
     }
 
     // Every instance field by its Java name and, where it has one, its Gson @SerializedName, found through the class and

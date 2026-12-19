@@ -13,6 +13,7 @@ import com.highcapable.kavaref.condition.type.Modifiers
 import com.highcapable.kavaref.extension.toClass
 import io.github.nuke.oss.app.shared.dex.DexResolver
 import io.github.nuke.oss.app.shared.dex.methods
+import io.github.nuke.oss.app.tiktok.feature.sharing.SharePanel
 import io.github.nuke.oss.app.tiktok.feature.sharing.SharePanelEntries
 import io.github.nuke.oss.app.tiktok.feature.sharing.SharePanelEntry
 import io.github.nuke.oss.app.tiktok.sdk.ModuleStrings
@@ -90,8 +91,14 @@ internal class AndroidSharePanelEntries(
             override fun findClass(name: String): Class<*> = moduleLoader.loadClass(name)
         }
         check(cacheDirectory.isDirectory || cacheDirectory.mkdirs()) { "Cannot create the share proxy code cache" }
+        // In 40.7.0 both share adapters read this flag before dispatching a click and dismiss independently
+        // of the click result. The chooser needs the panel to remain bound until the user selects a resource.
+        val autoDismiss = if (entry.deferDismiss) functionClass.getMethod("LIZJ").also {
+            check(it.returnType == Boolean::class.javaPrimitiveType && !Modifier.isFinal(it.modifiers) && it != click)
+        } else null
+        val overrides = if (autoDismiss == null) methods.overrides else methods.overrides + autoDismiss
         val proxyClass = ProxyBuilder.forClass(functionClass).parentClassLoader(loader).dexCache(cacheDirectory)
-            .onlyMethods(methods.overrides).buildProxyClass()
+            .onlyMethods(overrides).buildProxyClass()
         val constructor = proxyClass.resolve().firstConstructor { emptyParameters() }
         val active = AtomicBoolean(true)
         // Values never keep their weak keys, an Activity or the post.
@@ -127,18 +134,32 @@ internal class AndroidSharePanelEntries(
                 ProxyBuilder.setInvocationHandler(function, InvocationHandler { proxy, method, values ->
                     try {
                         when {
+                            method == autoDismiss -> false
                             method == click -> {
                                 // A panel reused for another post must never open this post's details.
                                 val current = panelRef.get()
                                 val expected = packageRef.get()
                                 if (!active.get() || current == null || !current.isShowing) return@InvocationHandler true
                                 val currentActivity = current.ownerActivity ?: activityOf(current.context)
-                                val currentAweme = if (panels[current]?.get() === proxy && expected != null &&
-                                    panelArgs.get(current)?.let(argsPackage::get) === expected
-                                ) extractAweme.invoke(expected) else null
-                                if (currentAweme != null && currentActivity != null && !currentActivity.isFinishing &&
-                                    !currentActivity.isDestroyed && entry.binding?.invoke(currentAweme) == binding
-                                ) entry.onClick(currentActivity, currentAweme, current::dismiss) else entry.onStale()
+                                fun boundPost(): Any? {
+                                    if (!active.get() || !current.isShowing || panels[current]?.get() !== proxy ||
+                                        currentActivity == null || currentActivity.isFinishing || currentActivity.isDestroyed ||
+                                        expected == null || panelArgs.get(current)?.let(argsPackage::get) !== expected
+                                    ) return null
+                                    return extractAweme.invoke(expected)?.takeIf { entry.binding?.invoke(it) == binding }
+                                }
+                                val currentAweme = boundPost()
+                                if (currentAweme != null && currentActivity != null) {
+                                    entry.onClick(currentActivity, currentAweme, object : SharePanel {
+                                        override fun invoke() = current.dismiss()
+                                        override fun isCurrent(): Boolean = try {
+                                            boundPost() != null
+                                        } catch (failure: RuntimeException) {
+                                            logger.log("feature=$featureId share_recheck_failed ${failure.javaClass.simpleName}")
+                                            false
+                                        }
+                                    })
+                                } else entry.onStale()
                                 true
                             }
                             method.name == label.name -> title

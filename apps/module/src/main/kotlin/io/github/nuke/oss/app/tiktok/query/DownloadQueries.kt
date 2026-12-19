@@ -4,6 +4,7 @@ import io.github.nuke.oss.app.shared.dex.DexQueries
 import io.github.nuke.oss.app.shared.dex.DexQuery
 import io.github.nuke.oss.app.shared.dex.field
 import io.github.nuke.oss.app.shared.dex.method
+import io.github.nuke.oss.app.shared.dex.methods
 import io.github.nuke.oss.app.shared.dex.uniqueField
 import io.github.nuke.oss.app.shared.dex.uniqueMethod
 import java.lang.reflect.Modifier
@@ -23,6 +24,18 @@ internal object DownloadQueries {
     private const val PRIVACY = "com.ss.android.ugc.aweme.feed.share.video.SharePrivacyVideoApi\$PrivacyVideoResponse"
     private const val AB_TEST = "com.ss.android.ugc.aweme.services.external.IABTestService"
     private const val STORY = "com.ss.android.ugc.aweme.services.external.ui.IStoryService"
+
+    // Both popup implementations assemble the action row from the same page and BaseEmoji parameters.
+    val STICKER_MENUS = methods {
+        matcher {
+            returnType = "void"
+            paramCount = 1
+            usingNumbers(3, 4, 10)
+            usingFields { add { field { type = "com.ss.android.ugc.aweme.emoji.base.BaseEmoji" } } }
+            invokeMethods { add { name = "getDetailEmoji" } }
+            declaredClass { methods { add { paramCount = 0; returnType { superClass = "android.widget.PopupWindow" } } } }
+        }
+    }
 
     // The video's playable address: the no-argument getter of the address model that reads both play_addr and
     // play_addr_265 but not the ratio field.

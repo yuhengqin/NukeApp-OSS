@@ -87,8 +87,11 @@ internal class AndroidMediaFiles(
         Thread({
             var location: String? = null
             val message = try {
-                location = saveFile(host, request, directory, task)
-                R.string.host_media_saved
+                val (saved, type) = saveFile(host, request, directory, task)
+                location = saved
+                if (task.kind == MediaKind.STICKER && type.mime in setOf("image/heic", "image/jpeg", "image/png")) {
+                    R.string.host_sticker_static
+                } else R.string.host_media_saved
             } catch (failure: Exception) {
                 val reason = failureReason(task, failure)
                 logger.log("media=${task.kind} stage=${task.progress.stage} reason=${failure.javaClass.simpleName}")
@@ -113,7 +116,7 @@ internal class AndroidMediaFiles(
         else -> R.string.host_media_write_failed
     }
 
-    private fun saveFile(host: Context, request: MediaRequest, directory: MediaDirectory, task: MediaTask): String {
+    private fun saveFile(host: Context, request: MediaRequest, directory: MediaDirectory, task: MediaTask): Pair<String, MediaFileType> {
         if (directory is MediaDirectory.Custom) MediaTrees.open(host.contentResolver, directory.tree)
         val source = File.createTempFile("nuke-media-", ".media", host.cacheDir)
         var converted: File? = null
@@ -137,7 +140,7 @@ internal class AndroidMediaFiles(
                 directory is MediaDirectory.Custom -> saveTree(host, output, type, name, directory, task)
                 Build.VERSION.SDK_INT < 29 -> saveLegacy(host, output, type, name, task)
                 else -> saveScoped(host, output, type, name, task)
-            }
+            } to type
         } finally {
             remove(source)
             converted?.let(::remove)

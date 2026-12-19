@@ -29,4 +29,23 @@
     <string name="host_media_limit">此类资源不能超过 128 MiB。</string>
     <string name="host_media_network">未能完整接收文件，请检查网络后重试。</string>
     <string name="host_media_invalid">文件格式不符或无法转换。</string>
+    <string name="host_download_post">作品下载</string>
+    <string name="host_download_description">在分享面板中保存视频、当前图片或独立配乐</string>
+    <string name="host_download_video">下载视频</string>
+    <string name="host_download_image">下载当前图片</string>
+    <string name="host_download_music">下载音乐</string>
+    <string name="host_download_stale">作品或所选资源已变化，请重新打开分享面板。</string>
+    <string name="host_download_unknown_page">无法确定当前图片，请重新选图</string>
+    <string name="host_download_no_video">此作品没有可用的视频源</string>
+    <string name="host_download_no_image">当前图片没有可用的地址</string>
+    <string name="host_download_no_music">此作品没有独立配乐</string>
+    <string name="host_sticker_detail">从详情页保存表情</string>
+    <string name="host_sticker_detail_description">在表情详情的分享和添加操作旁显示保存按钮</string>
+    <string name="host_sticker_favorite">长按下载收藏表情</string>
+    <string name="host_sticker_favorite_description">长按自定义表情，在菜单中长按下载按钮保存</string>
+    <string name="host_sticker_save">保存表情</string>
+    <string name="host_sticker_hold">长按下载</string>
+    <string name="host_sticker_hint">请长按此按钮保存表情。</string>
+    <string name="host_sticker_stale">表情已变化，请重新选择。</string>
+    <string name="host_sticker_static">已保存静态表情 100%% · %1$s</string>
 </resources>

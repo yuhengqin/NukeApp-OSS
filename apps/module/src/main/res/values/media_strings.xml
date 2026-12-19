@@ -29,4 +29,23 @@
     <string name="host_media_limit">This type of media is limited to 128 MiB.</string>
     <string name="host_media_network">Download incomplete. Check the connection and try again.</string>
     <string name="host_media_invalid">Unexpected format or conversion failed.</string>
+    <string name="host_download_post">Download post</string>
+    <string name="host_download_description">Save a video, the current photo or a separate soundtrack from the share panel</string>
+    <string name="host_download_video">Download video</string>
+    <string name="host_download_image">Download current photo</string>
+    <string name="host_download_music">Download music</string>
+    <string name="host_download_stale">The post or selection changed. Reopen the share panel.</string>
+    <string name="host_download_unknown_page">Current photo unknown. Select a photo again.</string>
+    <string name="host_download_no_video">No video source available for this post</string>
+    <string name="host_download_no_image">No source available for this photo</string>
+    <string name="host_download_no_music">No separate soundtrack for this post</string>
+    <string name="host_sticker_detail">Save stickers from details</string>
+    <string name="host_sticker_detail_description">Show a save button beside the share and add actions in sticker details</string>
+    <string name="host_sticker_favorite">Download favorite stickers</string>
+    <string name="host_sticker_favorite_description">Press and hold a custom sticker, then press and hold the download action</string>
+    <string name="host_sticker_save">Save sticker</string>
+    <string name="host_sticker_hold">Hold to save</string>
+    <string name="host_sticker_hint">Press and hold this button to save the sticker.</string>
+    <string name="host_sticker_stale">The sticker changed. Select it again.</string>
+    <string name="host_sticker_static">Saved still image 100%% · %1$s</string>
 </resources>
