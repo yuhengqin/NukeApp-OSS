@@ -11,10 +11,27 @@ import java.lang.reflect.Modifier
 // Dex queries for the features whose behavior the user tunes with options.
 @DexQueries
 internal object OptionQueries {
-    // The builders of the home screen's tab id lists. The server data source has one for the top strip and one for the
-    // bottom bar, both returning the ids in display order.
-    val TAB_LISTS = methods {
-        matcher { usingStrings("buildShowingTopTabIds: ", "HomeTabDataSourceServer") }
+    // Both builders log "Top". Follow the same-owner list providers down to the local edit
+    // source. The top provider also uses the bottom source one level deeper, so stop at two hops.
+    val TOP_TABS = tabs(TabSource.TOP)
+    val BOTTOM_TABS = tabs(TabSource.BOTTOM)
+
+    private fun tabs(expected: TabSource) = DexQuery { bridge ->
+        val builders = bridge.findMethod {
+            matcher {
+                usingStrings("buildShowingTopTabIds: ", "HomeTabDataSourceServer")
+                paramCount = 0
+                returnType = "java.util.List"
+            }
+        }
+        val matches = builders.filter { builder ->
+            val sources = builder.invokes.filter { it.className == builder.className && it.returnTypeName == "java.util.List" }
+                .flatMap { it.invokes }.filter { it.className == builder.className && it.returnTypeName == "java.util.List" }
+                .flatMap { it.usingStrings }
+            tabSource(sources) == expected
+        }
+        check(matches.size == 1) { "Unknown or ambiguous $expected tab source: ${matches.size} of ${builders.size} builders" }
+        matches.single().descriptor
     }
 
     // Prepares the player for a video; its parameter is the prepare data that carries the playback speed.
@@ -196,3 +213,12 @@ internal object OptionQueries {
 }
 
 private val COUNT_UNITS = listOf(listOf("0", "亿", "w"), listOf("0", "亿", "万"))
+
+internal enum class TabSource { TOP, BOTTOM }
+
+internal fun tabSource(markers: List<String>): TabSource? {
+    val top = "getLocalEditedTopTabs: " in markers
+    val bottom = "getLocalEditBottomTabs: " in markers
+    if (top == bottom) return null
+    return if (top) TabSource.TOP else TabSource.BOTTOM
+}

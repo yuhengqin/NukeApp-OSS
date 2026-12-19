@@ -7,6 +7,9 @@ import io.github.nuke.oss.app.tiktok.feature.playback.*
 import io.github.nuke.oss.app.tiktok.feature.screen.*
 import io.github.nuke.oss.app.tiktok.query.FeedQueries
 import io.github.nuke.oss.app.tiktok.query.OptionQueries
+import io.github.nuke.oss.app.tiktok.query.TabSource
+import io.github.nuke.oss.app.tiktok.query.tabSource
+import io.github.nuke.oss.app.shared.settings.decode
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -98,74 +101,76 @@ class OptionFeaturesTest : HookHarness() {
         override fun toString() = "plain"
     }
 
-    private fun tabs(vararg located: java.lang.reflect.Method) = OptionQueries.TAB_LISTS to located.toList()
+    private val topBuilder = method(TabBuilder::class.java, "buildTop")
+    private val bottomBuilder = method(TabBuilder::class.java, "buildBottom")
 
-    private fun bottomFeature(vararg hidden: String, builders: List<java.lang.reflect.Method>) = HideHomeTabs(
-        HideHomeTabs.BOTTOM_ID, resolver(OptionQueries.TAB_LISTS to builders), loader,
-        values(HideHomeTabs.BOTTOM_ID, HideHomeTabs.BOTTOM_OPTIONS, "hidden" to hidden.toSet()), HideHomeTabs.BOTTOM_SIZES,
+    private fun bottomFeature(vararg hidden: String, builder: java.lang.reflect.Method = bottomBuilder) = HideHomeTabs(
+        HideHomeTabs.BOTTOM_ID, resolverOf(OptionQueries.BOTTOM_TABS to builder), loader,
+        values(HideHomeTabs.BOTTOM_ID, HideHomeTabs.BOTTOM_OPTIONS, "hidden" to hidden.toSet()),
     )
 
-    @Test fun `the bottom feature removes chosen tabs from short lists only`() {
-        val buildTop = method(TabBuilder::class.java, "buildTop")
-        val buildBottom = method(TabBuilder::class.java, "buildBottom")
-        val feature = HideHomeTabs(
-            HideHomeTabs.BOTTOM_ID, resolver(tabs(buildTop, buildBottom)), loader,
-            values(HideHomeTabs.BOTTOM_ID, HideHomeTabs.BOTTOM_OPTIONS, "hidden" to setOf("homepage_mall", "homepage_home")),
-            HideHomeTabs.BOTTOM_SIZES,
-        )
-        enable(feature)
-        val builder = TabBuilder().apply { bottom = listOf("homepage_home", "homepage_mall", "homepage_publish", "homepage_profile") }
-        assertEquals(listOf("homepage_publish", "homepage_profile"), backend.call(buildBottom, builder))
-        // Seven entries is a top strip: the bottom feature leaves it alone, even where ids match.
-        builder.top = listOf("a", "homepage_mall", "c", "d", "e", "f", "g")
-        assertEquals(builder.top, backend.call(buildTop, builder))
-        disable(feature)
-        assertEquals(4, (backend.call(buildBottom, builder) as List<*>).size)
+    private fun topFeature(vararg hidden: String) = HideHomeTabs(
+        HideHomeTabs.TOP_ID, resolverOf(OptionQueries.TOP_TABS to topBuilder), loader,
+        values(HideHomeTabs.TOP_ID, HideHomeTabs.TOP_OPTIONS, "hidden" to hidden.toSet()),
+    )
+
+    @Test fun `disjoint providers keep four five and six item lists separate`() {
+        val bottom = bottomFeature("homepage_familiar", "homepage_mall")
+        val top = topFeature("homepage_tablive")
+        enable(bottom)
+        enable(top)
+        val builder = TabBuilder()
+        for (count in 4..6) {
+            val ids = listOf("homepage_familiar", "homepage_mall", "homepage_tablive") + List(count - 3) { "item$it" }
+            builder.bottom = ids
+            builder.top = ids
+            assertEquals(ids.drop(2), backend.call(bottomBuilder, builder))
+            assertEquals(ids - "homepage_tablive", backend.call(topBuilder, builder))
+        }
+        disable(bottom)
+        assertEquals(builder.bottom, backend.call(bottomBuilder, builder))
+        disable(top)
+        assertEquals(builder.top, backend.call(topBuilder, builder))
     }
 
-    @Test fun `the top feature removes chosen tabs from long lists only`() {
-        val buildTop = method(TabBuilder::class.java, "buildTop")
-        val buildBottom = method(TabBuilder::class.java, "buildBottom")
-        val feature = HideHomeTabs(
-            HideHomeTabs.TOP_ID, resolver(tabs(buildTop, buildBottom)), loader,
-            values(HideHomeTabs.TOP_ID, HideHomeTabs.TOP_OPTIONS, "hidden" to setOf("homepage_tablive", "homepage_mall")),
-            HideHomeTabs.TOP_SIZES,
-        )
-        enable(feature)
-        val builder = TabBuilder().apply {
-            top = listOf("homepage_hot_container", "homepage_tablive", "homepage_nearby", "homepage_follow", "homepage_mall", "homepage_groupon")
-            bottom = listOf("homepage_mall", "homepage_home")
-        }
-        assertEquals(
-            listOf("homepage_hot_container", "homepage_nearby", "homepage_follow", "homepage_groupon"),
-            backend.call(buildTop, builder),
-        )
-        assertEquals(listOf("homepage_mall", "homepage_home"), backend.call(buildBottom, builder))
+    @Test fun `only an unambiguous source is eligible and old choices keep their meaning`() {
+        val top = "getLocalEditedTopTabs: "
+        val bottom = "getLocalEditBottomTabs: "
+        assertEquals(TabSource.TOP, tabSource(listOf(top)))
+        assertEquals(TabSource.BOTTOM, tabSource(listOf(bottom)))
+        assertNull(tabSource(listOf("buildShowingTopTabIds: ")))
+        assertNull(tabSource(listOf(top, bottom)))
+        val raw = "homepage_learn,homepage_learning,homepage_more,homepage_familiar,homepage_mall"
+        assertEquals(setOf("homepage_learn", "homepage_mall"), HideHomeTabs.TOP_OPTIONS.single().decode(raw))
+        assertEquals(setOf("homepage_familiar", "homepage_mall"), HideHomeTabs.BOTTOM_OPTIONS.single().decode(raw))
     }
 
-    @Test fun `shortening the top strip does not apply the bottom settings to it`() {
-        val top = method(TabBuilder::class.java, "buildTop")
-        val bottom = method(TabBuilder::class.java, "buildBottom")
-        enable(bottomFeature("homepage_mall", builders = listOf(top, bottom)))
-        enable(HideHomeTabs(
-            HideHomeTabs.TOP_ID, resolver(tabs(top, bottom)), loader,
-            values(HideHomeTabs.TOP_ID, HideHomeTabs.TOP_OPTIONS, "hidden" to setOf("homepage_tablive")),
-            HideHomeTabs.TOP_SIZES,
-        ))
-        val builder = TabBuilder().apply {
-            this.top = listOf("homepage_hot_container", "homepage_tablive", "homepage_nearby", "homepage_follow", "homepage_mall", "homepage_groupon")
-            this.bottom = listOf("homepage_home", "homepage_mall", "homepage_profile")
+    @Test fun `shortening nine or seven to five does not apply bottom options to the top strip`() {
+        val hide = listOf("homepage_mediumvideo", "homepage_hangout", "homepage_tablive", "homepage_nearby")
+        val keep = listOf("homepage_mall", "homepage_familiar", "homepage_follow", "homepage_groupon", "homepage_hot_container")
+        enable(bottomFeature("homepage_mall", "homepage_familiar"))
+        enable(topFeature(*hide.toTypedArray()))
+        for (count in listOf(4, 2)) {
+            val builder = TabBuilder().apply { top = hide.take(count) + keep }
+            assertEquals(keep, backend.call(topBuilder, builder))
+            assertEquals(1, builder.builds)
         }
-        assertEquals(
-            listOf("homepage_hot_container", "homepage_nearby", "homepage_follow", "homepage_mall", "homepage_groupon"),
-            backend.call(top, builder),
-        )
-        assertEquals(listOf("homepage_home", "homepage_profile"), backend.call(bottom, builder))
+    }
+
+    @Test fun `top mall selection never trims bottom mall and unknown builders are untouched`() {
+        enable(topFeature("homepage_mall"))
+        val builder = TabBuilder().apply {
+            top = listOf("homepage_mall", "other")
+            bottom = top
+        }
+        assertEquals(listOf("other"), backend.call(topBuilder, builder))
+        assertEquals(builder.bottom, backend.call(bottomBuilder, builder))
+        assertEquals(1, backend.attachments.get())
     }
 
     @Test fun `the list the host built is never changed and hiding everything keeps the last tab`() {
         val buildBottom = method(TabBuilder::class.java, "buildBottom")
-        val feature = bottomFeature("homepage_home", "homepage_publish", builders = listOf(buildBottom))
+        val feature = bottomFeature("homepage_home", "homepage_publish")
         enable(feature)
         val original = listOf("homepage_home", "homepage_publish")
         val builder = TabBuilder().apply { bottom = original }
@@ -176,10 +181,8 @@ class OptionFeaturesTest : HookHarness() {
     @Test fun `a builder that returns nothing or throws is left to the host`() {
         val buildTop = method(TabBuilder::class.java, "buildTop")
         val buildBottom = method(TabBuilder::class.java, "buildBottom")
-        val feature = HideHomeTabs(
-            HideHomeTabs.BOTTOM_ID, resolver(tabs(buildTop, buildBottom)), loader,
-            values(HideHomeTabs.BOTTOM_ID, HideHomeTabs.BOTTOM_OPTIONS, "hidden" to setOf("homepage_mall")), HideHomeTabs.BOTTOM_SIZES,
-        )
+        val feature = bottomFeature("homepage_mall")
+        enable(topFeature("homepage_mall"))
         enable(feature)
         assertNull(backend.call(buildBottom, TabBuilder().apply { bottom = null }))
         val error = assertThrows(IllegalStateException::class.java) { backend.call(buildTop, TabBuilder().apply { top = null }) }
@@ -187,17 +190,17 @@ class OptionFeaturesTest : HookHarness() {
     }
 
     @Test fun `with nothing selected the tab features install no hook`() {
-        val feature = bottomFeature(builders = listOf(method(TabBuilder::class.java, "buildBottom")))
+        val feature = bottomFeature()
         enable(feature)
         assertEquals(0, backend.attachments.get())
     }
 
     @Test fun `a tab builder with the wrong shape fails the install`() {
-        failsToInstall(bottomFeature("homepage_mall", builders = listOf(method(BadTabBuilder::class.java, "build", Int::class.javaPrimitiveType!!))), "is not a list builder")
+        failsToInstall(bottomFeature("homepage_mall", builder = method(BadTabBuilder::class.java, "build", Int::class.javaPrimitiveType!!)), "is not a list builder")
     }
 
     @Test fun `a builder that cannot return a new list fails the install`() {
-        failsToInstall(bottomFeature("homepage_mall", builders = listOf(method(WrongTabBuilder::class.java, "build"))), "is not a list builder")
+        failsToInstall(bottomFeature("homepage_mall", builder = method(WrongTabBuilder::class.java, "build")), "is not a list builder")
     }
 
     @Test fun `a prepare method whose data class has no speed field fails the install`() {
