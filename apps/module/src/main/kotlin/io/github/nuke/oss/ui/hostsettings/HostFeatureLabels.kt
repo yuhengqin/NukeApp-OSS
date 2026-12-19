@@ -97,6 +97,7 @@ internal val featureLabels = mapOf(
     "PortraitVideoSize" to FeatureLabel(R.string.host_feature_video_size, R.string.host_feature_video_size_description, FeatureCategory.PLAYBACK),
     "TransparentBottomBar" to FeatureLabel(R.string.host_feature_bottom_bar, R.string.host_feature_bottom_bar_description, FeatureCategory.LAYOUT),
     "TrimSharePanel" to FeatureLabel(R.string.host_feature_share_panel, R.string.host_feature_share_panel_description, FeatureCategory.SHARING),
+    "CopyMediaLinks" to FeatureLabel(R.string.host_copy_media_links, R.string.host_copy_media_description, FeatureCategory.SHARING),
     "CleanShareLink" to FeatureLabel(R.string.host_feature_share_link, R.string.host_feature_share_link_description, FeatureCategory.SHARING),
     "KeepAutoplayOn" to FeatureLabel(R.string.host_feature_autoplay, R.string.host_feature_autoplay_description, FeatureCategory.FEED),
     "SetVideoQuality" to FeatureLabel(R.string.host_feature_video_quality, R.string.host_feature_video_quality_description, FeatureCategory.QUALITY),

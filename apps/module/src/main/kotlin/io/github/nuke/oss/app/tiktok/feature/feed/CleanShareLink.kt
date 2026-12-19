@@ -20,7 +20,7 @@ internal fun interface LinkClipboard {
     fun copy(context: Any, link: String): Boolean
 }
 
-private val androidClipboard = LinkClipboard { context, link ->
+internal val androidClipboard = LinkClipboard { context, link ->
     val clipboard = (context as Context).getSystemService(ClipboardManager::class.java) ?: return@LinkClipboard false
     clipboard.setPrimaryClip(ClipData.newPlainText(null, link))
     true

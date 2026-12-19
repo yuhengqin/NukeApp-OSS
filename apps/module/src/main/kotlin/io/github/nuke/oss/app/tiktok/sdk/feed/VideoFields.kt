@@ -44,24 +44,44 @@ internal object VideoFieldsReader {
     private const val MAX_TEXT_LENGTH = 32_000
     private val addresses = ConcurrentHashMap<Class<*>, Map<String, Field>>()
 
+    private fun field(value: Any?, key: String): Any? =
+        value?.let { addresses.computeIfAbsent(it.javaClass, ::indexFields)[key]?.get(it) }
+
+    private fun identifier(value: Any?, key: String): String? = when (val id = field(value, key)) {
+        is CharSequence -> id.toString().trim().takeIf { it.isNotEmpty() && it != "0" && it.length <= 512 }
+        is Long, is Int, is Short, is Byte -> id.toString().takeIf { it != "0" && !it.startsWith('-') }
+        else -> null
+    }
+
+    private fun urls(value: Any?): List<String> {
+        val list = (value as? List<*>) ?: (field(value, "url_list") ?: field(value, "urlList")) as? List<*>
+        return list.orEmpty().filterIsInstance<String>().mapNotNull(::httpUrl).distinct()
+    }
+
+    fun postId(aweme: Any) = identifier(aweme, "aweme_id") ?: identifier(aweme, "aid")
+
+    private fun playSource(video: Any): Any? =
+        field(video, "play_addr")?.takeIf { urls(it).isNotEmpty() } ?: field(video, "play_addr_265")
+
+    fun videoSources(aweme: Any): List<String> {
+        if (!(field(aweme, "images") as? List<*>).isNullOrEmpty()) return emptyList()
+        return urls(field(aweme, "video")?.let(::playSource))
+    }
+
+    fun musicSources(aweme: Any): List<String> {
+        val music = field(aweme, "music")
+        return urls(field(music, "play_url") ?: field(music, "playUrl"))
+    }
+
     fun read(aweme: Any, checkCancelled: () -> Unit = {}): VideoFieldsMetadata {
         fun field(value: Any?, key: String): Any? {
             checkCancelled()
-            if (value == null) return null
-            return addresses.computeIfAbsent(value.javaClass, ::indexFields)[key]?.get(value)
+            return VideoFieldsReader.field(value, key)
         }
         fun text(value: Any?, key: String): String? = (field(value, key) as? CharSequence)
             ?.takeIf { it.isNotBlank() && it.length <= MAX_TEXT_LENGTH }?.toString()
         fun number(value: Any?, key: String): Long? = (field(value, key) as? Number)?.toLong()?.takeIf { it >= 0 }
-        fun identifier(value: Any?, key: String): String? = when (val id = field(value, key)) {
-            is CharSequence -> id.toString().trim().takeIf { it.isNotEmpty() && it != "0" && it.length <= 512 }
-            is Long, is Int, is Short, is Byte -> id.toString().takeIf { it != "0" && !it.startsWith('-') }
-            else -> null
-        }
-        fun url(value: Any?): String? {
-            val list = (value as? List<*>) ?: (field(value, "url_list") ?: field(value, "urlList")) as? List<*>
-            return list?.asSequence()?.filterIsInstance<String>()?.mapNotNull(::httpUrl)?.firstOrNull()
-        }
+        fun url(value: Any?) = urls(value).firstOrNull()
         val sections = mutableListOf<VideoInfoSection>()
         val links = mutableListOf<VideoInfoField>()
         fun section(title: Int, index: Int? = null, block: MutableList<VideoInfoField>.() -> Unit) {
@@ -77,7 +97,7 @@ internal object VideoFieldsReader {
         }
         fun link(label: Int, value: String?) { if (value != null) links += VideoInfoField(label, value) }
 
-        val aid = identifier(aweme, "aweme_id") ?: identifier(aweme, "aid").orEmpty()
+        val aid = postId(aweme).orEmpty()
         val video = field(aweme, "video")
         val images = field(aweme, "images") as? List<*>
         val kind = when {
@@ -120,9 +140,7 @@ internal object VideoFieldsReader {
             }
         }
         if (video != null && images.isNullOrEmpty()) {
-            val primary = field(video, "play_addr")
-            val h265 = field(video, "play_addr_265")
-            val play = if (url(primary) != null) primary else h265
+            val play = playSource(video)
             section(R.string.host_video_info_video) {
                 val duration = number(video, "duration")?.takeIf { it > 0 }
                     ?: number(aweme, "duration")?.takeIf { it > 0 }
@@ -143,7 +161,7 @@ internal object VideoFieldsReader {
                 addValue(R.string.host_video_info_music_id, identifier(music, "id_str") ?: identifier(music, "mid") ?: identifier(music, "id"))
                 addValue(R.string.host_video_info_duration, number(music, "duration")?.takeIf { it > 0 }, VideoInfoFormat.SECONDS)
             }
-            link(R.string.host_video_info_music_url, url(field(music, "play_url") ?: field(music, "playUrl")))
+            link(R.string.host_video_info_music_url, musicSources(aweme).firstOrNull())
         }
         link(R.string.host_video_info_share_url, httpUrl(text(aweme, "share_url") ?: text(aweme, "shareUrl")))
         images?.take(MAX_IMAGES)?.forEachIndexed { index, image ->

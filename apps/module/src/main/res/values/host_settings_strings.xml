@@ -901,4 +901,10 @@
     <string name="host_prompt_pending">Awaiting verification. Keywords are saved without blocking any prompts.</string>
     <string name="host_prompt_hint">One keyword per line. Blank lines and duplicates are removed. Clear the list to disable matching. No prompt types are enabled yet.</string>
     <string name="host_prompt_single">A single character may match unrelated prompts. Use a longer phrase.</string>
+    <string name="host_copy_media_links">Copy direct links</string>
+    <string name="host_copy_media_description">Copy the playback or soundtrack link for the current post from the share panel.</string>
+    <string name="host_copy_video_url">Copy video URL</string>
+    <string name="host_copy_music_url">Copy music URL</string>
+    <string name="host_copy_media_stale">The post or link changed. Reopen the share panel.</string>
+    <string name="host_copy_media_failed">Could not copy. Try again.</string>
 </resources>

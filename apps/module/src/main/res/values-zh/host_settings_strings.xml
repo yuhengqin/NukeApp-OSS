@@ -900,4 +900,10 @@
     <string name="host_prompt_pending">待适配。目前仅保存关键词，不会自动拦截提示。</string>
     <string name="host_prompt_hint">每行一词，自动去除首尾空白、空行和重复项。清空后不匹配。目前仅保存关键词，不会自动拦截提示。</string>
     <string name="host_prompt_single">单字容易误匹配，建议改用更完整的词。</string>
+    <string name="host_copy_media_links">快捷复制直链</string>
+    <string name="host_copy_media_description">在分享面板复制当前作品的视频播放链接或配乐链接。</string>
+    <string name="host_copy_video_url">复制视频直链</string>
+    <string name="host_copy_music_url">复制音乐直链</string>
+    <string name="host_copy_media_stale">作品或链接已变化，请重新打开分享面板。</string>
+    <string name="host_copy_media_failed">复制失败，请重试。</string>
 </resources>

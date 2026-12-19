@@ -1,6 +1,7 @@
 package io.github.nuke.oss.app.tiktok
 
 import io.github.nuke.oss.R
+import io.github.nuke.oss.app.tiktok.feature.feed.CopyMediaLinks
 import io.github.nuke.oss.app.tiktok.feature.feed.ShowVideoFields
 import io.github.nuke.oss.app.tiktok.feature.feed.sheetOf
 import io.github.nuke.oss.app.tiktok.sdk.feed.VideoFieldsReader
@@ -28,7 +29,9 @@ class VideoFieldsTest : HookHarness() {
     class Stats(@JvmField var digg_count: Long = 7, @JvmField var comment_count: Long = 3, @JvmField var share_count: Long = 0, @JvmField var play_count: Long = 0)
     class Image(@JvmField var width: Long = 100, @JvmField var height: Long = 200, @JvmField var urlList: List<String>? = listOf("https://img/1.jpg"))
     open class Base { @JvmField var desc: String? = "caption" }
+    class Music(@JvmField val playUrl: Url)
     class Aweme(
+        @JvmField var music: Music? = null,
         @JvmField var aweme_id: String? = "123", @JvmField var create_time: Long = 1_700_000_000, @JvmField var ip_attribution: String? = "广东",
         @JvmField var author: Author? = Author(), @JvmField var statistics: Stats? = Stats(), @JvmField var video: Video? = Video(),
         @JvmField var images: List<Any?>? = null, @JvmField var share_url: String? = "https://share/x",
@@ -100,6 +103,39 @@ class VideoFieldsTest : HookHarness() {
     private val prompts = RecordingPrompts()
     private val inline = io.github.nuke.oss.app.tiktok.feature.chat.BackgroundRunner { _, task -> task() }
     private val string: (Int, Array<out Any>) -> String = { id, args -> "t$id" + args.joinToString("") { ":$it" } }
+
+    @Test fun `quick actions share playback and soundtrack selection and reject stale or missing sources`() {
+        val writes = mutableListOf<String>()
+        var allowed = true
+        enable(CopyMediaLinks(entries, prompts) { _, value -> if (allowed) writes.add(value) else false })
+        val post = Aweme(music = Music(Url(listOf("file:///wrong", "//cdn/music"))))
+        val fields = VideoFieldsReader.read(post).sections.last().fields.associate { it.label to it.value }
+        val video = entries.added.single { it.key == "CopyVideoUrl" }
+        val music = entries.added.single { it.key == "CopyMusicUrl" }
+        val binding = checkNotNull(video.binding)
+        val original = binding(post)
+        var dismissed = 0
+        for (entry in listOf(video, music)) entry.onClick("activity", post) { dismissed++ }
+        assertEquals(listOf(fields[R.string.host_video_info_play_url], fields[R.string.host_video_info_music_url]), writes)
+        assertEquals(2, dismissed)
+        allowed = false
+        music.onClick("activity", post) { dismissed++ }
+        assertEquals(R.string.host_copy_media_failed, prompts.toasts.last().first)
+        assertEquals(2, dismissed)
+        post.aweme_id = "456"
+        assertTrue(original != binding(post))
+        post.music = null
+        assertNull(music.binding!!.invoke(post))
+        post.images = listOf(Image())
+        assertNull(binding(post))
+        post.images = null
+        post.video!!.play_addr = Url(listOf("", "https://", "file:///test"))
+        assertNull(binding(post))
+        allowed = true
+        video.onClick("activity", post) { error("invalid") }
+        assertEquals(R.string.host_copy_media_stale, prompts.toasts.last().first)
+        assertEquals(2, writes.size)
+    }
 
     private fun feature() = ShowVideoFields(entries, { files }, prompts, Logger {}, inline)
 

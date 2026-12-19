@@ -10,6 +10,9 @@ internal class SharePanelEntry(
     val key: String,
     val title: Int,
     val icon: Int,
+    // Null from a supplied binding hides the action. A changed binding invalidates an already drawn row.
+    val binding: ((Any) -> String?)? = null,
+    val onStale: () -> Unit = {},
     val onClick: (activity: Any, aweme: Any, dismissPanel: () -> Unit) -> Unit,
 )
 

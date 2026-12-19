@@ -54,7 +54,7 @@ internal class ShareFunctionMethods(type: Class<*>, labelName: String, clickName
 // and one more) and a click handler. A row of ours is a generated subclass of it whose getters answer from the entry,
 // and whose click calls the entry, after checking that the panel still shows the post it was made for. The subclass is
 // generated once per feature when it installs, into a code cache under the host's data directory, and extends the host
-// class while loading module classes through a loader that sees both. None of it has been run on a real host.
+// class while loading module classes through a loader that sees both.
 internal class AndroidSharePanelEntries(
     private val resolver: DexResolver,
     private val hostClassLoader: ClassLoader,
@@ -95,7 +95,7 @@ internal class AndroidSharePanelEntries(
         val constructor = proxyClass.resolve().firstConstructor { emptyParameters() }
         val active = AtomicBoolean(true)
         // Values never keep their weak keys, an Activity or the post.
-        val panels = WeakHashMap<Dialog, Boolean>()
+        val panels = WeakHashMap<Dialog, WeakReference<Any>>()
         val main = Handler(Looper.getMainLooper())
         scope.own(AutoCloseable {
             active.set(false)
@@ -110,9 +110,14 @@ internal class AndroidSharePanelEntries(
                 val rows = call.argument(0) as? List<*> ?: return@HookSpec
                 val firstRow = rows.firstOrNull() as? List<*> ?: return@HookSpec
                 if (firstRow.any { it == null || !functionClass.isInstance(it) }) return@HookSpec
+                val previous = panels.remove(panel)?.get()
+                val nativeRows = firstRow.filterNot { it === previous }
+                if (nativeRows.size != firstRow.size) call.setArgument(0, rows.toMutableList().apply { this[0] = nativeRows })
                 val shareArgs = panelArgs.get(panel) ?: return@HookSpec
                 val sharePackage = argsPackage.get(shareArgs) ?: return@HookSpec
                 val aweme = extractAweme.invoke(sharePackage) ?: return@HookSpec
+                val binding = entry.binding?.invoke(aweme)
+                if (entry.binding != null && binding == null) return@HookSpec
                 val activity = panel.ownerActivity ?: activityOf(panel.context) ?: return@HookSpec
                 if (activity.isFinishing || activity.isDestroyed) return@HookSpec
                 val title = strings.get(activity, entry.title) ?: return@HookSpec logger.log("feature=$featureId share_entry_skipped no_title")
@@ -126,14 +131,14 @@ internal class AndroidSharePanelEntries(
                                 // A panel reused for another post must never open this post's details.
                                 val current = panelRef.get()
                                 val expected = packageRef.get()
-                                if (active.get() && current != null && expected != null && current.isShowing &&
-                                    argsPackage.get(panelArgs.get(current) ?: return@InvocationHandler true) === expected) {
-                                    val currentAweme = extractAweme.invoke(expected)
-                                    val currentActivity = current.ownerActivity ?: activityOf(current.context)
-                                    if (currentAweme != null && currentActivity != null && !currentActivity.isFinishing && !currentActivity.isDestroyed) {
-                                        entry.onClick(currentActivity, currentAweme, current::dismiss)
-                                    }
-                                }
+                                if (!active.get() || current == null || !current.isShowing) return@InvocationHandler true
+                                val currentActivity = current.ownerActivity ?: activityOf(current.context)
+                                val currentAweme = if (panels[current]?.get() === proxy && expected != null &&
+                                    panelArgs.get(current)?.let(argsPackage::get) === expected
+                                ) extractAweme.invoke(expected) else null
+                                if (currentAweme != null && currentActivity != null && !currentActivity.isFinishing &&
+                                    !currentActivity.isDestroyed && entry.binding?.invoke(currentAweme) == binding
+                                ) entry.onClick(currentActivity, currentAweme, current::dismiss) else entry.onStale()
                                 true
                             }
                             method.name == label.name -> title
@@ -152,8 +157,8 @@ internal class AndroidSharePanelEntries(
                 contextDialog.set(state, panel)
                 contextActivity.set(state, activity)
                 // Both lists are copied: the host's lists may be immutable or shared with another panel.
-                call.setArgument(0, rows.toMutableList().apply { this[0] = listOf(function) + firstRow })
-                panels[panel] = true
+                call.setArgument(0, rows.toMutableList().apply { this[0] = listOf(function) + nativeRows })
+                panels[panel] = WeakReference(function)
             },
         ))
     }
