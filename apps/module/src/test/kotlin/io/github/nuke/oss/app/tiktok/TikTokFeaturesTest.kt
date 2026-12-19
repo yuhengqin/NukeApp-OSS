@@ -1,6 +1,7 @@
 package io.github.nuke.oss.app.tiktok
 
 import io.github.nuke.oss.app.tiktok.query.TikTokQueries
+import io.github.nuke.oss.app.tiktok.sdk.feed.FeedEvents
 import io.github.nuke.oss.app.shared.dex.mapSearch
 import com.ss.android.ugc.aweme.requesttask.idle.CheckUpdateRequest
 import com.ss.android.ugc.aweme.simkit.SimKitService
@@ -99,7 +100,7 @@ class TikTokFeaturesTest {
     }
 
     @Test fun `only the completion status pauses playback`() {
-        val feature = PauseOnPlaybackCompleted(resolver, loader)
+        val feature = PauseOnPlaybackCompleted(resolver, loader, FeedEvents(resolver, loader))
         enable(feature)
         val panel = Panel()
         call(TikTokQueries.PLAYER_EVENT, panel, PlayerEvent(3))

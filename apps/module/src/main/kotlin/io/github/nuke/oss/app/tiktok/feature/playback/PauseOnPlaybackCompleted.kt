@@ -8,6 +8,7 @@ import io.github.nuke.oss.app.shared.registry.HookEntry
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeatureServices
 import io.github.nuke.oss.app.tiktok.query.TikTokQueries
+import io.github.nuke.oss.app.tiktok.sdk.feed.FeedEvents
 import io.github.nuke.oss.hook.api.HookSpec
 import io.github.nuke.oss.runtime.FeatureScope
 import io.github.nuke.oss.runtime.RuntimeFeature
@@ -17,6 +18,7 @@ import io.github.nuke.oss.runtime.RuntimeFeature
 internal class PauseOnPlaybackCompleted(
     private val resolver: DexResolver,
     private val hostClassLoader: ClassLoader,
+    private val events: FeedEvents,
 ) : RuntimeFeature, UsesDexQueries {
     override val id = "PauseOnPlaybackCompleted"
     override val dexQueries = listOf(TikTokQueries.PLAYER_EVENT, TikTokQueries.PAUSE)
@@ -34,16 +36,15 @@ internal class PauseOnPlaybackCompleted(
             after = { call ->
                 val event = call.argument(0)
                 // A regular call of the panel's pause handler, made on the player event thread.
-                if (event != null && status.invoke(event) == COMPLETED) pause.invoke(call.receiver, true)
+                if (event != null && status.invoke(event) == FeedEvents.COMPLETED) pause.invoke(call.receiver, true)
             },
         ))
+        events.reserveCompletionForPause(scope)
     }
 
     companion object : TikTokFeature {
-        private const val COMPLETED = 7
-
         override fun create(services: TikTokFeatureServices) = with(services) {
-            listOf(PauseOnPlaybackCompleted(resolver, hostClassLoader))
+            listOf(PauseOnPlaybackCompleted(resolver, hostClassLoader, events))
         }
     }
 }

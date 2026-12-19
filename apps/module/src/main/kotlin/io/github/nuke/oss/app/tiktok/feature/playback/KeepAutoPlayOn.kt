@@ -16,7 +16,10 @@ import io.github.nuke.oss.app.shared.settings.ToggleOption
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeatureServices
 import io.github.nuke.oss.app.tiktok.feature.feed.HideFeedComponents
+import io.github.nuke.oss.app.tiktok.injector.AndroidPlaybackPage
+import io.github.nuke.oss.app.tiktok.sdk.feed.CommentDialog
 import io.github.nuke.oss.app.tiktok.sdk.feed.FeedEvents
+import io.github.nuke.oss.app.tiktok.sdk.feed.FeedPager
 import io.github.nuke.oss.hook.api.CallOutcome
 import io.github.nuke.oss.hook.api.HookCapability
 import io.github.nuke.oss.hook.api.HookSpec
@@ -34,9 +37,14 @@ internal interface AutoPlayButton {
     fun update(active: Boolean)
 }
 
+internal interface PlaybackPage {
+    fun install(scope: FeatureScope, foreground: (Boolean) -> Unit)
+    fun visible(pager: Any): Boolean
+}
+
 // Autoplay, in one of two schemes. Douyin's scheme turns the host's own autoplay on every time its view model is
 // created; the view model exposes the setting as its only no-argument getter of the host's live data type. The module
-// scheme moves the feed on itself: just before a video ends, and after a set time on live rooms and image posts. The
+// scheme moves the feed on itself: when the panel confirms completion, and after a set time on live rooms and image posts. The
 // optional floating button over the feed turns either scheme off and on again until the process ends.
 @HookEntry
 internal class KeepAutoPlayOn(
@@ -48,11 +56,13 @@ internal class KeepAutoPlayOn(
     private val viewModelName: String = VIEW_MODEL,
     private val liveDataName: String = LIVE_DATA,
     private val rightBarName: String = HideFeedComponents.RIGHT_BAR,
+    private val page: PlaybackPage = AndroidPlaybackPage(),
+    private val presenterName: String = CommentDialog.PRESENTER,
 ) : RuntimeFeature, UsesDexQueries {
     override val id = ID
     private val scheme = options.choice(SCHEME)
     override val dexQueries = if (scheme == MODULE) {
-        (FeedEvents.VIDEO_CHANGED + FeedEvents.PAGER + FeedEvents.PLAYBACK + FeedEvents.PROGRESS).distinct()
+        FeedEvents.VIDEO_CHANGED + FeedEvents.PLAYBACK + FeedEvents.PROGRESS + FeedEvents.PANEL_COMPLETION
     } else emptyList()
     private val showButton = options.toggle(BUTTON)
     private val liveMillis = options.number(LIVE_SECONDS) * 1000
@@ -146,37 +156,64 @@ internal class KeepAutoPlayOn(
         }
     }
 
-    // Video deadlines depend on playback progress. A live room or image post has its own dwell timer,
-    // independent of the video engine's play and pause notifications.
     private fun installModuleScheme(scope: FeatureScope) {
         val timers = scope.own(Timers(scheduler))
         val pager = events.pager(scope, ID)
         val lock = Any()
         var current: String? = null
         var playing = false
+        var foreground = false
+        var comments = false
         var dwell: Long? = null
         var advanced = false
+        var progressPage: FeedPager.Page? = null
+        var generation = 0L
 
-        fun scheduleMove(delay: Long) {
-            val target = current
+        fun invalidate() {
+            generation++
+            progressPage = null
+            timers.cancel(NEXT)
+        }
+
+        // Capture the page for a video. A live or photo timer can start before the pager is attached.
+        fun scheduleMove(delay: Long, expected: FeedPager.Page? = null, panelId: (() -> String?)? = null) {
+            val target = current ?: return
+            val ticket = generation
             timers.replace(NEXT, delay) {
+                val selected = expected ?: pager.page ?: return@replace
+                if (panelId != null && panelId() != target) return@replace
                 synchronized(lock) {
-                    if (!switchedOn || current != target || advanced || (dwell == null && !playing)) return@replace
-                    // Ignore late progress until the pager reports the next item. It may do so synchronously.
+                    if (ticket != generation || !switchedOn || comments || advanced || current != target) return@replace
+                    if (dwell == null && (!playing || events.pauseAtEnd)) return@replace
+                    // The host can synchronously report a new page inside next().
                     advanced = true
                 }
-                if (!pager.next()) synchronized(lock) {
+                if (!pager.next(selected, target, page::visible)) synchronized(lock) {
                     if (current == target) advanced = false
                 }
             }
         }
 
         fun resetTimer() {
-            timers.cancel(NEXT)
+            invalidate()
             val delay = dwell
-            if (switchedOn && !advanced && delay != null && delay > 0) scheduleMove(delay)
+            if (foreground && !comments && switchedOn && !advanced && delay != null && delay > 0) scheduleMove(delay)
         }
 
+        page.install(scope) { active ->
+            synchronized(lock) {
+                foreground = active
+                resetTimer()
+            }
+        }
+        CommentDialog.observe(scope, hostClassLoader, presenterName) { opened ->
+            synchronized(lock) {
+                if (comments != opened) {
+                    comments = opened
+                    resetTimer()
+                }
+            }
+        }
         events.onVideoChanged(scope, ID) { aweme ->
             val videoId = awemeId.of(aweme)?.get(aweme) as? String
             val wait = when {
@@ -185,7 +222,7 @@ internal class KeepAutoPlayOn(
                 else -> null
             }
             synchronized(lock) {
-                current = videoId
+                current = videoId?.takeIf { it.isNotBlank() }
                 dwell = wait
                 advanced = false
                 resetTimer()
@@ -194,15 +231,26 @@ internal class KeepAutoPlayOn(
         events.onPlayback(scope, ID, onPlay = { synchronized(lock) { playing = true } }, onPause = {
             synchronized(lock) {
                 playing = false
-                if (dwell == null) timers.cancel(NEXT)
+                if (dwell == null) invalidate()
             }
         })
         events.onProgress(scope, ID) { videoId, position, duration ->
-            val left = duration - position
-            if (duration <= 0 || left !in 0 until END_WINDOW_MS) return@onProgress
             synchronized(lock) {
-                if (!playing || !switchedOn || advanced || dwell != null || timers.isPending(NEXT)) return@onProgress
-                if (current != null && (videoId == null || videoId == current)) scheduleMove(left)
+                if (!foreground || dwell != null || advanced || !switchedOn || comments || current != videoId) return@onProgress
+                // Progress can veto a stale completion after a seek or loop, but never initiates a move.
+                // Allow one missed final sample at high playback rates.
+                invalidate()
+                if (playing && position in 1..duration && duration - position <= minOf(duration / 2, SAMPLE_SLACK_MS)) {
+                    progressPage = pager.page
+                }
+            }
+        }
+        events.onPanelCompletion(scope) { id, panelId ->
+            synchronized(lock) {
+                val expected = progressPage ?: return@onPanelCompletion
+                if (id != current || expected !== pager.page || advanced || !playing || comments || !switchedOn) return@onPanelCompletion
+                progressPage = null
+                if (!events.pauseAtEnd) scheduleMove(0, expected, panelId)
             }
         }
         if (showButton) installButton(scope) { synchronized(lock) { resetTimer() } }
@@ -225,7 +273,7 @@ internal class KeepAutoPlayOn(
         const val LIVE_DATA = "com.ss.android.ugc.aweme.kiwi.viewmodel.QLiveData"
         private const val NEXT = "next"
         private const val LIVE_TYPE = 101
-        private const val END_WINDOW_MS = 5000L
+        private const val SAMPLE_SLACK_MS = 1500L
         val OPTIONS = listOf(
             ChoiceOption(SCHEME, listOf(HOST, MODULE)),
             ToggleOption(BUTTON),

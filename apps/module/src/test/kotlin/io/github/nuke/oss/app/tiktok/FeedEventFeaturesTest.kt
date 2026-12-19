@@ -7,6 +7,7 @@ import io.github.nuke.oss.app.tiktok.feature.general.*
 import io.github.nuke.oss.app.tiktok.feature.playback.*
 import io.github.nuke.oss.app.tiktok.feature.screen.*
 import io.github.nuke.oss.app.tiktok.query.FeedQueries
+import io.github.nuke.oss.app.tiktok.query.TikTokQueries
 import io.github.nuke.oss.app.tiktok.query.OptionQueries
 import io.github.nuke.oss.app.tiktok.sdk.feed.FeedEvents
 import io.github.nuke.oss.app.tiktok.sdk.feed.FeedPager
@@ -166,10 +167,10 @@ class FeedEventFeaturesTest : HookHarness() {
             override fun install(scope: io.github.nuke.oss.runtime.FeatureScope) { tracked = events.pager(scope, id) }
         }
         enable(feature)
-        assertFalse(tracked.next())
-        backend.call(select, pager, 3, false, false, 0)
-        assertTrue(tracked.next())
-        assertEquals(listOf(4), pager.moves)
+        assertNull(tracked.page)
+        backend.call(select, pager, 0, false, false, 0)
+        assertTrue(tracked.next(checkNotNull(tracked.page), "a") { true })
+        assertEquals(listOf(1), pager.moves)
     }
 
     class Progress { fun onProgress(videoId: String?, position: Long, duration: Long) {} }
@@ -177,86 +178,208 @@ class FeedEventFeaturesTest : HookHarness() {
 
     private val progress = method(Progress::class.java, "onProgress", String::class.java, Long::class.javaPrimitiveType!!, Long::class.javaPrimitiveType!!)
 
-    @Test fun `the module scheme moves on just before a playing video ends`() {
-        val events = events(FeedQueries.PLAY_PROGRESS to listOf(progress))
-        enable(KeepAutoPlayOn(loader, events, scheduler, { RecordingAutoPlayButton() }, values(KeepAutoPlayOn.ID, KeepAutoPlayOn.OPTIONS, "scheme" to KeepAutoPlayOn.MODULE)))
-        val pager = Pager(PagerAdapter(listOf(Aweme("a"), Aweme("b"))))
+    class Status(val awemeId: String?, val status: Int = 7)
+    class Panel(var currentAweme: Any? = Aweme("a")) {
+        fun onEvent(event: Status) {}
+        var pauses = 0
+        fun handlePause(user: Boolean) { pauses++ }
+    }
+    class RightBar
+    private val panel = Panel()
+    private val event = method(Panel::class.java, "onEvent", Status::class.java)
+    private val panelQueries = arrayOf(
+        TikTokQueries.PLAYER_EVENT to listOf(event),
+        TikTokQueries.CURRENT_AWEME to listOf(method(Panel::class.java, "getCurrentAweme")),
+        TikTokQueries.PAUSE to listOf(method(Panel::class.java, "handlePause", Boolean::class.javaPrimitiveType!!)),
+    )
+    private val page = object : PlaybackPage {
+        var foreground = true
+        lateinit var active: (Boolean) -> Unit
+        override fun install(scope: io.github.nuke.oss.runtime.FeatureScope, foreground: (Boolean) -> Unit) {
+            active = foreground
+            active(true)
+        }
+        override fun visible(pager: Any) = foreground
+    }
+    private val ui = RecordingAutoPlayButton()
+    private val presenter = PauseOnCommentOpenTest.Presenter::class.java
+    private val dialog = method(presenter, "onCommentDialogEvent", PauseOnCommentOpenTest.DialogEvent::class.java)
+    private fun comments(state: Int) = backend.call(dialog, PauseOnCommentOpenTest.Presenter(), PauseOnCommentOpenTest.DialogEvent(state))
+    private fun end(id: String? = "a", code: Int = 7) = backend.call(event, panel, Status(id, code))
+    private fun tick(at: Long = 29_500L, total: Long = 30_000L, id: String? = "a") =
+        backend.call(progress, Progress(), id, at, total)
+
+    private fun module(events: FeedEvents, button: Boolean = true, vararg options: Pair<String, Any>) = KeepAutoPlayOn(
+        loader, events, scheduler, { ui },
+        values(KeepAutoPlayOn.ID, KeepAutoPlayOn.OPTIONS, "scheme" to KeepAutoPlayOn.MODULE, "button" to button, *options),
+        rightBarName = RightBar::class.java.name, page = page, presenterName = presenter.name,
+    )
+
+    private val feed by lazy { events(FeedQueries.PLAY_PROGRESS to listOf(progress), *panelQueries) }
+    private val adapter = mutableListOf(Aweme("a"), Aweme("b"))
+    private val pager = Pager(PagerAdapter(adapter))
+    private val engine = Engine()
+
+    private fun start() {
+        enable(module(feed))
+        backend.call(RightBar::class.java.getDeclaredConstructor())
         backend.call(select, pager, 0, true, false, 0)
-        backend.call(play, Engine())
-        backend.call(progress, Progress(), "a", 10_000L, 30_000L)
-        backend.call(progress, Progress(), "a", 27_000L, 30_000L)
-        backend.call(progress, Progress(), "a", 28_000L, 30_000L)
-        scheduler.advance(2_999)
+        backend.call(play, engine)
+    }
+
+    @Test fun `only the identified panel completion advances once and progress never schedules a move`() {
+        start()
+        tick()
+        scheduler.advance(100_000)
+        end(null)
+        end("b")
+        end(code = 6)
+        scheduler.advance(0)
         assertTrue(pager.moves.isEmpty())
-        scheduler.advance(1)
+        end()
+        end()
+        scheduler.advance(0)
+        tick()
+        end()
+        scheduler.advance(1000)
+        assertEquals(listOf(1), pager.moves)
+        assertTrue(failures.isEmpty())
+    }
+
+    @Test fun `rewinds speed changes and stalled progress cannot carry an old deadline or completion`() {
+        start()
+        tick(246_000, 250_000)
+        tick(81_000, 250_000)
+        scheduler.advance(6000)
+        end()
+        tick(37_400, 38_000)
+        end()
+        tick(8740, 38_000)
+        tick(8990, 38_000)
+        end()
+        scheduler.advance(40_000)
+        tick(37_400, 38_000)
+        scheduler.advance(40_000)
+        assertTrue(pager.moves.isEmpty())
+        end()
+        scheduler.advance(0)
         assertEquals(listOf(1), pager.moves)
     }
 
-    class RightBar
-
-    @Test fun `the switch button turns the module scheme off and on`() {
-        val events = events(FeedQueries.PLAY_PROGRESS to listOf(progress))
-        val ui = RecordingAutoPlayButton()
-        enable(KeepAutoPlayOn(
-            loader, events, scheduler, { ui }, values(KeepAutoPlayOn.ID, KeepAutoPlayOn.OPTIONS, "scheme" to KeepAutoPlayOn.MODULE, "button" to true),
-            rightBarName = RightBar::class.java.name,
-        ))
-        backend.call(RightBar::class.java.getDeclaredConstructor())
+    @Test fun `pause and a switch cycle cancel work and require fresh playback`() {
+        start()
+        tick()
+        end()
+        backend.call(pause, engine)
+        scheduler.advance(5000)
+        backend.call(play, engine)
+        end()
+        scheduler.advance(0)
+        assertTrue(pager.moves.isEmpty())
         val button = ui.attached.single()
-        assertTrue(button.active())
-        val pager = Pager(PagerAdapter(listOf(Aweme("a"), Aweme("b"), Aweme("c"))))
-        backend.call(select, pager, 0, true, false, 0)
-        backend.call(play, Engine())
+        tick()
+        end()
         button.onClick()
         assertFalse(button.active())
         assertEquals(listOf(false), ui.updates)
-        backend.call(progress, Progress(), "a", 28_000L, 30_000L)
-        scheduler.advance(5_000)
-        assertTrue(pager.moves.isEmpty())
+        tick()
+        end()
         button.onClick()
-        assertTrue(button.active())
-        backend.call(progress, Progress(), "a", 28_500L, 30_000L)
-        scheduler.advance(5_000)
+        end()
+        scheduler.advance(5000)
+        assertTrue(pager.moves.isEmpty())
+        tick()
+        tick(id = "b")
+        end()
+        scheduler.advance(0)
         assertEquals(listOf(1), pager.moves)
     }
 
-    @Test fun `switching off cancels the move and switching back on can requeue the same video`() {
-        val events = events(FeedQueries.PLAY_PROGRESS to listOf(progress))
-        val ui = RecordingAutoPlayButton()
-        enable(KeepAutoPlayOn(
-            loader, events, scheduler, { ui }, values(KeepAutoPlayOn.ID, KeepAutoPlayOn.OPTIONS, "scheme" to KeepAutoPlayOn.MODULE, "button" to true),
-            rightBarName = RightBar::class.java.name,
-        ))
-        backend.call(RightBar::class.java.getDeclaredConstructor())
-        val pager = Pager(PagerAdapter(listOf(Aweme("a"), Aweme("b"))))
-        backend.call(select, pager, 0, true, false, 0)
-        backend.call(play, Engine())
-        backend.call(progress, Progress(), "a", 28_000L, 30_000L)
-        ui.attached.single().onClick()
-        scheduler.advance(5_000)
+    @Test fun `comment open and background consume the completion without catch-up`() {
+        start()
+        tick()
+        end()
+        comments(1)
+        tick()
+        end()
+        comments(0)
+        scheduler.advance(0)
+        tick()
+        end()
+        page.active(false)
+        tick()
+        end()
+        page.active(true)
+        scheduler.advance(0)
+        tick()
+        end()
+        page.foreground = false
+        scheduler.advance(0)
+        page.foreground = true
+        end()
+        scheduler.advance(0)
         assertTrue(pager.moves.isEmpty())
-        ui.attached.single().onClick()
-        backend.call(progress, Progress(), "a", 29_000L, 30_000L)
-        scheduler.advance(1_000)
+        tick()
+        end()
+        scheduler.advance(0)
+        assertEquals(listOf(1), pager.moves)
+        assertTrue(failures.isEmpty())
+    }
+
+    @Test fun `main thread rechecks panel adapter pager index and page generation`() {
+        start()
+        tick()
+        end()
+        panel.currentAweme = null
+        scheduler.advance(0)
+        panel.currentAweme = Aweme("a")
+        tick()
+        end()
+        adapter[0] = Aweme("b")
+        scheduler.advance(0)
+        adapter[0] = Aweme("a")
+        tick()
+        end()
+        pager.current = 1
+        scheduler.advance(0)
+        pager.current = 0
+        tick()
+        end()
+        backend.call(select, pager, 1, true, false, 0)
+        backend.call(select, pager, 0, true, false, 0)
+        end()
+        scheduler.advance(0)
+        assertTrue(pager.moves.isEmpty())
+        tick()
+        end()
+        scheduler.advance(0)
+        assertEquals(listOf(1), pager.moves)
+    }
+
+    @Test fun `pause at completion owns the event while installed`() {
+        start()
+        val pauser = PauseOnPlaybackCompleted(resolver(*panelQueries), loader, feed)
+        enable(pauser)
+        tick()
+        end()
+        scheduler.advance(0)
+        assertEquals(1, panel.pauses)
+        assertTrue(pager.moves.isEmpty())
+        disable(pauser)
+        tick()
+        end()
+        scheduler.advance(0)
         assertEquals(listOf(1), pager.moves)
     }
 
     @Test fun `no button is added unless the option is on`() {
-        val ui = RecordingAutoPlayButton()
-        enable(KeepAutoPlayOn(
-            loader, events(FeedQueries.PLAY_PROGRESS to listOf(progress)), scheduler, { ui },
-            values(KeepAutoPlayOn.ID, KeepAutoPlayOn.OPTIONS, "scheme" to KeepAutoPlayOn.MODULE), rightBarName = RightBar::class.java.name,
-        ))
+        enable(module(feed, false))
         backend.call(RightBar::class.java.getDeclaredConstructor())
         assertTrue(ui.attached.isEmpty())
     }
 
     @Test fun `a button kept after the feature is turned off does nothing`() {
-        val ui = RecordingAutoPlayButton()
-        val feature = KeepAutoPlayOn(
-            loader, events(FeedQueries.PLAY_PROGRESS to listOf(progress)), scheduler, { ui },
-            values(KeepAutoPlayOn.ID, KeepAutoPlayOn.OPTIONS, "scheme" to KeepAutoPlayOn.MODULE, "button" to true), rightBarName = RightBar::class.java.name,
-        )
+        val feature = module(feed)
         enable(feature)
         backend.call(RightBar::class.java.getDeclaredConstructor())
         disable(feature)
@@ -265,87 +388,28 @@ class FeedEventFeaturesTest : HookHarness() {
         assertTrue(ui.updates.isEmpty())
     }
 
-    @Test fun `a pause or a new video stops the queued move`() {
-        val events = events(FeedQueries.PLAY_PROGRESS to listOf(progress))
-        enable(KeepAutoPlayOn(loader, events, scheduler, { RecordingAutoPlayButton() }, values(KeepAutoPlayOn.ID, KeepAutoPlayOn.OPTIONS, "scheme" to KeepAutoPlayOn.MODULE)))
-        val pager = Pager(PagerAdapter(listOf(Aweme("a"), Aweme("b"))))
-        backend.call(select, pager, 0, true, false, 0)
-        backend.call(play, Engine())
-        backend.call(progress, Progress(), "a", 27_000L, 30_000L)
-        backend.call(pause, Engine())
-        scheduler.advance(5_000)
-        backend.call(play, Engine())
-        backend.call(select, pager, 1, true, false, 0)
-        backend.call(progress, Progress(), "b", 27_000L, 30_000L)
-        backend.call(change, Player(), Aweme("c"), "")
-        scheduler.advance(5_000)
-        assertTrue(pager.moves.isEmpty())
-    }
-
-    @Test fun `resuming the same video schedules from fresh progress even after the old deadline`() {
-        val events = events(FeedQueries.PLAY_PROGRESS to listOf(progress))
-        enable(KeepAutoPlayOn(loader, events, scheduler, { RecordingAutoPlayButton() }, values(KeepAutoPlayOn.ID, KeepAutoPlayOn.OPTIONS, "scheme" to KeepAutoPlayOn.MODULE)))
-        val pager = Pager(PagerAdapter(listOf(Aweme("a"), Aweme("b"))))
-        val engine = Engine()
-        backend.call(select, pager, 0, true, false, 0)
-        backend.call(play, engine)
-        backend.call(progress, Progress(), "a", 27_000L, 30_000L)
-        backend.call(pause, engine)
-        scheduler.advance(4_000)
-        assertTrue(pager.moves.isEmpty())
-        backend.call(play, engine)
-        backend.call(progress, Progress(), "a", 28_000L, 30_000L)
-        scheduler.advance(2_000)
-        assertEquals(listOf(1), pager.moves)
-        backend.call(progress, Progress(), "a", 29_900L, 30_000L)
-        scheduler.advance(100)
-        assertEquals(listOf(1), pager.moves)
-    }
-
-    @Test fun `a short pause invalidates the old deadline and stale progress cannot replace the new move`() {
-        val events = events(FeedQueries.PLAY_PROGRESS to listOf(progress))
-        enable(KeepAutoPlayOn(loader, events, scheduler, { RecordingAutoPlayButton() }, values(KeepAutoPlayOn.ID, KeepAutoPlayOn.OPTIONS, "scheme" to KeepAutoPlayOn.MODULE)))
-        val pager = Pager(PagerAdapter(listOf(Aweme("a"), Aweme("b"))))
-        val engine = Engine()
-        backend.call(select, pager, 0, true, false, 0)
-        backend.call(play, engine)
-        backend.call(progress, Progress(), "a", 28_000L, 30_000L)
-        backend.call(pause, engine)
-        scheduler.advance(1_000)
-        backend.call(play, engine)
-        backend.call(progress, Progress(), "a", 28_000L, 30_000L)
-        scheduler.advance(1_000)
-        assertTrue(pager.moves.isEmpty())
-        backend.call(progress, Progress(), "b", 29_900L, 30_000L)
-        scheduler.advance(1_000)
-        assertEquals(listOf(1), pager.moves)
-    }
-
     @Test fun `live rooms and image posts move on after their own time`() {
         val events = FeedEvents(
             resolver(
                 FeedQueries.AWEME_CHANGED to listOf(method(LivePlayer::class.java, "change", LiveAweme::class.java, String::class.java)),
                 FeedQueries.PAGER_SELECT to listOf(select),
+                *panelQueries,
                 FeedQueries.VIDEO_ENGINE to listOf(method(Engine::class.java, "marker")),
                 FeedQueries.PLAY_PROGRESS to listOf(progress),
             ),
             loader, LiveAweme::class.java.name,
         )
-        enable(KeepAutoPlayOn(loader, events, scheduler, { RecordingAutoPlayButton() }, values(
-            KeepAutoPlayOn.ID, KeepAutoPlayOn.OPTIONS, "scheme" to KeepAutoPlayOn.MODULE, "live-seconds" to 20L, "images-seconds" to 0L,
-        )))
-        val pager = Pager(PagerAdapter(emptyList()))
-        backend.call(select, pager, 2, true, false, 0)
-        val change = method(LivePlayer::class.java, "change", LiveAweme::class.java, String::class.java)
-        backend.call(change, LivePlayer(), LiveAweme("photos", images = listOf("x")), "")
+        enable(module(events, false, "live-seconds" to 20L, "images-seconds" to 0L))
+        val pager = Pager(PagerAdapter(listOf(LiveAweme("photos", images = listOf("x")), LiveAweme("room", aweme_type = 101))))
+        backend.call(select, pager, 0, true, false, 0)
         backend.call(play, Engine())
         backend.call(progress, Progress(), "photos", 29_000L, 30_000L)
         scheduler.advance(60_000)
         assertTrue(pager.moves.isEmpty())
-        backend.call(change, LivePlayer(), LiveAweme("room", aweme_type = 101), "")
+        backend.call(select, pager, 1, true, false, 0)
         backend.call(pause, Engine())
         scheduler.advance(20_000)
-        assertEquals(listOf(3), pager.moves)
+        assertEquals(listOf(2), pager.moves)
     }
 
     class LivePlayer { fun change(aweme: LiveAweme?, from: String?) {} }
@@ -357,16 +421,12 @@ class FeedEventFeaturesTest : HookHarness() {
             resolver(
                 FeedQueries.AWEME_CHANGED to listOf(change),
                 FeedQueries.PAGER_SELECT to listOf(select),
+                *panelQueries,
                 FeedQueries.VIDEO_ENGINE to listOf(method(Engine::class.java, "marker")),
                 FeedQueries.PLAY_PROGRESS to listOf(progress),
             ), loader, HostPost::class.java.name,
         )
-        val ui = RecordingAutoPlayButton()
-        enable(KeepAutoPlayOn(
-            loader, events, scheduler, { ui }, values(KeepAutoPlayOn.ID, KeepAutoPlayOn.OPTIONS,
-                "scheme" to KeepAutoPlayOn.MODULE, "button" to true, "live-seconds" to 5L),
-            rightBarName = RightBar::class.java.name,
-        ))
+        enable(module(events, true, "live-seconds" to 5L))
         backend.call(RightBar::class.java.getDeclaredConstructor())
         val button = ui.attached.single()
         val pager = Pager(PagerAdapter(listOf(HostPost("room", 101), HostPost("video", 0))))
@@ -381,6 +441,8 @@ class FeedEventFeaturesTest : HookHarness() {
         backend.call(select, pager, 1, true, false, 0)
         backend.call(play, Engine())
         backend.call(progress, Progress(), "video", 29_000L, 30_000L)
+        panel.currentAweme = HostPost("video", 0)
+        end("video")
         scheduler.advance(1_000)
         assertEquals(listOf(1, 2), pager.moves)
     }

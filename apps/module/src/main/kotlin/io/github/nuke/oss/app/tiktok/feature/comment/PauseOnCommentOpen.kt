@@ -1,7 +1,6 @@
 package io.github.nuke.oss.app.tiktok.feature.comment
 
 import com.highcapable.kavaref.KavaRef.Companion.resolve
-import com.highcapable.kavaref.extension.toClass
 import io.github.nuke.oss.app.shared.dex.DexResolver
 import io.github.nuke.oss.app.shared.dex.UsesDexQueries
 import io.github.nuke.oss.app.shared.dex.methods
@@ -9,6 +8,7 @@ import io.github.nuke.oss.app.shared.registry.HookEntry
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeatureServices
 import io.github.nuke.oss.app.tiktok.query.FeedQueries
+import io.github.nuke.oss.app.tiktok.sdk.feed.CommentDialog
 import io.github.nuke.oss.core.Logger
 import io.github.nuke.oss.hook.api.CallOutcome
 import io.github.nuke.oss.hook.api.HookSpec
@@ -17,7 +17,6 @@ import io.github.nuke.oss.runtime.RuntimeFeature
 import java.lang.ref.WeakReference
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
-import java.lang.reflect.Modifier
 
 // Pauses the video while the comment panel is open and plays it again when the panel closes, ("打开/关闭
 // 暂停/播放视频"). The player is the video engine that last started playing. Only a video this feature paused is
@@ -44,30 +43,8 @@ internal class PauseOnCommentOpen(
         val engine = resolver.methods(hostClassLoader, FeedQueries.VIDEO_ENGINE).single().declaringClass
         val play = noArgument(engine, "play")
         val pause = noArgument(engine, "pause")
-        val presenter = presenterName.toClass(hostClassLoader)
-        val events = presenter.resolve().optional(silent = true).method { name = "onCommentDialogEvent"; parameterCount = 1; isSynthetic = false }.map { it.self }
-        check(events.size == 1) { "Expected one onCommentDialogEvent in ${presenter.name}, found ${events.size}" }
-        val dialogEvent = events.single().apply { isAccessible = true }
-        val states = dialogEvent.parameterTypes[0].declaredFields.filter {
-            !Modifier.isStatic(it.modifiers) && Modifier.isFinal(it.modifiers) && it.type == Int::class.javaPrimitiveType
-        }
-        check(states.size == 1) { "Expected one final int state in ${dialogEvent.parameterTypes[0].name}, found ${states.size}" }
-        val stateField = states.single().apply { isAccessible = true }
         val state = PlayerState()
-        scope.hooks.install(play, HookSpec(id = "Play", after = { call ->
-            if (call.outcome is CallOutcome.Returned) synchronized(state) {
-                state.current = WeakReference(call.receiver)
-                state.playing = true
-            }
-        }))
-        scope.hooks.install(pause, HookSpec(id = "Pause", after = { call ->
-            if (call.outcome is CallOutcome.Returned) synchronized(state) {
-                if (state.current.get() === call.receiver) state.playing = false
-            }
-        }))
-        scope.hooks.install(dialogEvent, HookSpec(id = "CommentDialog", after = { call ->
-            val event = call.argument(0) ?: return@HookSpec
-            val opened = stateField.getInt(event) == OPENED
+        CommentDialog.observe(scope, hostClassLoader, presenterName) { opened ->
             val (target, method) = synchronized(state) {
                 val current = state.current.get()
                 when {
@@ -81,7 +58,7 @@ internal class PauseOnCommentOpen(
                     }
                     else -> {
                         if (!opened) state.pausedByUs = WeakReference(null)
-                        return@HookSpec
+                        return@observe
                     }
                 }
             }
@@ -89,6 +66,17 @@ internal class PauseOnCommentOpen(
                 method.invoke(target)
             } catch (failure: InvocationTargetException) {
                 logger.log("feature=$id ${method.name}_failed ${failure.targetException.javaClass.simpleName}")
+            }
+        }
+        scope.hooks.install(play, HookSpec(id = "Play", after = { call ->
+            if (call.outcome is CallOutcome.Returned) synchronized(state) {
+                state.current = WeakReference(call.receiver)
+                state.playing = true
+            }
+        }))
+        scope.hooks.install(pause, HookSpec(id = "Pause", after = { call ->
+            if (call.outcome is CallOutcome.Returned) synchronized(state) {
+                if (state.current.get() === call.receiver) state.playing = false
             }
         }))
     }
@@ -98,8 +86,7 @@ internal class PauseOnCommentOpen(
             .singleOrNull()?.self?.apply { isAccessible = true } ?: error("${type.name} declares no single $name()")
 
     companion object : TikTokFeature {
-        const val PRESENTER = "com.ss.android.ugc.aweme.feed.quick.presenter.FeedCommentPresenter"
-        private const val OPENED = 1
+        const val PRESENTER = CommentDialog.PRESENTER
 
         override fun create(services: TikTokFeatureServices) = with(services) { listOf(PauseOnCommentOpen(resolver, hostClassLoader, logger)) }
     }

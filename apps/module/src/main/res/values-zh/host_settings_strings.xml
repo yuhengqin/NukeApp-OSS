@@ -332,7 +332,7 @@
     <string name="host_feature_share_link">分享链接净化</string>
     <string name="host_feature_share_link_description">分享视频链接时只复制链接本身，不带抖音附加的文字。</string>
     <string name="host_feature_autoplay">自动连播</string>
-    <string name="host_feature_autoplay_description">每次启动都打开抖音自带的自动连播。</string>
+    <string name="host_feature_autoplay_description">使用抖音自带连播或由模块在视频播完后翻页。</string>
     <string name="host_feature_video_quality">设置视频清晰度</string>
     <string name="host_feature_video_quality_description">选择视频流里视频播放的清晰度。</string>
     <string name="host_option_quality_level">清晰度</string>
@@ -367,7 +367,7 @@
     <string name="host_timed_close_message">%1$d 秒后自动关闭抖音</string>
     <string name="host_timed_close_cancel">取消</string>
     <string name="host_option_autoplay_scheme">方案</string>
-    <string name="host_option_autoplay_scheme_description">抖音方案保持抖音自带的自动连播开启；模块方案由模块自己翻到下一个视频。</string>
+    <string name="host_option_autoplay_scheme_description">模块方案仅在前台播放结束时翻页。阅读评论时不翻页，同时开启「播放结束自动暂停」时优先暂停。</string>
     <string name="host_choice_autoplay_host">抖音方案</string>
     <string name="host_choice_autoplay_module">模块方案</string>
     <string name="host_option_autoplay_button">悬浮开关</string>

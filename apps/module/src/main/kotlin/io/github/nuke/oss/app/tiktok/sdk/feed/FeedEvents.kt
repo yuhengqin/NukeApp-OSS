@@ -12,6 +12,7 @@ import io.github.nuke.oss.app.shared.reflect.NamedCall
 import io.github.nuke.oss.app.shared.reflect.NamedField
 import io.github.nuke.oss.app.shared.reflect.NamedFieldAlias
 import io.github.nuke.oss.app.tiktok.query.FeedQueries
+import io.github.nuke.oss.app.tiktok.query.TikTokQueries
 import io.github.nuke.oss.hook.api.CallOutcome
 import io.github.nuke.oss.hook.api.HookSpec
 import io.github.nuke.oss.runtime.FeatureScope
@@ -66,8 +67,11 @@ internal class FeedEvents(
     // The feed pager the user is on, for features that move to the next video.
     fun pager(scope: FeatureScope, featureId: String): FeedPager {
         val page = resolver.methods(hostClassLoader, PAGER).single().apply { isAccessible = true }
-        val tracked = FeedPager()
-        scope.hooks.install(page, HookSpec(id = "$featureId:TrackPager", after = { call -> call.receiver?.let(tracked::seen) }))
+        val tracked = FeedPager { view, index -> idOf(itemAt(view, index)) }
+        scope.hooks.install(page, HookSpec(id = "$featureId:TrackPager", after = { call ->
+            val index = call.argument(0) as? Int ?: return@HookSpec
+            if (call.outcome is CallOutcome.Returned) call.receiver?.let { tracked.seen(it, index) }
+        }))
         return tracked
     }
 
@@ -77,6 +81,34 @@ internal class FeedEvents(
         val pause = engine.noArgument("pause")
         scope.hooks.install(play, HookSpec(id = "$featureId:Play", before = { onPlay() }))
         scope.hooks.install(pause, HookSpec(id = "$featureId:Pause", before = { onPause() }))
+    }
+
+    @Volatile var pauseAtEnd = false
+        private set
+
+    fun reserveCompletionForPause(scope: FeatureScope) {
+        pauseAtEnd = true
+        scope.own(AutoCloseable { pauseAtEnd = false })
+    }
+
+    private fun idOf(video: Any?): String? = video?.let { awemeId.of(it)?.get(it) as? String }?.takeIf { it.isNotBlank() }
+
+    // The media engine's completion cannot identify the post. Only the panel event has both a
+    // named post ID and a way to check the panel again when the main thread consumes the event.
+    fun onPanelCompletion(scope: FeatureScope, listener: (String, () -> String?) -> Unit) {
+        val (event, current) = resolver.methods(hostClassLoader, PANEL_COMPLETION)
+        val type = event.parameterTypes.single()
+        val status = type.getMethod("getStatus")
+        val postId = type.getMethod("getAwemeId")
+        current.isAccessible = true
+        scope.hooks.install(event, HookSpec(id = "PanelCompletion", after = { call ->
+            if (call.outcome !is CallOutcome.Returned) return@HookSpec
+            val value = call.argument(0) ?: return@HookSpec
+            if (status.invoke(value) != COMPLETED) return@HookSpec
+            val id = postId.invoke(value) as? String ?: return@HookSpec
+            val panel = WeakReference(call.receiver ?: return@HookSpec)
+            if (id.isNotBlank()) listener(id) { panel.get()?.let { idOf(current.invoke(it)) } }
+        }))
     }
 
     fun onCompletion(scope: FeatureScope, featureId: String, listener: () -> Unit) {
@@ -118,14 +150,21 @@ internal class FeedEvents(
         val VIDEO_CHANGED: List<DexQuery> = listOf(FeedQueries.AWEME_CHANGED, FeedQueries.PAGER_SELECT)
         val PAGER: List<DexQuery> = listOf(FeedQueries.PAGER_SELECT)
         val PLAYBACK: List<DexQuery> = listOf(FeedQueries.VIDEO_ENGINE)
+        const val COMPLETED = 7
+        val PANEL_COMPLETION = listOf(TikTokQueries.PLAYER_EVENT, TikTokQueries.CURRENT_AWEME)
         val COMPLETION: List<DexQuery> = listOf(FeedQueries.PLAYBACK_COMPLETION)
         val PROGRESS: List<DexQuery> = listOf(FeedQueries.PLAY_PROGRESS)
     }
 }
 
 // The last feed pager seen settling on a page. Only a weak reference is kept.
-internal class FeedPager {
-    @Volatile private var pager: WeakReference<Any>? = null
+internal class FeedPager(private val itemId: (Any, Int) -> String?) {
+    class Page(view: Any, val index: Int) {
+        val pager = WeakReference(view)
+    }
+
+    @Volatile var page: Page? = null
+        private set
     private val currentItem = NamedCall("getCurrentItem")
     private val moveTo = object : ClassCache<Method?>() {
         override fun computeValue(type: Class<*>): Method? = type.resolve().optional(silent = true).firstMethodOrNull {
@@ -135,14 +174,16 @@ internal class FeedPager {
         }?.self?.apply { makeAccessible() }
     }
 
-    internal fun seen(view: Any) {
-        if (pager?.get() !== view) pager = WeakReference(view)
+    internal fun seen(view: Any, index: Int) {
+        val last = page
+        if (last?.pager?.get() !== view || last.index != index) page = Page(view, index)
     }
 
-    // Moves the pager on by one page the way the host's own smooth scroll does. False when no pager is known.
-    fun next(): Boolean {
-        val view = pager?.get() ?: return false
+    fun next(expected: Page, id: String, visible: (Any) -> Boolean): Boolean {
+        val view = expected.pager.get() ?: return false
+        if (page !== expected || !visible(view)) return false
         val index = currentItem.of(view)?.invoke(view) as? Int ?: return false
+        if (index != expected.index || itemId(view, index) != id) return false
         val move = moveTo.get(view.javaClass) ?: return false
         move.invoke(view, index + 1)
         return true

@@ -16,15 +16,27 @@ internal class ResumedActivity {
     @Volatile private var resumed: WeakReference<Activity>? = null
     private val serial = SERIAL.incrementAndGet()
 
-    fun install(scope: FeatureScope, featureId: String) {
+    fun install(
+        scope: FeatureScope,
+        featureId: String,
+        resumedActivity: (Activity) -> Unit = {},
+        pausedActivity: (Activity) -> Unit = {},
+    ) {
         val type = Instrumentation::class.resolve()
         val onResume = type.firstMethod { name = "callActivityOnResume"; parameters(Activity::class) }.self
         val onPause = type.firstMethod { name = "callActivityOnPause"; parameters(Activity::class) }.self
         scope.hooks.install(onResume, HookSpec(id = "$featureId:ActivityResumed#$serial", after = { call ->
-            (call.argument(0) as? Activity)?.let { resumed = WeakReference(it) }
+            (call.argument(0) as? Activity)?.let {
+                resumed = WeakReference(it)
+                resumedActivity(it)
+            }
         }))
         scope.hooks.install(onPause, HookSpec(id = "$featureId:ActivityPaused#$serial", before = { call ->
-            if (resumed?.get() === call.argument(0)) resumed = null
+            val activity = call.argument(0) as? Activity ?: return@HookSpec
+            if (resumed?.get() === activity) {
+                resumed = null
+                pausedActivity(activity)
+            }
         }))
     }
 

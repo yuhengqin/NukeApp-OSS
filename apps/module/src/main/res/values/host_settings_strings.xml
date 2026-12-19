@@ -333,7 +333,7 @@
     <string name="host_feature_share_link">Clean share links</string>
     <string name="host_feature_share_link_description">Copies only the link when a video is shared as a link, without Douyin\'s text around it.</string>
     <string name="host_feature_autoplay">Keep autoplay on</string>
-    <string name="host_feature_autoplay_description">Turns Douyin\'s own autoplay on every time it starts.</string>
+    <string name="host_feature_autoplay_description">Use Douyin autoplay or advance when a video finishes with the module.</string>
     <string name="host_feature_video_quality">Video quality</string>
     <string name="host_feature_video_quality_description">Chooses which bitrate feed videos play.</string>
     <string name="host_option_quality_level">Quality</string>
@@ -368,7 +368,7 @@
     <string name="host_timed_close_message">Douyin closes in %1$d seconds.</string>
     <string name="host_timed_close_cancel">Cancel</string>
     <string name="host_option_autoplay_scheme">Scheme</string>
-    <string name="host_option_autoplay_scheme_description">Douyin\'s scheme keeps Douyin\'s own autoplay on; the module scheme moves on to the next video itself.</string>
+    <string name="host_option_autoplay_scheme_description">The module advances only in the foreground with comments closed. Pause when playback ends takes priority.</string>
     <string name="host_choice_autoplay_host">Douyin</string>
     <string name="host_choice_autoplay_module">Module</string>
     <string name="host_option_autoplay_button">Floating switch</string>
