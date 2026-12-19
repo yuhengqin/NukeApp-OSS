@@ -131,13 +131,13 @@ private val CONTAINER_NAMES = setOf(
 )
 
 // The views each opacity setting applies to.
-internal class OpacityPlan(val bottom: List<Any>, val top: List<Any>, val right: List<Any>)
+internal class OpacityPlan(val bottom: List<Any>, val top: List<Any>, val right: List<Any>, val caption: List<Any>)
 
 // The three regions. A View belongs to one: the bottom setting wins over the top one where both name it (the
 // bottom tab bar), and the "watch full screen" entry takes the bottom setting through its parent. As in the clean
 // mode, nothing that is, holds or sits inside the comment panel is touched: the regions match generic layout classes
 // by name, and the panel and its input bar are built from the same ones.
-internal fun planOpacity(root: CleanNode): OpacityPlan {
+internal fun planOpacity(root: CleanNode, separateCaption: Boolean = false): OpacityPlan {
     val bottom = LinkedHashSet<CleanNode>()
     val top = LinkedHashSet<CleanNode>()
     val right = LinkedHashSet<CleanNode>()
@@ -159,10 +159,30 @@ internal fun planOpacity(root: CleanNode): OpacityPlan {
     val comments = commentViews(root)
     // A child already inherits its parent's alpha. Separate siblings (including a detached music
     // cover next to the action rail) each need their own cap.
-    fun outermost(region: Set<CleanNode>): List<Any> = region.filter { node ->
+    fun outermost(region: Set<CleanNode>): List<CleanNode> = region.filter { node ->
         node !in comments && generateSequence(node.parent) { it.parent }.none { it in region && it !in comments }
-    }.map { it.handle }
-    return OpacityPlan(outermost(bottom), outermost(top), outermost(right))
+    }
+    val captions = LinkedHashSet<CleanNode>()
+    val ancestors = HashSet<CleanNode>()
+    if (separateCaption) {
+        for (intro in bottom.filter { it.simpleName == "AwemeIntroInfoLayout" && it !in comments }) {
+            // Empty placeholders and ambiguous layouts keep the original bottom opacity.
+            val frame = intro.descendants().singleOrNull { candidate ->
+                candidate.simpleName == "FeedDescFrameLayout" && candidate !in comments &&
+                    candidate.descendants().any { it.idName == "desc" && it.kind == CleanNode.Kind.TEXT && !it.text.isNullOrBlank() }
+            } ?: continue
+            captions += frame
+            ancestors += generateSequence(frame.parent) { it.parent }
+        }
+    }
+    // Split every ancestor on the path to the caption. Siblings inherit one bottom cap each.
+    val controls = ArrayList<Any>()
+    fun distribute(node: CleanNode) {
+        if (node in captions || node in comments) return
+        if (node in ancestors) node.children.forEach(::distribute) else controls += node.handle
+    }
+    outermost(bottom).forEach(::distribute)
+    return OpacityPlan(controls, outermost(top).map { it.handle }, outermost(right).map { it.handle }, captions.map { it.handle })
 }
 
 // The controls the "hide video controls" setting can take off the screen, by the setting's names.

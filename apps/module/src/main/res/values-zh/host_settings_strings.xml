@@ -516,6 +516,10 @@
     <string name="host_feature_control_opacity_description">让视频流底部、顶部、右侧的控件更透明。</string>
     <string name="host_option_opacity_bottom">底部控件（%）</string>
     <string name="host_option_opacity_bottom_description">100 表示不改。</string>
+    <string name="host_option_opacity_separate">单独调节作品文案</string>
+    <string name="host_option_opacity_separate_description">默认跟随底部控件。无法单独识别正文时仍跟随底部。</string>
+    <string name="host_option_opacity_caption">作品文案（%）</string>
+    <string name="host_option_opacity_caption_description">开启单独调节后生效。0 表示完全透明，不影响作者信息和底部导航。</string>
     <string name="host_option_opacity_top">顶部控件（%）</string>
     <string name="host_option_opacity_top_description">限制顶部控件的不透明度，抖音仍可淡出。100 表示不改。</string>
     <string name="host_option_opacity_right">右侧控件（%）</string>

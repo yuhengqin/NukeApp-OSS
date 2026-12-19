@@ -222,9 +222,36 @@ class CleanModeTest : HookHarness() {
         assertEquals(0.3f, state.reconcile(0.3f))
     }
 
-    @Test fun `only the right controls allow zero`() {
-        val ranges = ControlOpacity.OPTIONS.associate { it.key to it.min }
-        assertEquals(mapOf("bottom" to 1L, "top" to 1L, "right" to 0L), ranges)
+    private fun caption(text: String) = node("FeedDescFrameLayout").add(
+        CleanNode("ScrollMentionTextView", "x.ScrollMentionTextView", text, null, Kind.TEXT, Any(), "desc"),
+    )
+
+    @Test fun `split the caption path once and leave the other bottom groups together`() {
+        val body = caption("body")
+        val author = node("Author")
+        val tag = node("Tag")
+        val intro = node("AwemeIntroInfoLayout").add(author).add(node("FeedDescRootLayout").add(tag).add(body))
+        val container = node("MeasureOnceFrameLayout").add(intro)
+        val nav = node("MainBottomTabContainer")
+        val tree = root(container, nav)
+        assertEquals(listOf(container.handle, nav.handle), planOpacity(tree).bottom)
+        val split = planOpacity(tree, separateCaption = true)
+        assertEquals(listOf(author.handle, tag.handle, nav.handle), split.bottom)
+        assertEquals(listOf(body.handle), split.caption)
+    }
+
+    @Test fun `unidentified empty or conflicting captions preserve the original group`() {
+        val empty = node("AwemeIntroInfoLayout").add(caption(" "))
+        val ambiguous = node("AwemeIntroInfoLayout").add(caption("a")).add(caption("b"))
+        val other = node("AwemeIntroInfoLayout").add(node("FeedDescFrameLayout").add(node("Title", Kind.TEXT, text = "x")))
+        val plan = planOpacity(root(empty, ambiguous, other, caption("outside")), separateCaption = true)
+        assertEquals(listOf(empty.handle, ambiguous.handle, other.handle), plan.bottom)
+        assertTrue(plan.caption.isEmpty())
+    }
+
+    @Test fun `only the caption and right controls allow zero`() {
+        val ranges = ControlOpacity.OPTIONS.filterIsInstance<io.github.nuke.oss.app.shared.settings.NumberOption>().associate { it.key to it.min }
+        assertEquals(mapOf("bottom" to 1L, "top" to 1L, "right" to 0L, "caption" to 0L), ranges)
         opacity.root = root(node("FeedRightScaleView", Kind.LINEAR))
         enable(opacity(right = 0))
         backend.call(method(Changer::class.java, "change", com.ss.android.ugc.aweme.feed.model.Aweme::class.java, String::class.java), Changer(), com.ss.android.ugc.aweme.feed.model.Aweme("a"), "")

@@ -6,6 +6,7 @@ import io.github.nuke.oss.app.shared.dex.UsesDexQueries
 import io.github.nuke.oss.app.shared.registry.HookEntry
 import io.github.nuke.oss.app.shared.settings.NumberOption
 import io.github.nuke.oss.app.shared.settings.OptionValues
+import io.github.nuke.oss.app.shared.settings.ToggleOption
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeatureServices
 import io.github.nuke.oss.app.tiktok.sdk.feed.FeedEvents
@@ -33,11 +34,12 @@ internal class ControlOpacity(
     override val id = ID
     override val dexQueries = FeedEvents.VIDEO_CHANGED
     private val bottom = options.number(BOTTOM) / 100f
+    private val caption = if (options.toggle(SEPARATE_CAPTION)) options.number(CAPTION) / 100f else bottom
     private val top = options.number(TOP) / 100f
     private val right = options.number(RIGHT) / 100f
 
     override fun install(scope: FeatureScope) {
-        if (bottom == 1f && top == 1f && right == 1f) return
+        if (bottom == 1f && caption == 1f && top == 1f && right == 1f) return
         val timers = scope.own(Timers(scheduler))
         fun refresh() {
             for ((index, delay) in REAPPLY_MS.withIndex()) timers.replace("apply-$index", delay) { sweep() }
@@ -48,10 +50,11 @@ internal class ControlOpacity(
 
     private fun sweep() {
         val root = screen.snapshot() ?: return
-        val plan = planOpacity(root)
+        val plan = planOpacity(root, separateCaption = caption != bottom)
         screen.bind(buildMap {
             if (top < 1f) plan.top.forEach { put(it, top) }
             if (bottom < 1f) plan.bottom.forEach { put(it, bottom) }
+            if (caption < 1f) plan.caption.forEach { put(it, caption) }
             if (right < 1f) plan.right.forEach { put(it, right) }
         })
     }
@@ -59,11 +62,15 @@ internal class ControlOpacity(
     companion object : TikTokFeature {
         const val ID = "ControlOpacity"
         const val BOTTOM = "bottom"
+        const val SEPARATE_CAPTION = "separate-caption"
+        const val CAPTION = "caption"
         const val TOP = "top"
         const val RIGHT = "right"
         private val REAPPLY_MS = listOf(0L, 300L, 800L, 1500L)
         val OPTIONS = listOf(
             NumberOption(BOTTOM, default = 100, min = 1, max = 100),
+            ToggleOption(SEPARATE_CAPTION),
+            NumberOption(CAPTION, default = 100, min = 0, max = 100),
             NumberOption(TOP, default = 100, min = 1, max = 100),
             NumberOption(RIGHT, default = 100, min = 0, max = 100),
         )

@@ -517,6 +517,10 @@
     <string name="host_feature_control_opacity_description">Makes the bottom, top and right controls of the feed more transparent.</string>
     <string name="host_option_opacity_bottom">Bottom controls (%)</string>
     <string name="host_option_opacity_bottom_description">100 leaves them as they are.</string>
+    <string name="host_option_opacity_separate">Set caption opacity separately</string>
+    <string name="host_option_opacity_separate_description">Otherwise the caption follows the bottom controls. If the caption cannot be identified, it still follows them.</string>
+    <string name="host_option_opacity_caption">Video caption (%)</string>
+    <string name="host_option_opacity_caption_description">With separate opacity on, 0 makes the caption transparent. Author and navigation controls keep their own opacity.</string>
     <string name="host_option_opacity_top">Top controls (%)</string>
     <string name="host_option_opacity_top_description">Caps opacity while allowing the title bar to fade out. 100 leaves it unchanged.</string>
     <string name="host_option_opacity_right">Right controls (%)</string>

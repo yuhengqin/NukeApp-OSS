@@ -301,6 +301,8 @@ internal val optionLabels = mapOf<String, OptionLabel>(
     "CleanMode/hide-status-bar" to OptionLabel(R.string.host_option_clean_hide_status),
     "CleanMode/keep-clickable" to OptionLabel(R.string.host_option_clean_keep_click, R.string.host_option_clean_keep_click_description),
     "ControlOpacity/bottom" to OptionLabel(R.string.host_option_opacity_bottom, R.string.host_option_opacity_bottom_description),
+    "ControlOpacity/separate-caption" to OptionLabel(R.string.host_option_opacity_separate, R.string.host_option_opacity_separate_description),
+    "ControlOpacity/caption" to OptionLabel(R.string.host_option_opacity_caption, R.string.host_option_opacity_caption_description),
     "ControlOpacity/top" to OptionLabel(R.string.host_option_opacity_top, R.string.host_option_opacity_top_description),
     "ControlOpacity/right" to OptionLabel(R.string.host_option_opacity_right, R.string.host_option_opacity_right_description),
     "HideVideoControls/hidden" to OptionLabel(R.string.host_option_video_controls_hidden, R.string.host_option_video_controls_hidden_description, mapOf("feedback" to R.string.host_choice_video_controls_feedback, "search" to R.string.host_choice_video_controls_search, "menu" to R.string.host_choice_video_controls_menu, "danmaku" to R.string.host_choice_video_controls_danmaku, "full-screen" to R.string.host_choice_video_controls_full_screen)),
