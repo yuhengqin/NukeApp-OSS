@@ -12,19 +12,16 @@ import io.github.nuke.oss.app.shared.reflect.callByName
 import io.github.nuke.oss.app.shared.registry.HookEntry
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeatureServices
-import io.github.nuke.oss.app.tiktok.feature.chat.BackgroundRunner
-import io.github.nuke.oss.app.tiktok.feature.chat.threadRunner
 import io.github.nuke.oss.app.tiktok.query.DownloadQueries
 import io.github.nuke.oss.app.tiktok.sdk.media.MediaFiles
+import io.github.nuke.oss.app.tiktok.sdk.media.MediaKind
+import io.github.nuke.oss.app.tiktok.sdk.media.MediaRequest
 import io.github.nuke.oss.app.tiktok.sdk.media.mediaUrls
-import io.github.nuke.oss.core.Logger
 import io.github.nuke.oss.hook.api.CallOutcome
 import io.github.nuke.oss.hook.api.HookCapability
 import io.github.nuke.oss.hook.api.HookSpec
 import io.github.nuke.oss.runtime.FeatureScope
 import io.github.nuke.oss.runtime.RuntimeFeature
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicBoolean
 
 // Adds a save entry to the long-press menu of voice comments (audio) or sticker comments (emoji). Both ride on the
 // host's "save image" menu item: it is shown for a comment that has something to save, its white-list gains
@@ -38,8 +35,6 @@ internal class SaveCommentMedia(
     private val hostClassLoader: ClassLoader,
     private val files: () -> MediaFiles,
     private val prompts: HostPrompts,
-    private val logger: Logger,
-    private val runner: BackgroundRunner = threadRunner,
 ) : RuntimeFeature, UsesDexQueries {
     override val dexQueries = listOfNotNull(
         DownloadQueries.SAVE_VISIBLE, DownloadQueries.SAVE_CLICK, DownloadQueries.COMMENT_WHITE_LIST,
@@ -49,8 +44,6 @@ internal class SaveCommentMedia(
     private val emojiField = NamedField("emoji")
     private val animateUrl = NamedField("animateUrl")
     private val staticUrl = NamedField("staticUrl")
-    private val pending = ConcurrentHashMap.newKeySet<String>()
-    private val active = AtomicBoolean()
 
     override fun install(scope: FeatureScope) {
         prompts.install(scope)
@@ -60,8 +53,6 @@ internal class SaveCommentMedia(
         listOf(visible, click, whiteList).forEach { it.isAccessible = true }
         listOfNotNull(paramsField, commentField, contentField).forEach { it.isAccessible = true }
         val media = files()
-        active.set(true)
-        scope.own(AutoCloseable { active.set(false) })
         fun commentOf(item: Any) = paramsField.get(item)?.let(commentField::get)
         scope.hooks.install(visible, HookSpec(id = "Visible", requiredCapabilities = setOf(HookCapability.OUTCOME_REWRITE), after = { call ->
             val comment = call.receiver?.let(::commentOf) ?: return@HookSpec
@@ -78,36 +69,9 @@ internal class SaveCommentMedia(
             if (addresses.isEmpty()) return@HookSpec
             call.returnEarly(null)
             val activity = item.callByName("getActivity")
-            if (activity != null && media.requestStoragePermission(activity)) return@HookSpec prompts.toast(R.string.host_notice_media_permission)
-            save(media, activity, addresses)
+                ?: return@HookSpec prompts.toast(R.string.host_media_write_failed)
+            media.save(activity, MediaRequest(if (audio) MediaKind.VOICE else MediaKind.STICKER, addresses))
         }))
-    }
-
-    private fun save(media: MediaFiles, activity: Any?, addresses: List<String>) {
-        val context = activity ?: return prompts.toast(R.string.host_notice_media_failed, "no activity")
-        val key = addresses.first()
-        if (!pending.add(key)) return
-        prompts.toast(R.string.host_notice_media_saving)
-        runner.run(0) {
-            try {
-                media.save(context, addresses, audio)
-                logger.log("feature=$id saved")
-                prompts.toast(R.string.host_notice_media_saved)
-            } catch (failure: java.io.IOException) {
-                fail(failure)
-            } catch (failure: IllegalStateException) {
-                fail(failure)
-            } catch (failure: IllegalArgumentException) {
-                fail(failure)
-            } finally {
-                pending.remove(key)
-            }
-        }
-    }
-
-    private fun fail(failure: Exception) {
-        logger.log("feature=$id save_failed ${failure.javaClass.simpleName}")
-        prompts.toast(R.string.host_notice_media_failed, (failure.message ?: failure.javaClass.simpleName).take(REASON_LENGTH))
     }
 
     // The addresses this kind can save for the comment, best first; empty when it has nothing for this kind.
@@ -126,12 +90,11 @@ internal class SaveCommentMedia(
     companion object : TikTokFeature {
         const val AUDIO_ID = "SaveCommentAudio"
         const val EMOJI_ID = "SaveCommentEmoji"
-        private const val REASON_LENGTH = 200
 
         override fun create(services: TikTokFeatureServices) = with(services) {
             listOf(
-                SaveCommentMedia(AUDIO_ID, true, resolver, hostClassLoader, mediaFiles, prompts(AUDIO_ID), logger),
-                SaveCommentMedia(EMOJI_ID, false, resolver, hostClassLoader, mediaFiles, prompts(EMOJI_ID), logger),
+                SaveCommentMedia(AUDIO_ID, true, resolver, hostClassLoader, mediaFiles, prompts(AUDIO_ID)),
+                SaveCommentMedia(EMOJI_ID, false, resolver, hostClassLoader, mediaFiles, prompts(EMOJI_ID)),
             )
         }
     }

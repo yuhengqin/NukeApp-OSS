@@ -1,0 +1,32 @@
+<resources>
+    <string name="host_media_directories">保存目录</string>
+    <string name="host_media_video">视频</string>
+    <string name="host_media_image">图片</string>
+    <string name="host_media_audio">音频</string>
+    <string name="host_media_sticker">表情</string>
+    <string name="host_media_voice">评论语音</string>
+    <string name="host_media_music">音乐</string>
+    <string name="host_media_avatar">头像</string>
+    <string name="host_media_image_path">%1$s（头像在 avatar 子目录）</string>
+    <string name="host_media_audio_path">%1$s（评论语音在 audio 子目录）</string>
+    <string name="host_media_reselect">目录或授权已失效，请在保存目录中重新选择。</string>
+    <string name="host_media_checking">正在检查目录…</string>
+    <string name="host_media_reset">恢复默认</string>
+    <string name="host_media_scope">适用范围</string>
+    <string name="host_media_pick_failed">无法取得此目录的长期读写权限。已保留原设置，请选择其他目录。</string>
+    <string name="host_media_hint">点选类别可更改之后的保存位置。仅影响模块保存的文件，已有文件和抖音原生下载不变。恢复默认不会撤销抖音的目录权限。</string>
+    <string name="host_media_transfer">正在接收 %1$s</string>
+    <string name="host_media_retry">正在重试 %1$s</string>
+    <string name="host_media_convert">正在转换</string>
+    <string name="host_media_write">正在写入</string>
+    <string name="host_media_publish">正在发布</string>
+    <string name="host_media_saved">已保存 100%% · %1$s</string>
+    <string name="host_media_write_failed">写入失败，请检查保存位置后重试。</string>
+    <string name="host_media_no_source">没有可用的资源地址。</string>
+    <string name="host_media_pending">此文件正在保存。</string>
+    <string name="host_media_cancelled">已取消保存。</string>
+    <string name="host_media_space">存储空间不足，清理后请重试。</string>
+    <string name="host_media_limit">此类资源不能超过 128 MiB。</string>
+    <string name="host_media_network">未能完整接收文件，请检查网络后重试。</string>
+    <string name="host_media_invalid">文件格式不符或无法转换。</string>
+</resources>

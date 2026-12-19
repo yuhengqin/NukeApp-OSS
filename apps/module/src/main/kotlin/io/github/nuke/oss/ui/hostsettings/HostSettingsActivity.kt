@@ -92,6 +92,7 @@ class HostSettingsActivity : ComponentActivity() {
                 pets = settings.pets,
                 mcp = settings.mcp,
                 rescan = settings.rescan,
+                directories = settings.directories,
                 onRefresh = settings::refresh,
                 featureFiles = settings.featureFiles,
                 onUiChange = settings::setUi,

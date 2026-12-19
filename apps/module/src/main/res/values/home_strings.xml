@@ -65,7 +65,7 @@
     <string name="host_debug_config_title">Configuration</string>
     <string name="host_debug_config_exported">Configuration exported.</string>
     <string name="host_debug_config_export_failed">Could not write the file. Check the destination and free space, then try again.</string>
-    <string name="host_debug_config_imported">Imported %1$d settings. Restart the app to apply them.</string>
+    <string name="host_debug_config_imported">Imported %1$d settings. Restart the app to apply them. Custom folders stay on this device. Reselect any missing folders in Save folders.</string>
     <string name="host_debug_config_read_failed">Could not read the file.</string>
     <string name="host_debug_config_not_config">This file is not a NukeApp-OSS configuration. Nothing was changed.</string>
     <string name="host_debug_config_other_host">This configuration was exported from %1$s, not this app. Nothing was changed.</string>

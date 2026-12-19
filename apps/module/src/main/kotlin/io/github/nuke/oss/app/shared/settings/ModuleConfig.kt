@@ -9,6 +9,8 @@ internal enum class ConfigKind { BOOLEAN, INT, LONG, FLOAT, STRING }
 // The store behind the module's preferences in one host, as typed values under flat keys.
 internal interface ConfigValues {
     fun all(): Map<String, Any?>
+    fun boolean(key: String): Boolean = all()[key] == true
+    fun string(key: String): String? = all()[key] as? String
     fun put(key: String, value: Any)
     fun remove(key: String)
     fun clear()

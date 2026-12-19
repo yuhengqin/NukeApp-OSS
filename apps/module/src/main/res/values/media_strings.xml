@@ -1,0 +1,32 @@
+<resources>
+    <string name="host_media_directories">Save folders</string>
+    <string name="host_media_video">Video</string>
+    <string name="host_media_image">Images</string>
+    <string name="host_media_audio">Audio</string>
+    <string name="host_media_sticker">Stickers</string>
+    <string name="host_media_voice">Voice comment</string>
+    <string name="host_media_music">Music</string>
+    <string name="host_media_avatar">Avatar</string>
+    <string name="host_media_image_path">%1$s (avatars in avatar)</string>
+    <string name="host_media_audio_path">%1$s (voice comments in audio)</string>
+    <string name="host_media_reselect">Folder unavailable. Select it again in Save folders.</string>
+    <string name="host_media_checking">Checking folder…</string>
+    <string name="host_media_reset">Reset</string>
+    <string name="host_media_scope">Applies to</string>
+    <string name="host_media_pick_failed">Cannot keep read and write access to this folder. Your selection was unchanged. Choose another folder.</string>
+    <string name="host_media_hint">Tap a category to change where future module saves go. Existing files and Douyin downloads are unaffected. Resetting leaves Douyin folder permissions intact.</string>
+    <string name="host_media_transfer">Receiving %1$s</string>
+    <string name="host_media_retry">Retrying %1$s</string>
+    <string name="host_media_convert">Converting</string>
+    <string name="host_media_write">Writing</string>
+    <string name="host_media_publish">Publishing</string>
+    <string name="host_media_saved">Saved 100%% · %1$s</string>
+    <string name="host_media_write_failed">Could not write the file. Check the folder and try again.</string>
+    <string name="host_media_no_source">No source is available.</string>
+    <string name="host_media_pending">This file is already being saved.</string>
+    <string name="host_media_cancelled">Save cancelled.</string>
+    <string name="host_media_space">Not enough space. Free up space and try again.</string>
+    <string name="host_media_limit">This type of media is limited to 128 MiB.</string>
+    <string name="host_media_network">Download incomplete. Check the connection and try again.</string>
+    <string name="host_media_invalid">Unexpected format or conversion failed.</string>
+</resources>

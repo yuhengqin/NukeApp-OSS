@@ -40,6 +40,7 @@ import com.adamglin.PhosphorIcons
 import com.adamglin.phosphoricons.Regular
 import com.adamglin.phosphoricons.regular.Bug
 import com.adamglin.phosphoricons.regular.Code
+import com.adamglin.phosphoricons.regular.Folder
 import com.adamglin.phosphoricons.regular.Info
 import com.adamglin.phosphoricons.regular.Palette
 import com.adamglin.phosphoricons.regular.ShareNetwork
@@ -52,6 +53,7 @@ import io.github.nuke.oss.app.shared.integrity.DeviceTrust
 import io.github.nuke.oss.app.shared.settings.HostAccount
 import io.github.nuke.oss.app.shared.settings.PetConsole
 import io.github.nuke.oss.app.shared.settings.McpConsole
+import io.github.nuke.oss.app.shared.settings.MediaDirectories
 import io.github.nuke.oss.app.shared.settings.ProtocolConsole
 import io.github.nuke.oss.app.shared.settings.HostContactList
 import io.github.nuke.oss.app.shared.settings.HostFeature
@@ -91,6 +93,7 @@ import androidx.activity.compose.BackHandler
 
 private const val DEBUG = "debug"
 private const val APPEARANCE = "appearance"
+private const val DIRECTORIES = "directories"
 private const val ABOUT = "about"
 private const val SCRIPTS = "scripts"
 // Not a page: this tile opens the import and export dialog.
@@ -113,6 +116,7 @@ internal fun HostSettingsScreen(
     pets: PetConsole?,
     mcp: McpConsole?,
     rescan: ManualRescan?,
+    directories: MediaDirectories?,
     onRefresh: () -> Unit,
     featureFiles: java.io.File?,
     onUiChange: (UiConfig) -> Unit,
@@ -145,12 +149,13 @@ internal fun HostSettingsScreen(
             ui = state.ui,
             backgroundFile = state.backgroundFile,
             home = { open ->
-                Home(state, query, onQueryChange, onToggle, openOptions, onKeywords, onSafeMode, onExportConfig, onImportConfig, onRestartHost, close, open)
+                Home(state, directories != null, query, onQueryChange, onToggle, openOptions, onKeywords, onSafeMode, onExportConfig, onImportConfig, onRestartHost, close, open)
             },
             destination = { key, back ->
                 val category = FeatureCategory.entries.firstOrNull { it.key == key }
                 when {
                     key == APPEARANCE && live -> AppearanceDestination(state.ui, onUiChange, onPickBackground, onRemoveBackground, back)
+                    key == DIRECTORIES && live && directories != null -> MediaDirectoryPage(directories, back)
                     key == ABOUT -> AboutDestination(BuildConfig.VERSION_NAME, back)
                     key == SCRIPTS && live -> ScriptsDestination(scripts, back)
                     key == DEBUG && live -> ModuleDebugPage(state, rescan, onRefresh, onBugReports, onUnlock, onCleanConfig, onExportFailures, onRestartHost, back)
@@ -253,6 +258,7 @@ internal fun HostSettingsScreen(
 @Composable
 private fun Home(
     state: HostSettingsUiState,
+    hasDirectories: Boolean,
     query: String,
     onQueryChange: (String) -> Unit,
     onToggle: (String, Boolean) -> Unit,
@@ -293,7 +299,9 @@ private fun Home(
     val aboutTile = HomeTile(stringResource(R.string.manager_about_title), PhosphorIcons.Regular.Info, ABOUT)
     val configTile = HomeTile(stringResource(R.string.host_config_entry), PhosphorIcons.Regular.ShareNetwork, CONFIG)
     val scriptsTile = HomeTile(stringResource(R.string.script_home_entry), PhosphorIcons.Regular.Code, SCRIPTS)
-    val general = if (live) listOf(debugTile, scriptsTile, appearanceTile, configTile, aboutTile) else listOf(aboutTile)
+    val directoryTile = HomeTile(stringResource(R.string.host_media_directories), PhosphorIcons.Regular.Folder, DIRECTORIES)
+    val general = if (live) listOfNotNull(debugTile, scriptsTile, appearanceTile, directoryTile.takeIf { hasDirectories }, configTile, aboutTile)
+        else listOf(aboutTile)
     val appName = stringResource(R.string.manager_app_name)
     HomePage(
         title = appName,

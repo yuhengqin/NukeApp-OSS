@@ -8,83 +8,144 @@ import android.graphics.Bitmap
 import android.media.MediaExtractor
 import android.media.MediaMetadataRetriever
 import android.media.MediaScannerConnection
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.provider.OpenableColumns
+import android.widget.Toast
 import com.highcapable.kavaref.KavaRef.Companion.resolve
 import com.highcapable.kavaref.extension.toClass
 import com.shakster.gifkt.GifEncoder
+import io.github.nuke.oss.R
+import io.github.nuke.oss.app.shared.activity.ModulePackage
 import io.github.nuke.oss.app.shared.reflect.callByName
-import io.github.nuke.oss.app.tiktok.sdk.media.ImageFolder
+import io.github.nuke.oss.app.shared.settings.DirectoryUnavailable
+import io.github.nuke.oss.app.shared.settings.MediaCategory
+import io.github.nuke.oss.app.shared.settings.MediaDirectories
+import io.github.nuke.oss.app.shared.settings.MediaDirectory
+import io.github.nuke.oss.app.shared.settings.MediaTrees
 import io.github.nuke.oss.app.tiktok.sdk.media.MediaFileType
 import io.github.nuke.oss.app.tiktok.sdk.media.MediaFiles
+import io.github.nuke.oss.app.tiktok.sdk.media.MediaFormat
+import io.github.nuke.oss.app.tiktok.sdk.media.MediaKind
+import io.github.nuke.oss.app.tiktok.sdk.media.MediaLimit
+import io.github.nuke.oss.app.tiktok.sdk.media.MediaNetwork
+import io.github.nuke.oss.app.tiktok.sdk.media.MediaRequest
+import io.github.nuke.oss.app.tiktok.sdk.media.MediaSpace
+import io.github.nuke.oss.app.tiktok.sdk.media.MediaTask
+import io.github.nuke.oss.app.tiktok.sdk.media.SaveStage
+import io.github.nuke.oss.core.BuildIdentity
+import io.github.nuke.oss.core.Logger
 import java.io.File
 import java.io.InputStream
+import java.lang.ref.WeakReference
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.UUID
+import java.util.WeakHashMap
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.io.buffered
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 
-// Downloads, converts and saves media with the host's own storage rights, the way the legacy module did. Sizes are
-// capped (128 MiB per download, 3000 frames and 16 million pixels per frame for a sticker), and every temporary file
-// is removed whether or not the save worked.
-internal class AndroidMediaFiles(private val hostClassLoader: ClassLoader) : MediaFiles {
-    override fun requestStoragePermission(activity: Any): Boolean {
-        val host = activity as? Activity ?: return false
-        if (Build.VERSION.SDK_INT >= 29 || hasLegacyStorage(host)) return false
-        host.requestPermissions(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE), REQUEST_CODE)
-        return true
+internal class AndroidMediaFiles(
+    private val hostClassLoader: ClassLoader,
+    private val directories: MediaDirectories?,
+    private val build: BuildIdentity,
+    private val logger: Logger,
+) : MediaFiles {
+    private val observers = WeakHashMap<Activity, WeakReference<AndroidMediaProgress>>()
+    private val pending = ConcurrentHashMap.newKeySet<Triple<MediaKind, String?, Int?>>()
+
+    override fun save(activity: Any, request: MediaRequest) {
+        val owner = activity as? Activity ?: return
+        if (owner.isFinishing || owner.isDestroyed) return
+        val host = owner.applicationContext
+        val strings = (ModulePackage.open(host, build) as? ModulePackage.Opened.Ready)?.context
+            ?: return logger.log("media=${request.kind} stage=start reason=resources")
+        fun notify(message: Int) = Toast.makeText(host, strings.getString(message), Toast.LENGTH_LONG).show()
+        if (request.urls.isEmpty()) return notify(R.string.host_media_no_source)
+        val directory = directories?.read(request.kind.category) ?: return notify(R.string.host_media_reselect)
+        if (directory == MediaDirectory.Default && Build.VERSION.SDK_INT < 29 &&
+            host.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+        ) {
+            owner.requestPermissions(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE), REQUEST_CODE)
+            return notify(R.string.host_notice_media_permission)
+        }
+        if (!pending.add(request.key)) return notify(R.string.host_media_pending)
+        val observer = observers[owner]?.get() ?: AndroidMediaProgress(owner, strings).also { observers[owner] = WeakReference(it) }
+        val task = MediaTask(request.kind)
+        observer.observe(task)
+        val feedback = WeakReference(observer)
+        val main = Handler(Looper.getMainLooper())
+        Thread({
+            var location: String? = null
+            val message = try {
+                location = saveFile(host, request, directory, task)
+                R.string.host_media_saved
+            } catch (failure: Exception) {
+                val reason = failureReason(task, failure)
+                logger.log("media=${task.kind} stage=${task.progress.stage} reason=${failure.javaClass.simpleName}")
+                reason
+            } finally {
+                pending.remove(request.key)
+            }
+            main.post { feedback.get()?.finish(task, message, location) }
+        }, "nuke-media").start()
     }
 
-    private fun hasLegacyStorage(host: Context) =
-        host.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+    private fun failureReason(task: MediaTask, failure: Exception): Int = when {
+        task.cancelled -> R.string.host_media_cancelled
+        failure is MediaSpace || generateSequence<Throwable>(failure) { it.cause }.take(6).any {
+            (it as? android.system.ErrnoException)?.errno == android.system.OsConstants.ENOSPC ||
+                it.message?.contains("ENOSPC") == true
+        } -> R.string.host_media_space
+        failure is DirectoryUnavailable || failure is SecurityException -> R.string.host_media_reselect
+        failure is MediaLimit -> R.string.host_media_limit
+        failure is MediaNetwork -> R.string.host_media_network
+        failure is MediaFormat || task.progress.stage == SaveStage.CONVERT -> R.string.host_media_invalid
+        else -> R.string.host_media_write_failed
+    }
 
-    override fun save(context: Any, urls: List<String>, audio: Boolean, folder: ImageFolder) {
-        val host = (context as? Context)?.applicationContext ?: error("No host Context to save with")
+    private fun saveFile(host: Context, request: MediaRequest, directory: MediaDirectory, task: MediaTask): String {
+        if (directory is MediaDirectory.Custom) MediaTrees.open(host.contentResolver, directory.tree)
         val source = File.createTempFile("nuke-media-", ".media", host.cacheDir)
         var converted: File? = null
         try {
-            var downloaded = false
-            var lastError: Exception? = null
-            for (url in urls.distinct()) {
-                try {
-                    download(url, source)
-                    downloaded = true
-                    break
-                } catch (error: java.io.IOException) {
-                    lastError = error
-                } catch (error: IllegalArgumentException) {
-                    lastError = error
-                }
-            }
-            check(downloaded) { "No media URL succeeded: ${lastError?.message}" }
-            var type = source.inputStream().use { MediaFileType.detect(header(it), audio) }
-            require(if (audio) type.mime.startsWith("audio/") else type.mime.startsWith("image/") || type.mime.startsWith("video/")) {
-                "Unexpected downloaded MIME ${type.mime}"
-            }
+            var type = downloadFirst(request, source, task)
             var output = source
-            if (!audio && type.mime.startsWith("video/")) {
+            if (request.kind == MediaKind.STICKER && type.mime == "video/mp4") {
+                task.stage(SaveStage.CONVERT)
                 converted = File.createTempFile("nuke-sticker-", ".gif", host.cacheDir)
-                toGif(source, converted)
+                toGif(source, converted, task)
                 output = converted
                 type = MediaFileType("image/gif", "gif")
             } else if (type.mime == "image/vvic") {
+                task.stage(SaveStage.CONVERT)
                 convertVvic(source)
                 type = MediaFileType("image/png", "png")
             }
-            if (Build.VERSION.SDK_INT < 29) {
-                require(hasLegacyStorage(host)) { "Storage permission is required on Android 8–9" }
-                saveLegacy(host, output, type, audio, folder)
-            } else {
-                saveScoped(host, output, type, audio, folder)
+            task.stage(SaveStage.WRITE)
+            val name = request.filename(type)
+            return when {
+                directory is MediaDirectory.Custom -> saveTree(host, output, type, name, directory, task)
+                Build.VERSION.SDK_INT < 29 -> saveLegacy(host, output, type, name, task)
+                else -> saveScoped(host, output, type, name, task)
             }
         } finally {
-            source.delete()
-            converted?.delete()
+            remove(source)
+            converted?.let(::remove)
         }
+    }
+
+    private fun remove(file: File) {
+        if (!file.delete() && file.exists()) logger.log("component=media stage=cleanup reason=delete")
     }
 
     override fun saveText(context: Any, name: String, text: String): String {
@@ -120,76 +181,198 @@ internal class AndroidMediaFiles(private val hostClassLoader: ClassLoader) : Med
         return file.absolutePath
     }
 
-    private fun saveLegacy(host: Context, output: File, type: MediaFileType, audio: Boolean, folder: ImageFolder) {
-        val directory = File(
-            Environment.getExternalStoragePublicDirectory(if (audio) Environment.DIRECTORY_MUSIC else Environment.DIRECTORY_PICTURES),
-            if (audio) "douyin/audio" else "douyin/${folder.directory}",
-        )
-        check(directory.isDirectory || directory.mkdirs()) { "Cannot create ${directory.name}" }
-        val destination = File(directory, "${UUID.randomUUID()}.${type.extension}")
+    private fun write(output: File, target: java.io.OutputStream, task: MediaTask) {
+        target.use { stream ->
+            output.inputStream().use { input ->
+                val buffer = ByteArray(BUFFER)
+                var written = 0L
+                while (true) {
+                    task.checkActive()
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    stream.write(buffer, 0, count)
+                    written += count
+                }
+                check(written > 0 && written == output.length())
+            }
+        }
+        task.stage(SaveStage.PUBLISH)
+    }
+
+    private fun saveLegacy(host: Context, output: File, type: MediaFileType, name: String, task: MediaTask): String {
+        val path = task.kind.path
+        val directory = File(Environment.getExternalStoragePublicDirectory(path.substringBefore('/')), path.substringAfter('/'))
+        check(directory.isDirectory || directory.mkdirs())
+        val destination = File(directory, name)
+        check(destination.createNewFile())
+        val scanned = CompletableFuture<Uri?>()
+        fun discard(uri: Uri) = cleanup { host.contentResolver.delete(uri, null, null) == 1 }
         try {
-            output.inputStream().use { input -> destination.outputStream().use { target -> input.copyTo(target) } }
-            MediaScannerConnection.scanFile(host, arrayOf(destination.path), arrayOf(type.mime), null)
-        } catch (error: Exception) {
-            destination.delete()
-            throw error
+            write(output, destination.outputStream(), task)
+            task.abortPending = { scanned.cancel(false) }
+            task.checkActive()
+            MediaScannerConnection.scanFile(host, arrayOf(destination.path), arrayOf(type.mime)) { _, uri ->
+                // A cancelled or timed out scan may still add a row after the worker has returned.
+                if (!scanned.complete(uri) && uri != null) discard(uri)
+            }
+            checkNotNull(scanned.get(TIMEOUT.toLong(), TimeUnit.MILLISECONDS))
+            task.published()
+            return "$path/$name"
+        } finally {
+            task.abortPending = null
+            if (task.progress.stage != SaveStage.SAVED) {
+                if (!scanned.cancel(false)) scanned.getNow(null)?.let(::discard)
+                remove(destination)
+            }
         }
     }
 
-    private fun saveScoped(host: Context, output: File, type: MediaFileType, audio: Boolean, folder: ImageFolder) {
-        val collection = if (audio) MediaStore.Audio.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+    private fun saveScoped(host: Context, output: File, type: MediaFileType, name: String, task: MediaTask): String {
+        val collection = when (task.kind.category) {
+            MediaCategory.VIDEO -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            MediaCategory.AUDIO -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            else -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        }
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, "${if (audio) "audio" else folder.directory}_${UUID.randomUUID()}.${type.extension}")
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, type.mime)
-            put(
-                MediaStore.MediaColumns.RELATIVE_PATH,
-                if (audio) "${Environment.DIRECTORY_MUSIC}/douyin/audio" else "${Environment.DIRECTORY_PICTURES}/douyin/${folder.directory}",
-            )
+            put(MediaStore.MediaColumns.RELATIVE_PATH, task.kind.path)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
         val resolver = host.contentResolver
-        val uri = checkNotNull(resolver.insert(collection, values)) { "Unable to create the media entry" }
+        val uri = checkNotNull(resolver.insert(collection, values))
         try {
-            checkNotNull(resolver.openOutputStream(uri)) { "Unable to open the media output" }.use { target ->
-                output.inputStream().use { input -> input.copyTo(target) }
-            }
-            check(resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null) == 1) { "Unable to publish the media" }
-        } catch (error: Exception) {
-            resolver.delete(uri, null, null)
-            throw error
+            write(output, checkNotNull(resolver.openOutputStream(uri)), task)
+            val publish = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+            check(resolver.update(uri, publish, null, null) == 1)
+            task.published()
+            return "${task.kind.path}/$name"
+        } finally {
+            if (task.progress.stage != SaveStage.SAVED) cleanup { resolver.delete(uri, null, null) == 1 }
         }
     }
 
-    private fun download(url: String, target: File) {
-        val parsed = URL(if (url.startsWith("//")) "https:$url" else url)
-        require(parsed.protocol == "https" || parsed.protocol == "http") { "Unsupported media URL" }
-        val connection = parsed.openConnection() as HttpURLConnection
+    private fun saveTree(
+        host: Context, output: File, type: MediaFileType, name: String, directory: MediaDirectory.Custom, task: MediaTask,
+    ): String {
+        val resolver = host.contentResolver
+        val tree = MediaTrees.open(resolver, directory.tree)
+        val uri = DocumentsContract.createDocument(resolver, tree.root, type.mime, name) ?: throw DirectoryUnavailable()
         try {
+            write(output, checkNotNull(resolver.openOutputStream(uri)), task)
+            val columns = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
+            val actual = resolver.query(uri, columns, null, null, null)?.use {
+                check(it.moveToFirst() && (it.isNull(1) || it.getLong(1) == output.length()))
+                it.getString(0)
+            } ?: throw DirectoryUnavailable()
+            task.published()
+            return "${tree.name}/$actual"
+        } finally {
+            if (task.progress.stage != SaveStage.SAVED) cleanup { DocumentsContract.deleteDocument(resolver, uri) }
+        }
+    }
+
+    private fun cleanup(delete: () -> Boolean) {
+        try {
+            if (!delete()) logger.log("component=media stage=cleanup reason=not_removed")
+        } catch (failure: Exception) {
+            logger.log("component=media stage=cleanup reason=${failure.javaClass.simpleName}")
+        }
+    }
+
+    private fun downloadFirst(request: MediaRequest, source: File, task: MediaTask): MediaFileType {
+        request.urls.forEachIndexed { index, url ->
+            task.receive(0, null, index + 1)
+            try {
+                download(url, source, task, index + 1)
+                task.checkActive()
+                return identify(source, task.kind)
+            } catch (failure: MediaNetwork) {
+                task.checkActive()
+                if (index == request.urls.lastIndex) throw failure
+            } catch (failure: MediaFormat) {
+                if (index == request.urls.lastIndex) throw failure
+            }
+        }
+        throw MediaNetwork()
+    }
+
+    private fun identify(file: File, kind: MediaKind): MediaFileType {
+        val header = file.inputStream().use(::header)
+        val type = try { MediaFileType.detect(header) } catch (_: IllegalStateException) { throw MediaFormat() }
+        if (type.mime == "video/mp4" || type.mime == "audio/mp4") {
+            // The same ISO BMFF header may contain audio only, video, or both. Never relabel a video as a voice.
+            val extractor = MediaExtractor()
+            try {
+                extractor.setDataSource(file.path)
+                val tracks = (0 until extractor.trackCount).map { extractor.getTrackFormat(it).getString("mime").orEmpty() }
+                val actual = when {
+                    tracks.any { it.startsWith("video/") } -> MediaFileType("video/mp4", "mp4")
+                    tracks.any { it.startsWith("audio/") } -> MediaFileType("audio/mp4", "m4a")
+                    else -> throw MediaFormat()
+                }
+                return actual.takeIf(kind::accepts) ?: throw MediaFormat()
+            } catch (_: java.io.IOException) {
+                throw MediaFormat()
+            } finally {
+                extractor.release()
+            }
+        }
+        if (!kind.accepts(type)) throw MediaFormat()
+        if (type.mime.startsWith("image/") && type.mime != "image/vvic") {
+            val options = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(file.path, options)
+            if (options.outWidth <= 0 || options.outHeight <= 0) throw MediaFormat()
+        }
+        return type
+    }
+
+    // Use the host's existing Android URLConnection stack. Read errors may retry; disk errors never do.
+    private inline fun <T> network(block: () -> T): T = try {
+        block()
+    } catch (_: java.io.IOException) {
+        throw MediaNetwork()
+    }
+
+    private fun download(url: String, target: File, task: MediaTask, attempt: Int) {
+        val connection = network { URL(url).openConnection() as HttpURLConnection }
+        task.abortPending = { Thread({ connection.disconnect() }, "nuke-disconnect").start() }
+        try {
+            task.checkActive()
             connection.connectTimeout = TIMEOUT
             connection.readTimeout = TIMEOUT
             connection.setRequestProperty("User-Agent", "Mozilla/5.0")
-            require(connection.responseCode in 200..299) { "HTTP ${connection.responseCode}" }
-            connection.inputStream.use { input ->
-                target.outputStream().use { output ->
+            connection.setRequestProperty("Accept-Encoding", "identity")
+            if (network { connection.responseCode } != HttpURLConnection.HTTP_OK) throw MediaNetwork()
+            val expected = connection.contentLengthLong.takeIf {
+                it > 0 && connection.getHeaderField("Transfer-Encoding") == null &&
+                    (connection.contentEncoding == null || connection.contentEncoding.equals("identity", true))
+            }
+            task.receive(0, expected, attempt)
+            target.outputStream().use { output ->
+                if (expected != null && expected > target.usableSpace) throw MediaSpace()
+                network { connection.inputStream }.use { input ->
                     val buffer = ByteArray(BUFFER)
                     var total = 0L
                     while (true) {
-                        val count = input.read(buffer)
+                        task.checkActive()
+                        val count = network { input.read(buffer) }
                         if (count < 0) break
                         total += count
-                        require(total <= MAX_BYTES) { "The media exceeds 128 MiB" }
+                        task.receive(total, expected, attempt)
                         output.write(buffer, 0, count)
                     }
-                    require(total > 0) { "Empty download" }
+                    if (total == 0L || expected != null && total != expected) throw MediaNetwork()
                 }
             }
         } finally {
+            task.abortPending = null
             connection.disconnect()
         }
     }
 
     // Frames are read one at a time so a long sticker never sits in memory whole.
-    private fun toGif(source: File, destination: File) {
+    private fun toGif(source: File, destination: File, task: MediaTask) {
         val extractor = MediaExtractor()
         val retriever = MediaMetadataRetriever()
         try {
@@ -201,6 +384,7 @@ internal class AndroidMediaFiles(private val hostClassLoader: ClassLoader) : Med
             extractor.selectTrack(track)
             val timestamps = ArrayList<Long>()
             while (extractor.sampleTime >= 0) {
+                task.checkActive()
                 require(timestamps.size < MAX_FRAMES) { "The sticker has too many frames" }
                 timestamps += extractor.sampleTime
                 extractor.advance()
@@ -210,6 +394,7 @@ internal class AndroidMediaFiles(private val hostClassLoader: ClassLoader) : Med
             SystemFileSystem.sink(Path(destination.path)).buffered().use { sink ->
                 GifEncoder(sink).use { encoder ->
                     timestamps.forEachIndexed { index, time ->
+                        task.checkActive()
                         val bitmap = (if (Build.VERSION.SDK_INT >= 28) runCatching { retriever.getFrameAtIndex(index) }.getOrNull() else null)
                             ?: retriever.getFrameAtTime(time, MediaMetadataRetriever.OPTION_CLOSEST)
                             ?: error("Unable to decode sticker frame $index")
@@ -234,7 +419,7 @@ internal class AndroidMediaFiles(private val hostClassLoader: ClassLoader) : Med
     // the source is only replaced after the PNG is complete.
     override fun convertVvic(file: File) {
         if (runCatching { MediaFileType.detect(file.inputStream().use(::header)).mime }.getOrNull() != "image/vvic") return
-        require(file.length() <= MAX_BYTES) { "VVIC image too large" }
+        require(file.length() <= MediaTask.LIMIT) { "VVIC image too large" }
         val bytes = file.readBytes()
         val decoder = "com.bytedance.fresco.nativeheif.Heif".toClass(hostClassLoader).resolve().optional(silent = true)
             .method { name = "toRgba"; parameterCount = 15 }.singleOrNull()
@@ -247,7 +432,7 @@ internal class AndroidMediaFiles(private val hostClassLoader: ClassLoader) : Med
             temporary.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) { "Cannot encode the VVIC image" } }
             check(temporary.renameTo(file)) { "Cannot replace the VVIC image" }
         } finally {
-            temporary.delete()
+            remove(temporary)
             reference.callByName("close")
         }
     }
@@ -267,7 +452,6 @@ internal class AndroidMediaFiles(private val hostClassLoader: ClassLoader) : Med
         const val REQUEST_CODE = 0x4d45
         const val TIMEOUT = 15_000
         const val BUFFER = 64 * 1024
-        const val MAX_BYTES = 128L * 1024 * 1024
         const val MAX_FRAMES = 3000
         const val MAX_PIXELS = 16_000_000L
         const val DEFAULT_FRAME_MICROS = 100_000L

@@ -65,7 +65,7 @@
     <string name="host_debug_config_title">配置</string>
     <string name="host_debug_config_exported">配置已导出。</string>
     <string name="host_debug_config_export_failed">无法写入文件，请检查目标位置和可用空间后重试。</string>
-    <string name="host_debug_config_imported">已导入 %1$d 项设置，重启应用后生效。</string>
+    <string name="host_debug_config_imported">已导入 %1$d 项设置，重启应用后生效。 自选保存目录仅限本机，缺少授权时请在「保存目录」重新选择。</string>
     <string name="host_debug_config_read_failed">无法读取文件。</string>
     <string name="host_debug_config_not_config">该文件不是 NukeApp-OSS 配置，未做任何更改。</string>
     <string name="host_debug_config_other_host">该配置导出自 %1$s，不是本应用，未做任何更改。</string>

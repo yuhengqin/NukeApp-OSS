@@ -4,7 +4,6 @@ import com.ss.android.ugc.aweme.feed.model.VideoItemParams
 import com.ss.android.ugc.aweme.feed.share.video.SharePrivacyVideoApi
 import com.ss.android.ugc.awemepushapi.FailedType
 import io.github.nuke.oss.R
-import io.github.nuke.oss.app.tiktok.feature.chat.BackgroundRunner
 import io.github.nuke.oss.app.tiktok.feature.feed.AllowFeedDownloads
 import io.github.nuke.oss.app.tiktok.feature.feed.BypassListenFilter
 import io.github.nuke.oss.app.tiktok.feature.feed.DownloadOriginalImages
@@ -20,7 +19,7 @@ import io.github.nuke.oss.app.tiktok.feature.general.BlockNotificationPrompts
 import io.github.nuke.oss.app.tiktok.query.DownloadQueries
 import io.github.nuke.oss.app.tiktok.query.PermissionQueries
 import io.github.nuke.oss.app.tiktok.query.ViewQueries
-import io.github.nuke.oss.app.tiktok.sdk.media.ImageFolder
+import io.github.nuke.oss.app.tiktok.sdk.media.MediaKind
 import io.github.nuke.oss.app.tiktok.sdk.media.MediaFileType
 import io.github.nuke.oss.app.tiktok.sdk.media.mediaPaths
 import io.github.nuke.oss.app.tiktok.sdk.media.mediaUrls
@@ -38,7 +37,6 @@ class MediaFeaturesTest : HookHarness() {
     private val logger = Logger { logged += it }
     private val prompts = RecordingPrompts()
     private val scheduler = ManualScheduler()
-    private val inline = BackgroundRunner { _, task -> task() }
 
     // ---- notification prompts
     class GuideListener { val failed = ArrayList<Any>(); fun onLoadFailed(type: Any) { failed += type } }
@@ -263,7 +261,7 @@ class MediaFeaturesTest : HookHarness() {
             DownloadQueries.PARAMS_COMMENT to Params::class.java.getDeclaredField("comment"),
             *if (audio) arrayOf(DownloadQueries.COMMENT_AUDIO_CONTENT to AudioStruct::class.java.getDeclaredField("content")) else emptyArray(),
         ),
-        loader, { files }, prompts, logger, inline,
+        loader, { files }, prompts,
     )
 
     private val voice = Comment(commentAudio = AudioStruct("""{"video_list":[{"main_url":"https://a/1.mp3","backup_url":"//b/2.mp3"}]}"""))
@@ -278,8 +276,8 @@ class MediaFeaturesTest : HookHarness() {
         backend.call(method(SaveItem::class.java, "click", Int::class.javaPrimitiveType!!), item, 0)
         assertEquals(0, item.clicked)
         assertEquals(listOf(listOf("https://a/1.mp3", "https://b/2.mp3")), files.saved.map { it.urls })
-        assertTrue(files.saved.single().audio)
-        assertEquals(listOf(R.string.host_notice_media_saving, R.string.host_notice_media_saved), prompts.toasts.map { it.first })
+        assertEquals(MediaKind.VOICE, files.saved.single().kind)
+        assertTrue(prompts.toasts.isEmpty())
     }
 
     @Test fun `a sticker comment saves the animated address first and is not claimed by the audio kind`() {
@@ -289,10 +287,10 @@ class MediaFeaturesTest : HookHarness() {
         assertEquals(true, backend.call(method(SaveItem::class.java, "visible"), item))
         backend.call(method(SaveItem::class.java, "click", Int::class.javaPrimitiveType!!), item, 0)
         assertEquals(listOf("https://a/s.mp4"), files.saved.single().urls)
-        assertFalse(files.saved.single().audio)
+        assertEquals(MediaKind.STICKER, files.saved.single().kind)
     }
 
-    @Test fun `a comment with nothing to save, a missing permission and a failed save are reported honestly`() {
+    @Test fun `a comment without voice data retains its native action`() {
         val files = RecordingMediaFiles()
         enable(commentMedia(true, files))
         val click = method(SaveItem::class.java, "click", Int::class.javaPrimitiveType!!)
@@ -300,15 +298,7 @@ class MediaFeaturesTest : HookHarness() {
         assertEquals(false, backend.call(method(SaveItem::class.java, "visible"), plain))
         backend.call(click, plain, 0)
         assertEquals(1, plain.clicked)
-        files.needsPermission = true
-        backend.call(click, SaveItem(Params(voice)), 0)
-        assertEquals(R.string.host_notice_media_permission, prompts.toasts.last().first)
         assertTrue(files.saved.isEmpty())
-        files.needsPermission = false
-        files.failure = IllegalStateException("No media URL succeeded")
-        backend.call(click, SaveItem(Params(voice)), 0)
-        assertEquals(R.string.host_notice_media_failed, prompts.toasts.last().first)
-        assertEquals(listOf<Any>("No media URL succeeded"), prompts.toasts.last().second)
     }
 
     // ---- long-press copy
@@ -439,7 +429,7 @@ class MediaFeaturesTest : HookHarness() {
         val touch = method(AvatarTouch::class.java, "onTouch", Any::class.java, Any::class.java)
         enable(SaveOtherAvatar(
             resolver(ViewQueries.AVATAR_BIND to listOf(bind), ViewQueries.AVATAR_TOUCH to listOf(touch), ViewQueries.AVATAR_DESTROY to listOf(destroy)),
-            loader, { previews }, { files }, prompts, logger, inline,
+            loader, { previews }, { files }, prompts,
         ))
         val screen = AvatarScreen()
         backend.call(bind, screen, "image", true, "user", arrayOf("https://a/avatar.jpg"))
@@ -449,8 +439,8 @@ class MediaFeaturesTest : HookHarness() {
         assertEquals(1, prompts.confirms.size)
         prompts.confirms.single().third()
         assertEquals(listOf(listOf("https://a/avatar.jpg")), files.saved.map { it.urls })
-        assertEquals(ImageFolder.AVATAR, files.saved.single().folder)
-        assertEquals(R.string.host_notice_avatar_saved, prompts.toasts.last().first)
+        assertEquals(MediaKind.AVATAR, files.saved.single().kind)
+        assertTrue(prompts.toasts.isEmpty())
         backend.call(touch, AvatarTouch(), "view", "event")
         assertEquals(listOf<Pair<Any, Any>>("view" to "event"), previews.touches)
         backend.call(destroy, screen)
@@ -469,13 +459,13 @@ class MediaFeaturesTest : HookHarness() {
     }
 
     @Test fun `file types come from the first bytes and an unknown format is an error`() {
-        fun detect(vararg bytes: Int, audio: Boolean = false) = MediaFileType.detect(ByteArray(bytes.size) { bytes[it].toByte() }, audio)
+        fun detect(vararg bytes: Int) = MediaFileType.detect(ByteArray(bytes.size) { bytes[it].toByte() })
         assertEquals("png", detect(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a).extension)
         assertEquals("jpg", detect(0xff, 0xd8, 0xff, 0xe0).extension)
         val ftyp = { brand: String -> byteArrayOf(0, 0, 0, 0x18) + "ftyp$brand".toByteArray() + ByteArray(8) }
         assertEquals("image/vvic", MediaFileType.detect(ftyp("vvic")).mime)
         assertEquals("video/mp4", MediaFileType.detect(ftyp("isom")).mime)
-        assertEquals("audio/mp4", MediaFileType.detect(ftyp("isom"), audio = true).mime)
+        assertEquals("audio/mp4", MediaFileType.detect(ftyp("M4A ")).mime)
         assertTrue(runCatching { detect(1, 2, 3) }.isFailure)
         assertEquals("mp3", detect(0x49, 0x44, 0x33, 0x04).extension)
     }

@@ -1,13 +1,14 @@
 package io.github.nuke.oss.app.tiktok.sdk.media
 
 import java.io.File
+import java.net.URI
 import java.util.Base64
 
 // What a downloaded file turned out to be, from its first bytes.
 internal data class MediaFileType(val mime: String, val extension: String) {
     companion object {
         // Throws IllegalStateException for a format that is not recognized, so an unknown file is never saved as one.
-        fun detect(header: ByteArray, audio: Boolean = false): MediaFileType {
+        fun detect(header: ByteArray): MediaFileType {
             fun text(offset: Int, length: Int) = if (header.size >= offset + length) String(header, offset, length, Charsets.US_ASCII) else ""
             fun starts(vararg bytes: Int) = header.size >= bytes.size && bytes.indices.all { header[it].toInt() and 255 == bytes[it] }
             return when {
@@ -27,7 +28,7 @@ internal data class MediaFileType(val mime: String, val extension: String) {
                     "mif1", "msf1" -> MediaFileType("image/heif", "heif")
                     "avif", "avis" -> MediaFileType("image/avif", "avif")
                     "M4A ", "M4B ", "mp4a" -> MediaFileType("audio/mp4", "m4a")
-                    else -> if (audio) MediaFileType("audio/mp4", "m4a") else MediaFileType("video/mp4", "mp4")
+                    else -> MediaFileType("video/mp4", "mp4")
                 }
                 else -> error("Unsupported media format")
             }
@@ -42,7 +43,8 @@ internal fun mediaUrls(values: List<String>): List<String> = values.mapNotNull {
         value = try { String(Base64.getDecoder().decode(value), Charsets.UTF_8).trim() } catch (_: IllegalArgumentException) { return@mapNotNull null }
     }
     if (value.startsWith("//")) value = "https:$value"
-    value.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+    val uri = try { URI(value) } catch (_: java.net.URISyntaxException) { return@mapNotNull null }
+    value.takeIf { uri.scheme in listOf("https", "http") && !uri.host.isNullOrBlank() && uri.userInfo == null }
 }.distinct()
 
 // Host composers pass one path or nested lists of paths, depending on the scene.
@@ -53,18 +55,9 @@ internal fun mediaPaths(value: Any?, depth: Int = 0): List<String> = when {
     else -> emptyList()
 }
 
-// Where a saved image goes under Pictures/douyin.
-internal enum class ImageFolder(val directory: String) { COMMENT("comment"), AVATAR("avatar") }
-
-// Files the media features write or convert. Everything here blocks, so callers run it off the main thread.
 internal interface MediaFiles {
-    // Asks for storage access when this Android version needs it and it is missing; true when it asked, so the caller
-    // stops and the user taps again.
-    fun requestStoragePermission(activity: Any): Boolean
-
-    // Downloads the first address that answers (context is any host Context) and saves it to the gallery (Pictures/douyin/<folder>) or the music
-    // folder (Music/douyin/audio). Video stickers become GIFs and VVIC images become PNGs. Throws on failure.
-    fun save(context: Any, urls: List<String>, audio: Boolean, folder: ImageFolder = ImageFolder.COMMENT)
+    // Submit on the host UI thread. The service owns progress, permission requests and final feedback.
+    fun save(activity: Any, request: MediaRequest)
 
     // Writes the text to Downloads/Nuke (or the app's own documents folder before Android 10) and returns where it went.
     fun saveText(context: Any, name: String, text: String): String

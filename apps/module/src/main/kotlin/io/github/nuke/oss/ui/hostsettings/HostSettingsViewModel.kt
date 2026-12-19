@@ -255,6 +255,7 @@ internal class HostSettingsViewModel(private val session: HostSettingsSession?) 
     // The host's pet feeding, when it has one.
     val pets: PetConsole? get() = session?.pets
 
+    val directories get() = session?.directories
     val rescan get() = session?.rescan
 
     // The host's MCP server, when it has one.

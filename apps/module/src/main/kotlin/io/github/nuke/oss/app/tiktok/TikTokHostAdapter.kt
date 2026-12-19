@@ -53,6 +53,8 @@ import io.github.nuke.oss.app.shared.settings.FeatureMemory
 import io.github.nuke.oss.app.shared.settings.FeatureSwitches
 import io.github.nuke.oss.app.shared.settings.McpConsole
 import io.github.nuke.oss.app.shared.settings.HostSettingsController
+import io.github.nuke.oss.app.shared.settings.MediaCategory
+import io.github.nuke.oss.app.shared.settings.MediaDirectories
 import io.github.nuke.oss.app.shared.settings.ModuleConfig
 import io.github.nuke.oss.app.shared.settings.Option
 import io.github.nuke.oss.app.shared.settings.OptionRegistry
@@ -130,6 +132,7 @@ internal class TikTokServices(
     val scope: String,
     val scriptRoot: File,
     val scriptStates: ScriptStateStore,
+    val directories: MediaDirectories? = null,
 )
 
 // Hooks only the Douyin main process. Features install lazily through FeatureManager, so a failed Dex lookup
@@ -168,6 +171,7 @@ class TikTokHostAdapter internal constructor(
         fun servicesFor(values: (String, List<Option>) -> OptionValues) = featureServices(
             environment, loader, host.resolver, values, host.memory, host.streakDirectory,
             { id -> prompts.create(id, environment.event.build, environment.logger) { UiAppearance(host.ui).read() } },
+            directories = host.directories,
         )
         val services = servicesFor(optionRegistry::values)
         val features = generatedHookEntries.filter { HostProcess.MAIN in it.processes }
@@ -230,7 +234,7 @@ class TikTokHostAdapter internal constructor(
         })
         manager.register(SettingsEntry(
             controller, host.ui, host.setup, host.diagnostics, host.config, host.resolver, loader, environment.event.build, collector,
-            environment.logger, scripts, activity, protocol, File(paths.dataDir, FEATURE_FILES), pets, mcp, rescan,
+            environment.logger, scripts, activity, protocol, File(paths.dataDir, FEATURE_FILES), pets, mcp, rescan, host.directories,
         ))
         manager.setEnabled(SettingsEntry.ID, true)
     }
@@ -399,8 +403,10 @@ private fun featureServices(
     streakDirectory: File,
     prompts: (featureId: String) -> HostPrompts,
     process: HostProcess = HostProcess.MAIN,
+    directories: MediaDirectories? = null,
 ): TikTokFeatureServices {
         val moduleStrings = AndroidModuleStrings(environment.event.build, environment.logger)
+        val media by lazy { AndroidMediaFiles(loader, directories, environment.event.build, environment.logger) }
         val alphas = FeedAlphas()
         val bars = WindowBars()
         return TikTokFeatureServices(
@@ -423,7 +429,7 @@ private fun featureServices(
             avatarPreviews = ::AndroidAvatarPreviews,
             locationLabels = ::AndroidLocationLabels,
             textCopier = ::AndroidTextCopier,
-            mediaFiles = { AndroidMediaFiles(loader) },
+            mediaFiles = { media },
             notificationPermission = ::AndroidNotificationPermission,
             commentButtons = ::AndroidCommentButtons,
             commentPanelStyle = ::AndroidCommentPanelStyle,
@@ -520,7 +526,9 @@ private fun hostServices(paths: HostPaths, buildId: String): TikTokServices {
     }
     // Only feature-state is handed over as values: the DexKit cache is a store of its own and never reaches a config file,
     // but cleaning forgets it, and removes the mirror the child processes read, so the next start analyses again.
-    val config = ModuleConfig(HostScope.TIKTOK, object : ConfigValues {
+    val values = object : ConfigValues {
+        override fun boolean(key: String) = store.getBoolean(key, false)
+        override fun string(key: String): String? = store.getString(key, null)
         override fun all(): Map<String, Any?> = store.all
         override fun put(key: String, value: Any) {
             when (value) {
@@ -534,7 +542,8 @@ private fun hostServices(paths: HostPaths, buildId: String): TikTokServices {
         }
         override fun remove(key: String) { store.remove(key) }
         override fun clear() { store.clear() }
-    }, ::preferenceKind, forgetDex = dexCache::clear) {
+    }
+    val config = ModuleConfig(HostScope.TIKTOK, values, ::preferenceKind, forgetDex = dexCache::clear) {
         background.delete()
         mirror.delete()
     }
@@ -545,7 +554,7 @@ private fun hostServices(paths: HostPaths, buildId: String): TikTokServices {
     )
     return TikTokServices(
         resolver, switches, ui, options, memory, setup, diagnostics, config, File(directory, "streak"), mirror, scope,
-        File(directory, "scripts"), scriptStates,
+        File(directory, "scripts"), scriptStates, MediaDirectories(values),
     )
 }
 
@@ -554,6 +563,7 @@ private fun hostServices(paths: HostPaths, buildId: String): TikTokServices {
 internal fun preferenceKind(key: String): ConfigKind? = when {
     key.startsWith("enabled.") -> ConfigKind.BOOLEAN
     key.startsWith("option.") -> ConfigKind.STRING
+    MediaCategory.entries.any { key == it.preference } -> ConfigKind.BOOLEAN
     key == BUG_REPORTS_KEY -> ConfigKind.BOOLEAN
     else -> UI_PREFERENCES[key]
 }

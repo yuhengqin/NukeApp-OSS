@@ -22,6 +22,7 @@ import io.github.nuke.oss.app.shared.dex.methods
 import io.github.nuke.oss.app.shared.init.SetupStore
 import io.github.nuke.oss.app.shared.settings.FeatureActivity
 import io.github.nuke.oss.app.shared.settings.McpConsole
+import io.github.nuke.oss.app.shared.settings.MediaDirectories
 import io.github.nuke.oss.app.shared.settings.PetConsole
 import io.github.nuke.oss.app.shared.settings.ProtocolConsole
 import io.github.nuke.oss.app.shared.settings.HostContacts
@@ -66,6 +67,7 @@ internal class SettingsEntry(
     private val pets: PetConsole? = null,
     private val mcp: McpConsole? = null,
     private val rescan: ManualRescan? = null,
+    private val directories: MediaDirectories? = null,
 ) : RuntimeFeature {
     override val id = ID
 
@@ -150,6 +152,7 @@ internal class SettingsEntry(
             pets = pets,
             mcp = mcp,
             rescan = rescan,
+            directories = directories,
         )
         // A debug build is reinstalled under the same version name, so a host process still running the earlier code can
         // find the installed resources renumbered; the row is skipped then rather than failing the host's screen.

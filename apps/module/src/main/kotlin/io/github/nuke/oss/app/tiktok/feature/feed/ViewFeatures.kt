@@ -19,19 +19,16 @@ import io.github.nuke.oss.app.shared.settings.MultiOption
 import io.github.nuke.oss.app.shared.settings.OptionValues
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeatureServices
-import io.github.nuke.oss.app.tiktok.feature.chat.BackgroundRunner
-import io.github.nuke.oss.app.tiktok.feature.chat.threadRunner
 import io.github.nuke.oss.app.tiktok.query.ViewQueries
-import io.github.nuke.oss.app.tiktok.sdk.media.ImageFolder
 import io.github.nuke.oss.app.tiktok.sdk.media.MediaFiles
+import io.github.nuke.oss.app.tiktok.sdk.media.MediaKind
+import io.github.nuke.oss.app.tiktok.sdk.media.MediaRequest
 import io.github.nuke.oss.app.tiktok.sdk.media.mediaUrls
-import io.github.nuke.oss.core.Logger
 import io.github.nuke.oss.hook.api.CallOutcome
 import io.github.nuke.oss.hook.api.HookCapability
 import io.github.nuke.oss.hook.api.HookSpec
 import io.github.nuke.oss.runtime.FeatureScope
 import io.github.nuke.oss.runtime.RuntimeFeature
-import java.util.concurrent.ConcurrentHashMap
 
 // The View work the long-press copy needs.
 internal interface TextCopier {
@@ -257,7 +254,7 @@ internal interface AvatarPreviews {
     fun clear()
 }
 
-// Long-press the image in another user's avatar preview to save it to Pictures/douyin/avatar. The host's own gestures
+// Long-press the image in another user's avatar preview to save it to the configured image folder. The host's own gestures
 // (pinch to zoom, drag to dismiss, tap) are only watched, never taken.
 @HookEntry
 internal class SaveOtherAvatar(
@@ -266,12 +263,9 @@ internal class SaveOtherAvatar(
     private val previews: () -> AvatarPreviews,
     private val files: () -> MediaFiles,
     private val prompts: HostPrompts,
-    private val logger: Logger,
-    private val runner: BackgroundRunner = threadRunner,
 ) : RuntimeFeature, UsesDexQueries {
     override val id = ID
     override val dexQueries = listOf(ViewQueries.AVATAR_BIND, ViewQueries.AVATAR_TOUCH, ViewQueries.AVATAR_DESTROY)
-    private val pending = ConcurrentHashMap.newKeySet<String>()
 
     override fun install(scope: FeatureScope) {
         prompts.install(scope)
@@ -297,39 +291,15 @@ internal class SaveOtherAvatar(
 
     private fun ask(media: MediaFiles, activity: Any, urls: List<String>) {
         prompts.confirm(R.string.host_avatar_save_title, R.string.host_avatar_save_body, emptyArray(), R.string.host_avatar_save_confirm) {
-            if (media.requestStoragePermission(activity)) return@confirm prompts.toast(R.string.host_notice_media_permission)
-            val key = urls.first()
-            if (!pending.add(key)) return@confirm
-            prompts.toast(R.string.host_notice_media_saving)
-            runner.run(0) {
-                try {
-                    media.save(activity, urls, false, ImageFolder.AVATAR)
-                    logger.log("feature=$ID saved")
-                    prompts.toast(R.string.host_notice_avatar_saved)
-                } catch (failure: java.io.IOException) {
-                    fail(failure)
-                } catch (failure: IllegalStateException) {
-                    fail(failure)
-                } catch (failure: IllegalArgumentException) {
-                    fail(failure)
-                } finally {
-                    pending.remove(key)
-                }
-            }
+            media.save(activity, MediaRequest(MediaKind.AVATAR, urls))
         }
-    }
-
-    private fun fail(failure: Exception) {
-        logger.log("feature=$ID save_failed ${failure.javaClass.simpleName}")
-        prompts.toast(R.string.host_notice_media_failed, (failure.message ?: failure.javaClass.simpleName).take(REASON_LENGTH))
     }
 
     companion object : TikTokFeature {
         const val ID = "SaveOtherAvatar"
-        private const val REASON_LENGTH = 200
 
         override fun create(services: TikTokFeatureServices) = with(services) {
-            listOf(SaveOtherAvatar(resolver, hostClassLoader, avatarPreviews, mediaFiles, prompts(ID), logger))
+            listOf(SaveOtherAvatar(resolver, hostClassLoader, avatarPreviews, mediaFiles, prompts(ID)))
         }
     }
 }

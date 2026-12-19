@@ -270,15 +270,11 @@ internal class RecordingNotificationPermission : io.github.nuke.oss.app.tiktok.f
 }
 
 internal class RecordingMediaFiles : io.github.nuke.oss.app.tiktok.sdk.media.MediaFiles {
-    class Saved(val urls: List<String>, val audio: Boolean, val folder: io.github.nuke.oss.app.tiktok.sdk.media.ImageFolder)
-    val saved = ArrayList<Saved>()
+    val saved = ArrayList<io.github.nuke.oss.app.tiktok.sdk.media.MediaRequest>()
     val converted = ArrayList<java.io.File>()
-    var needsPermission = false
     var failure: IllegalStateException? = null
-    override fun requestStoragePermission(activity: Any) = needsPermission
-    override fun save(context: Any, urls: List<String>, audio: Boolean, folder: io.github.nuke.oss.app.tiktok.sdk.media.ImageFolder) {
-        failure?.let { throw it }
-        saved += Saved(urls, audio, folder)
+    override fun save(activity: Any, request: io.github.nuke.oss.app.tiktok.sdk.media.MediaRequest) {
+        saved += request
     }
     val texts = ArrayList<Pair<String, String>>()
     var textFailure = false

@@ -35,6 +35,7 @@ internal class HostSettingsSession(
     // Null when the host has no MCP server.
     val mcp: McpConsole? = null,
     val rescan: ManualRescan? = null,
+    val directories: MediaDirectories? = null,
 ) {
     val promptKeywords get() = controller.promptKeywords
     fun environment(version: ModuleVersion): EnvironmentInfo = readEnvironment(version)
