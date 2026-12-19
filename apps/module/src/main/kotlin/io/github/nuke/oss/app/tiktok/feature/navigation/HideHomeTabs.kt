@@ -42,6 +42,9 @@ internal class HideHomeTabs(
             builder.isAccessible = true
             scope.hooks.install(builder, HookSpec(
                 id = "HideTabs$index",
+                // After hooks run in reverse priority order. Check the short list first, before trimming
+                // the top strip can shrink it into the bottom bar's size range.
+                priority = if (id == TOP_ID) 1 else 0,
                 requiredCapabilities = setOf(HookCapability.OUTCOME_REWRITE),
                 after = { call ->
                     val tabs = (call.outcome as? CallOutcome.Returned)?.value as? List<*>

@@ -143,6 +143,26 @@ class OptionFeaturesTest : HookHarness() {
         assertEquals(listOf("homepage_mall", "homepage_home"), backend.call(buildBottom, builder))
     }
 
+    @Test fun `shortening the top strip does not apply the bottom settings to it`() {
+        val top = method(TabBuilder::class.java, "buildTop")
+        val bottom = method(TabBuilder::class.java, "buildBottom")
+        enable(bottomFeature("homepage_mall", builders = listOf(top, bottom)))
+        enable(HideHomeTabs(
+            HideHomeTabs.TOP_ID, resolver(tabs(top, bottom)), loader,
+            values(HideHomeTabs.TOP_ID, HideHomeTabs.TOP_OPTIONS, "hidden" to setOf("homepage_tablive")),
+            HideHomeTabs.TOP_SIZES,
+        ))
+        val builder = TabBuilder().apply {
+            this.top = listOf("homepage_hot_container", "homepage_tablive", "homepage_nearby", "homepage_follow", "homepage_mall", "homepage_groupon")
+            this.bottom = listOf("homepage_home", "homepage_mall", "homepage_profile")
+        }
+        assertEquals(
+            listOf("homepage_hot_container", "homepage_nearby", "homepage_follow", "homepage_mall", "homepage_groupon"),
+            backend.call(top, builder),
+        )
+        assertEquals(listOf("homepage_home", "homepage_profile"), backend.call(bottom, builder))
+    }
+
     @Test fun `the list the host built is never changed and hiding everything keeps the last tab`() {
         val buildBottom = method(TabBuilder::class.java, "buildBottom")
         val feature = bottomFeature("homepage_home", "homepage_publish", builders = listOf(buildBottom))
