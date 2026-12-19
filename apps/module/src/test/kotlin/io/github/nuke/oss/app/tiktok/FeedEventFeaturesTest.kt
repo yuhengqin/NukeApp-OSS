@@ -220,7 +220,7 @@ class FeedEventFeaturesTest : HookHarness() {
         assertEquals(listOf(1), pager.moves)
     }
 
-    @Test fun `a switch tapped while a move is queued cancels it`() {
+    @Test fun `switching off cancels the move and switching back on can requeue the same video`() {
         val events = events(FeedQueries.PLAY_PROGRESS to listOf(progress))
         val ui = RecordingAutoPlayButton()
         enable(KeepAutoPlayOn(
@@ -235,6 +235,10 @@ class FeedEventFeaturesTest : HookHarness() {
         ui.attached.single().onClick()
         scheduler.advance(5_000)
         assertTrue(pager.moves.isEmpty())
+        ui.attached.single().onClick()
+        backend.call(progress, Progress(), "a", 29_000L, 30_000L)
+        scheduler.advance(1_000)
+        assertEquals(listOf(1), pager.moves)
     }
 
     @Test fun `no button is added unless the option is on`() {
@@ -278,6 +282,45 @@ class FeedEventFeaturesTest : HookHarness() {
         assertTrue(pager.moves.isEmpty())
     }
 
+    @Test fun `resuming the same video schedules from fresh progress even after the old deadline`() {
+        val events = events(FeedQueries.PLAY_PROGRESS to listOf(progress))
+        enable(KeepAutoPlayOn(loader, events, scheduler, { RecordingAutoPlayButton() }, values(KeepAutoPlayOn.ID, KeepAutoPlayOn.OPTIONS, "scheme" to KeepAutoPlayOn.MODULE)))
+        val pager = Pager(PagerAdapter(listOf(Aweme("a"), Aweme("b"))))
+        val engine = Engine()
+        backend.call(select, pager, 0, true, false, 0)
+        backend.call(play, engine)
+        backend.call(progress, Progress(), "a", 27_000L, 30_000L)
+        backend.call(pause, engine)
+        scheduler.advance(4_000)
+        assertTrue(pager.moves.isEmpty())
+        backend.call(play, engine)
+        backend.call(progress, Progress(), "a", 28_000L, 30_000L)
+        scheduler.advance(2_000)
+        assertEquals(listOf(1), pager.moves)
+        backend.call(progress, Progress(), "a", 29_900L, 30_000L)
+        scheduler.advance(100)
+        assertEquals(listOf(1), pager.moves)
+    }
+
+    @Test fun `a short pause invalidates the old deadline and stale progress cannot replace the new move`() {
+        val events = events(FeedQueries.PLAY_PROGRESS to listOf(progress))
+        enable(KeepAutoPlayOn(loader, events, scheduler, { RecordingAutoPlayButton() }, values(KeepAutoPlayOn.ID, KeepAutoPlayOn.OPTIONS, "scheme" to KeepAutoPlayOn.MODULE)))
+        val pager = Pager(PagerAdapter(listOf(Aweme("a"), Aweme("b"))))
+        val engine = Engine()
+        backend.call(select, pager, 0, true, false, 0)
+        backend.call(play, engine)
+        backend.call(progress, Progress(), "a", 28_000L, 30_000L)
+        backend.call(pause, engine)
+        scheduler.advance(1_000)
+        backend.call(play, engine)
+        backend.call(progress, Progress(), "a", 28_000L, 30_000L)
+        scheduler.advance(1_000)
+        assertTrue(pager.moves.isEmpty())
+        backend.call(progress, Progress(), "b", 29_900L, 30_000L)
+        scheduler.advance(1_000)
+        assertEquals(listOf(1), pager.moves)
+    }
+
     @Test fun `live rooms and image posts move on after their own time`() {
         val events = FeedEvents(
             resolver(
@@ -295,14 +338,52 @@ class FeedEventFeaturesTest : HookHarness() {
         backend.call(select, pager, 2, true, false, 0)
         val change = method(LivePlayer::class.java, "change", LiveAweme::class.java, String::class.java)
         backend.call(change, LivePlayer(), LiveAweme("photos", images = listOf("x")), "")
+        backend.call(play, Engine())
+        backend.call(progress, Progress(), "photos", 29_000L, 30_000L)
         scheduler.advance(60_000)
         assertTrue(pager.moves.isEmpty())
         backend.call(change, LivePlayer(), LiveAweme("room", aweme_type = 101), "")
+        backend.call(pause, Engine())
         scheduler.advance(20_000)
         assertEquals(listOf(3), pager.moves)
     }
 
     class LivePlayer { fun change(aweme: LiveAweme?, from: String?) {} }
+
+    class HostPost(@JvmField val aid: String, @JvmField val awemeType: Int)
+
+    @Test fun `a live timer restarts on re-enable and a video with a host aid can resume`() {
+        val events = FeedEvents(
+            resolver(
+                FeedQueries.AWEME_CHANGED to listOf(change),
+                FeedQueries.PAGER_SELECT to listOf(select),
+                FeedQueries.VIDEO_ENGINE to listOf(method(Engine::class.java, "marker")),
+                FeedQueries.PLAY_PROGRESS to listOf(progress),
+            ), loader, HostPost::class.java.name,
+        )
+        val ui = RecordingAutoPlayButton()
+        enable(KeepAutoPlayOn(
+            loader, events, scheduler, { ui }, values(KeepAutoPlayOn.ID, KeepAutoPlayOn.OPTIONS,
+                "scheme" to KeepAutoPlayOn.MODULE, "button" to true, "live-seconds" to 5L),
+            rightBarName = RightBar::class.java.name,
+        ))
+        backend.call(RightBar::class.java.getDeclaredConstructor())
+        val button = ui.attached.single()
+        val pager = Pager(PagerAdapter(listOf(HostPost("room", 101), HostPost("video", 0))))
+        backend.call(select, pager, 0, true, false, 0)
+        scheduler.advance(1_000)
+        button.onClick()
+        scheduler.advance(6_000)
+        assertTrue(pager.moves.isEmpty())
+        button.onClick()
+        scheduler.advance(5_000)
+        assertEquals(listOf(1), pager.moves)
+        backend.call(select, pager, 1, true, false, 0)
+        backend.call(play, Engine())
+        backend.call(progress, Progress(), "video", 29_000L, 30_000L)
+        scheduler.advance(1_000)
+        assertEquals(listOf(1, 2), pager.moves)
+    }
 
     class FeedSeekBar {
         fun setProgress(progress: Int) {}

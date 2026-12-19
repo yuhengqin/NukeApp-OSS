@@ -7,6 +7,7 @@ import io.github.nuke.oss.app.shared.activity.TaskScheduler
 import io.github.nuke.oss.app.shared.activity.Timers
 import io.github.nuke.oss.app.shared.dex.UsesDexQueries
 import io.github.nuke.oss.app.shared.reflect.NamedField
+import io.github.nuke.oss.app.shared.reflect.NamedFieldAlias
 import io.github.nuke.oss.app.shared.registry.HookEntry
 import io.github.nuke.oss.app.shared.settings.ChoiceOption
 import io.github.nuke.oss.app.shared.settings.NumberOption
@@ -56,12 +57,9 @@ internal class KeepAutoPlayOn(
     private val showButton = options.toggle(BUTTON)
     private val liveMillis = options.number(LIVE_SECONDS) * 1000
     private val imagesMillis = options.number(IMAGES_SECONDS) * 1000
-    private val awemeId = NamedField("aweme_id")
-    private val awemeType = NamedField("aweme_type")
+    private val awemeId = NamedFieldAlias("aid", "aweme_id")
+    private val awemeType = NamedFieldAlias("awemeType", "aweme_type")
     private val images = NamedField("images")
-    @Volatile private var current: String? = null
-    @Volatile private var playing = false
-    @Volatile private var queuedFor: String? = null
     // The switch the button flips; autoplay starts on, as it does without the button.
     @Volatile private var switchedOn = true
     @Volatile private var hostSwitch: WeakReference<Any>? = null
@@ -71,12 +69,16 @@ internal class KeepAutoPlayOn(
         switchedOn = true
         hostSwitch = null
         hostPost = null
-        if (scheme == MODULE) installModuleScheme(scope) else installHostScheme(scope)
-        if (showButton) installButton(scope)
+        if (scheme == MODULE) {
+            installModuleScheme(scope)
+        } else {
+            installHostScheme(scope)
+            if (showButton) installButton(scope, ::postToHost)
+        }
     }
 
     // The switch only acts while the feature is installed; a button the host keeps after that does nothing.
-    private fun installButton(scope: FeatureScope) {
+    private fun installButton(scope: FeatureScope, onToggle: (Boolean) -> Unit) {
         val ui = button()
         val open = AtomicBoolean(true)
         scope.own(AutoCloseable { open.set(false) })
@@ -94,7 +96,7 @@ internal class KeepAutoPlayOn(
                         ui.attach(view, { switchedOn }) {
                             if (open.get()) {
                                 switchedOn = !switchedOn
-                                postToHost(switchedOn)
+                                onToggle(switchedOn)
                                 ui.update(switchedOn)
                             }
                         }
@@ -144,37 +146,66 @@ internal class KeepAutoPlayOn(
         }
     }
 
-    // Only one move is ever queued, for the video it was queued for; a video change or a pause before it fires stops it.
+    // Video deadlines depend on playback progress. A live room or image post has its own dwell timer,
+    // independent of the video engine's play and pause notifications.
     private fun installModuleScheme(scope: FeatureScope) {
         val timers = scope.own(Timers(scheduler))
         val pager = events.pager(scope, ID)
-        current = null
-        playing = false
-        queuedFor = null
-        val moveOn = { videoId: String?, delay: Long, needsPlaying: Boolean ->
-            queuedFor = videoId
+        val lock = Any()
+        var current: String? = null
+        var playing = false
+        var dwell: Long? = null
+        var advanced = false
+
+        fun scheduleMove(delay: Long) {
+            val target = current
             timers.replace(NEXT, delay) {
-                if (switchedOn && current == videoId && (!needsPlaying || playing)) pager.next()
+                synchronized(lock) {
+                    if (!switchedOn || current != target || advanced || (dwell == null && !playing)) return@replace
+                    // Ignore late progress until the pager reports the next item. It may do so synchronously.
+                    advanced = true
+                }
+                if (!pager.next()) synchronized(lock) {
+                    if (current == target) advanced = false
+                }
             }
         }
+
+        fun resetTimer() {
+            timers.cancel(NEXT)
+            val delay = dwell
+            if (switchedOn && !advanced && delay != null && delay > 0) scheduleMove(delay)
+        }
+
         events.onVideoChanged(scope, ID) { aweme ->
             val videoId = awemeId.of(aweme)?.get(aweme) as? String
-            current = videoId
-            queuedFor = null
-            timers.cancel(NEXT)
             val wait = when {
                 awemeType.of(aweme)?.get(aweme) == LIVE_TYPE -> liveMillis
                 (images.of(aweme)?.get(aweme) as? List<*>)?.isNotEmpty() == true -> imagesMillis
-                else -> -1L
+                else -> null
             }
-            if (wait > 0 && switchedOn) moveOn(videoId, wait, false)
+            synchronized(lock) {
+                current = videoId
+                dwell = wait
+                advanced = false
+                resetTimer()
+            }
         }
-        events.onPlayback(scope, ID, onPlay = { playing = true }, onPause = { playing = false })
+        events.onPlayback(scope, ID, onPlay = { synchronized(lock) { playing = true } }, onPause = {
+            synchronized(lock) {
+                playing = false
+                if (dwell == null) timers.cancel(NEXT)
+            }
+        })
         events.onProgress(scope, ID) { videoId, position, duration ->
             val left = duration - position
-            val id = videoId ?: current
-            if (switchedOn && duration > 0 && left in 0 until END_WINDOW_MS && queuedFor != id) moveOn(id, left, true)
+            if (duration <= 0 || left !in 0 until END_WINDOW_MS) return@onProgress
+            synchronized(lock) {
+                if (!playing || !switchedOn || advanced || dwell != null || timers.isPending(NEXT)) return@onProgress
+                if (current != null && (videoId == null || videoId == current)) scheduleMove(left)
+            }
         }
+        if (showButton) installButton(scope) { synchronized(lock) { resetTimer() } }
     }
 
     private fun postValueOf(liveData: Class<*>): Method =
