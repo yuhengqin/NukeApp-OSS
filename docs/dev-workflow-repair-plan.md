@@ -41,7 +41,7 @@
 
 统一[CLI](../tools/dev_device/nuke_dev/cli.py) 和[设备工具](../tools/dev_device/nuke_dev/device.py)的操作检查与设备锁。按文本或 ID 定位后，核对前台应用、实际目标控件的文字、描述和操作类型。目标不唯一、无法判断或前台切换时停止操作。坐标操作及 Maestro 流程同样要限定场景，避免误触点赞、关注、发送、删除或移除。
 
-设备锁需覆盖所有写操作和一致性快照（包括 `snapshot backup`、`ui` 写操作、`cleanup`、`server`）。因当前 `flock` 不可重入，需通过环境变量传递持锁令牌支持同会话子进程重入，避免 `nuke-dev lock -- nuke-dev ...` 自锁。
+设备锁需覆盖冲突写操作和一致性快照（`install`、`snapshot backup/restore`、`ui` 写操作、`trace-frames`、`maestro`、`cleanup`）。因当前 `flock` 不可重入，同会话重入令牌不得仅凭环境变量放行，而应绑定设备序列号、持锁进程 PID 与会话随机数，并校验锁仍有效（优先通过继承文件描述符，或核对锁文件元数据与存活的祖先 PID），防止跨设备误用或父进程退出后令牌残留。同会话内的冲突写操作仍须串行；`server` 长时间提供夹具期间不持有全局独占设备锁，仅在配置和移除 `adb reverse` 时短时加锁并按端口登记，确保同会话可执行 UI 验证。
 
 用模拟控件覆盖敏感标签、仅传 ID、选择器缺失、页面变化和错误应用。真机只验证允许的操作。清理命令只接受本轮登记的路径和端口，删除失败不得报告已清理。
 
@@ -67,8 +67,12 @@
 
 以 [Libxposed102Entry](../core/loader/src/main/kotlin/io/github/nuke/oss/loader/libxposed102/Libxposed102Entry.kt)、[RuntimeAssembly](../apps/module/src/main/kotlin/io/github/nuke/oss/assembly/RuntimeAssembly.kt) 和 [DefaultHookService](../core/runtime/src/main/kotlin/io/github/nuke/oss/hook/runtime/DefaultHookService.kt) 为主要检查点。
 
-1. **交接前置门禁**：在 `onHotReloading` 调用 `session?.close()` **之前**，检查所有权、适配状态及运行中的任务。若存在 [HostInit](../apps/module/src/main/kotlin/io/github/nuke/oss/app/shared/init/HostInit.kt) / [ManualRescan](../apps/module/src/main/kotlin/io/github/nuke/oss/app/shared/init/ManualRescan.kt) 的 Dex 扫描、[AndroidMediaFiles](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/injector/AndroidMediaFiles.kt) 的下载写入，或未排空的 [McpServer](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/general/McpServer.kt) 原生工作线程，直接返回 `false` 拒绝重载，保持旧运行时完整可用。
-2. **资源释放与异步竞态收口**：关闭旧代时核对后台线程、定时器、监听器、QuickJS 会话、JNI 引用及原生服务。重点处理已核实的缺口：随会话关闭 `TikTokHostAdapter.diagnosticsWorker`；将 [AndroidOpacityScreen](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/injector/AndroidOpacityScreen.kt) 在 `scope.close()` 中的异步 `Handler.post` 还原改为同步清理，避免旧代延迟清空新代状态；对 `NukeInit`、`nuke-media`、[AndroidFilePicker](../apps/module/src/main/kotlin/io/github/nuke/oss/app/shared/activity/AndroidFilePicker.kt) 的 `nuke-file-picker`、聊天后台线程及 `McpServer` worker 建立明确的托管、停止与超时判定。关闭失败不得继续声明旧代已准备就绪。
+1. **交接前置门禁与拒绝后降级边界**：在 `onHotReloading` 修改 `reloadingOut`、调用 `backend?.prepareHotReload()` 或 `session?.close()` **之前**，按以下顺序执行：
+   - 暂停接收新的阻塞型任务（防止检查通过到关闭之间启动新任务）；
+   - 检查运行中任务（[HostInit](../apps/module/src/main/kotlin/io/github/nuke/oss/app/shared/init/HostInit.kt) / [ManualRescan](../apps/module/src/main/kotlin/io/github/nuke/oss/app/shared/init/ManualRescan.kt) 的 Dex 扫描、[AndroidMediaFiles](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/injector/AndroidMediaFiles.kt) 的下载写入、[McpServer](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/general/McpServer.kt) 活跃请求等）及交接前置条件；
+   - 若不满足：恢复任务接收，保持 `reloadingOut` 与 Hook 句柄不变，返回 `false` 拒绝重载；**同时检测已安装 APK 版本兼容性**——若磁盘 APK 的 `versionName` 已与旧运行时 `buildId` 不一致，[ModulePackage](../apps/module/src/main/kotlin/io/github/nuke/oss/app/shared/activity/ModulePackage.kt) 会按设计拒绝跨版本资源加载，旧运行时虽能保住进行中任务和既有 Hook，但设置入口、按钮、提示等资源功能会处于降级状态，须明确上报“已拒绝且待后续重载或冷启动恢复”，不得假称旧运行时完全无损；
+   - 若满足：再进入 `reloadingOut`、`prepareHotReload()` 与旧代资源释放；若释放超时或失败，不得继续交接或假设还能回滚旧代，明确进入 `RESTART_REQUIRED` 失败诊断。补测“APK 已更新但重载被拒绝”（覆盖同版本与 `versionName` 不一致两种场景）。
+2. **主线程同步清理与线程存活检查**：统一规定所有 `FeatureScope` 持有的 UI/View 清理必须在主线程同步完成并确认结果后，`onHotReloading` 才能返回 `true`（主线程直接执行，非主线程通过有界屏障等待并使旧代排队回调失效，避免与主线程 Hook 回调死锁）。重点覆盖已核实的异步清理组件：[AndroidOpacityScreen](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/injector/AndroidOpacityScreen.kt)、[AndroidCleanScreen](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/injector/AndroidCleanScreen.kt)、[AutoPlayButtonView](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/injector/AutoPlayButtonView.kt)（`AndroidAutoPlayButton`）、[SaveStickers](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/feed/SaveStickers.kt)、[AndroidCommentPanelStyle](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/injector/AndroidCommentPanelStyle.kt)、[AndroidLocationLabels](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/injector/AndroidLocationLabels.kt) 与 [AndroidTabMenu](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/injector/AndroidTabMenu.kt) 等。同时随会话关闭 `TikTokHostAdapter.diagnosticsWorker`，并对 [McpServer](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/general/McpServer.kt) worker、`NukeInit`、`nuke-media`、[AndroidFilePicker](../apps/module/src/main/kotlin/io/github/nuke/oss/app/shared/activity/AndroidFilePicker.kt) 的 `nuke-file-picker` 与聊天后台线程建立停止与超时后 `isAlive` 存活检查；任一线程或原生回调超时仍存活时不得声明清理完成，应中止重载并报告 `RESTART_REQUIRED`。
 3. **交接配对**：保持进行中调用的订阅快照和前后回调配对。新代只接管匹配的句柄，清理未接管项，防止重复注册和旧 ClassLoader 残留。
 4. **失败诊断**：交接后若无法初始化或恢复，报告具体失败阶段及是否需要冷启动。旧代已经关闭时不得假设还能回滚到该实例。
 
@@ -78,19 +82,20 @@
 
 ### B02　恢复当前宿主状态（分层收口）
 
-框架不会自动重放所有启动事件。为避免高耦合反射导致版本脆性，状态恢复分为必做底座与务实边界两层：
+框架不会自动重放所有启动事件。为避免高耦合私有反射导致版本脆性，获取当前 Activity 优先采用公开 API，并将功能恢复明确划分为以下类别：
 
-- **必做底座**：在 [ResumedActivity](../apps/module/src/main/kotlin/io/github/nuke/oss/app/shared/activity/ResumedActivity.kt) 的 `install()` 期间，通过 `ActivityThread.currentActivityThread()` 同步获取当前已 resumed 的宿主 Activity，使前后台判断、[AndroidOpacityScreen](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/injector/AndroidOpacityScreen.kt)、净屏、弹窗和脚本 UI 在不切后台的情况下立即可用；保证注入到宿主 View 的监听器、按钮和透明度还原均为同步、幂等、防重复插入；活跃下载写入继续由 B01 的交接前置门禁拒绝重载。
-- **务实边界（不做硬反射）**：[自动连播](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/playback/KeepAutoPlayOn.kt)的当前作品/播放/评论面板状态、已创建的右栏按钮和已打开的评论列表均属事件或构造驱动。不为热重载强行反射抖音内部 ViewPager/Player 私有字段；重点保证旧代无残留、无重复注入。轻量标量状态可评估是否经由 `savedInstanceState`（仅 boot JDK `Map<String, String>`）透传，或明确约定切换作品/重开面板后进入新代逻辑。
+- **当前 Activity 获取**：Android 10（API 29）及以上在主线程优先调用公开的 [WindowInspector.getGlobalWindowViews()](https://developer.android.com/reference/android/view/inspector/WindowInspector) 获取窗口候选，按窗口焦点、已挂载状态、Activity 生命周期（非 finishing/destroyed）和宿主包名归属校验，妥善处理多 Activity 同时 resumed 的情况。API 27–28 或无法可靠识别唯一焦点宿主 Activity 时，不猜测内部私有字段，退回等待下一次 `callActivityOnResume`，并明确标记 `ResumedActivity` 尚未恢复。
+- **不做硬反射边界**：事件驱动功能（自动连播、[净屏](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/screen/CleanMode.kt)、评论区）和构造触发功能（如右栏按钮）不为热重载强行反射抖音内部 ViewPager/Player 私有字段。注意 `CleanMode` 依赖 `events.onPlayback(onPlay = ...)` 触发，即使取得当前 Activity 也不会对正在播放的视频立即重新进入净屏；右栏按钮依赖视图构造函数，切换作品可能复用已有控件，因此不能保证切作品就一定重建按钮。
 
 | 功能 | 分层 | 恢复或确认边界 |
 |---|---|---|
-| 前后台与弹窗 / 脚本 UI | 必做 | `ResumedActivity` 启动时同步读取当前 Activity；核对旧订阅释放与新会话运行结果 |
-| 透明度与净屏 | 必做 | 基于同步获取的 Activity 重建绑定；清理改为同步幂等，防止旧代异步还原覆盖新代或误记宿主原值 |
-| 下载 | 必做 | 写入及取消状态由 B01 前置门禁保护；有活跃写入时拒绝重载并保留当前任务 |
-| 自动连播 | 边界 | 可选通过 `savedInstanceState` 评估轻量标量透传，不做内部播放器私有反射；确保无重复翻页和过期定时器 |
-| 右栏按钮 | 边界 | 防止重复插入，保证旧代按钮失效；已有实例不强制反射重建，新创建视图正常挂载 |
-| 评论区 | 边界 | 保证主题与样式钩子幂等切换无泄漏；已打开列表不强制反射重绘，重开或复用时生效 |
+| 前后台与弹窗 / 脚本 UI | 立即恢复 | 基于 `WindowInspector` 获取唯一焦点宿主 Activity 时立即恢复；无法识别时标记未恢复并等待 `onResume` |
+| 透明度 | 立即恢复 | 基于同步获取的 Activity 重建绑定；旧代清理已在交接前主线程同步完成，防止覆盖新代或误记宿主原值 |
+| 下载 | 门禁保护 | 写入及取消状态由 B01 前置门禁保护；有活跃写入时拒绝重载并保留当前任务 |
+| 自动连播 | 事件驱动 | 可选评估通过 `savedInstanceState`（仅 boot JDK `Map<String, String>`）透传轻量标量，不做播放器私有反射；确保无重复翻页和过期定时器 |
+| 净屏 | 事件驱动 | 旧代须在交接前主线程同步还原控件和状态栏；新代在下一次播放事件或评估后的播放状态确认后恢复 |
+| 评论区 | 事件驱动 | 保证主题与样式钩子幂等切换无泄漏；已打开列表不强制反射重绘，重开或复用时生效 |
+| 右栏按钮 | 构造触发 | 依赖 [KeepAutoPlayOn](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/playback/KeepAutoPlayOn.kt) 等构造函数；切换作品可能复用已有控件，仅保证旧代同步移除、不重复挂载，并在新视图构造或页面重建时生效 |
 
 ### B03　区分重载结果
 
@@ -109,7 +114,7 @@
 
 ## 第三阶段　完善真机自动化（按需演进）
 
-先补齐现有 `tools/dev_device` 的明确缺口，暂缓重写整套有状态编排框架；待前两阶段完成真机 33 项业务功能的 10 次连续热重载验证后，再按实际高频痛点决定是否扩展会话与固定业务场景命令。
+先补齐现有 `tools/dev_device` 的明确缺口，暂缓重写整套有状态编排框架；待前两阶段按实际启用的预期功能清单完成 10 次连续热重载验证后，再按实际高频痛点决定是否扩展会话与固定业务场景命令。
 
 ### C01　优先补齐设备锁与 LSPosed 日志读取
 
@@ -178,10 +183,10 @@ nuke-dev report
 
 优先使用 PJA110。执行前重新确认设备、宿主和框架版本、原 APK、原配置、已有授权与恢复条件。用同一组场景对比修复前后结果。
 
-- [ ] 正常业务已激活且适配完成后，连续热重载 10 次。记录每次进程 PID、代次、预期功能、实际状态和可观察的新行为。
-- [ ] 按 B02 分层边界验证：依赖 `ResumedActivity` 的前后台、透明度、净屏和弹窗在保持宿主进程和当前页面下立即恢复；事件驱动功能（自动连播、右栏按钮、评论区）在切换作品或重开面板后进入新代逻辑且无重复注入或残留；有活跃下载任务时热重载在销毁旧代前被拒绝。
-- [ ] 无重复 Hook、重复动作或未释放的旧任务。检查连续重载后的内存、线程和异常记录。
-- [ ] 验证初始化失败、配置不兼容、重载被拒绝和冷启动恢复，确认工具不会误报成功。
+- [ ] 正常业务已激活且适配完成后，连续热重载 10 次。每轮按实际配置比对预期与实际激活功能清单，记录进程 PID、代次、实际状态和可观察的新行为。
+- [ ] 按 B02 分类边界验证：立即恢复类（依赖 `ResumedActivity` 的前后台、透明度、弹窗与脚本 UI）在当轮当前页面验证；事件驱动类（自动连播、净屏、评论区）在对应播放、切换作品或重开面板事件后验证；构造触发类（右栏按钮等）在触发视图重建或新构造实例后验证（不得将复用视图未触发构造误判为已恢复）；有活跃下载任务时热重载在销毁旧代前被拒绝。缺少可观察行为证据的功能标为未验证，不计入通过。
+- [ ] 无重复 Hook、重复动作或未释放的旧任务。检查连续重载后的内存、线程存活状态和异常记录。
+- [ ] 验证初始化失败、配置不兼容、重载被拒绝（含 APK 已更新但 `versionName` 与旧代不一致时的降级报告）和冷启动恢复，确认工具不会误报成功。
 - [ ] 原 APK 与配置（全递归路径）逐项核对 SHA-256，确认原功能恢复。无真实社交操作、无无关数据修改，本轮临时产物和授权均已清理。
 - [ ] 最终 `verifyRelease` 通过，分别报告 JVM、Robolectric、构建、APK 检查、安装和真机结果。未覆盖的入口、设备或样本明确列出。
 
