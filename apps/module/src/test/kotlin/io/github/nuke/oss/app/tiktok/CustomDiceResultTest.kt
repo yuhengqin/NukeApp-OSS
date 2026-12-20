@@ -35,6 +35,20 @@ class CustomDiceResultTest : HookHarness() {
     private val diceBody = """{"aweType":507,"display_name":"摇骰子","potential_static_url_list":[""" +
         (1..6).joinToString(",") { """{"static_url":{"uri":"d$it","width":50,"height":60},"static_type":"png"}""" } + "]}"
 
+    @Test fun `only the first decision can replay and closing invalidates pending dice`() {
+        val feature = dice()
+        enable(feature)
+        val chat = Chat()
+        backend.call(send, chat, Msg(5, diceBody), null)
+        prompts.picks.last().apply { onOther(); onChosen(3); onUnavailable() }
+        backend.call(send, chat, Msg(5, diceBody), null)
+        prompts.picks.last().apply { onCancel(); onOther() }
+        backend.call(send, chat, Msg(5, diceBody), null)
+        disable(feature)
+        prompts.picks.last().apply { onChosen(0); onOther() }
+        assertEquals(listOf(diceBody), chat.sent)
+    }
+
     @Test fun `a dice message waits for the chosen result and goes out with it`() {
         enable(dice())
         val chat = Chat()

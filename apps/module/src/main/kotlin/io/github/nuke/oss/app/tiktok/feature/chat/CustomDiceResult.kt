@@ -12,6 +12,8 @@ import io.github.nuke.oss.app.shared.dex.methods
 import io.github.nuke.oss.app.shared.reflect.NamedCall
 import io.github.nuke.oss.app.shared.reflect.declaredMethodsNamed
 import io.github.nuke.oss.app.shared.registry.HookEntry
+import io.github.nuke.oss.app.tiktok.TaskFeature
+import io.github.nuke.oss.app.tiktok.TaskWork
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeatureServices
 import io.github.nuke.oss.app.tiktok.query.ChatQueries
@@ -20,7 +22,6 @@ import io.github.nuke.oss.core.Logger
 import io.github.nuke.oss.hook.api.HookCapability
 import io.github.nuke.oss.hook.api.HookSpec
 import io.github.nuke.oss.runtime.FeatureScope
-import io.github.nuke.oss.runtime.RuntimeFeature
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 
@@ -81,7 +82,8 @@ internal class CustomDiceResult(
     private val prompts: HostPrompts,
     private val logger: Logger,
     private val messageName: String = ChatAdapterEvents.MESSAGE,
-) : RuntimeFeature, UsesDexQueries {
+) : TaskFeature, UsesDexQueries {
+    override val work = TaskWork()
     override val id = ID
     override val dexQueries = listOf(ChatQueries.SEND_MESSAGE)
     private val msgType = NamedCall("getMsgType")
@@ -89,6 +91,7 @@ internal class CustomDiceResult(
     private val replaying = ThreadLocal<Method?>()
 
     override fun install(scope: FeatureScope) {
+        work.install(scope)
         prompts.install(scope)
         val anchor = resolver.methods(hostClassLoader, ChatQueries.SEND_MESSAGE).single()
         val messageType = messageName.toClass(hostClassLoader)
@@ -108,7 +111,7 @@ internal class CustomDiceResult(
                 requiredCapabilities = setOf(HookCapability.EARLY_RETURN),
                 before = { call ->
                     val message = call.argument(0)
-                    if (replaying.get() !== step && message != null) hold(call.receiver, Array(call.argumentCount) { call.argument(it) }, message, step, setContent) {
+                    if (!scope.isClosed && replaying.get() !== step && message != null) hold(call.receiver, Array(call.argumentCount) { call.argument(it) }, message, step, setContent) {
                         call.returnEarly(null)
                     }
                 },
@@ -122,20 +125,29 @@ internal class CustomDiceResult(
         val kind = DiceContent.kindOf(original) ?: return
         skip()
         val items: List<Any> = if (kind == 1) listOf(R.string.host_game_scissors, R.string.host_game_rock, R.string.host_game_paper) else (1..6).toList().map { it.toString() }
-        val send = { replay(step, receiver, arguments) }
+        val done = java.util.concurrent.atomic.AtomicBoolean()
+        fun complete(edit: () -> Unit = {}) {
+            if (!done.compareAndSet(false, true)) return
+            work.enter()?.use {
+                edit()
+                if (work.active) replay(step, receiver, arguments)
+            }
+        }
+        val send = { complete() }
         val title = if (kind == 1) R.string.host_game_title_hands else R.string.host_game_title_dice
         prompts.pick(
             title, R.string.host_game_result, items, R.string.host_game_send, R.string.host_game_random, R.string.home_cancel,
-            onUnavailable = send, onCancel = {}, onOther = send,
+            onUnavailable = send, onCancel = { done.set(true) }, onOther = send,
         ) { position ->
-            val edited = if (kind == 1) DiceContent.withHand(original, position + 1) else DiceContent.withDice(original, position + 1)
-            if (edited == null) {
-                logger.log("feature=$ID result_failed")
-                prompts.toast(R.string.host_game_failed)
-            } else {
-                setContent.invoke(message, edited)
+            complete {
+                val edited = if (kind == 1) DiceContent.withHand(original, position + 1) else DiceContent.withDice(original, position + 1)
+                if (edited == null) {
+                    logger.log("feature=$ID result_failed")
+                    prompts.toast(R.string.host_game_failed)
+                } else {
+                    setContent.invoke(message, edited)
+                }
             }
-            send()
         }
     }
 

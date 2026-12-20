@@ -52,11 +52,18 @@ internal class HostSettingsController(
         for (id in declarations.keys) require(id in defaults) { "Options for unknown feature $id" }
     }
 
+    val updates get() = coordinator.updates
     val promptKeywords = optionStore?.let(::PromptKeywords)
 
     fun entries(protection: SettingsProtection = SettingsProtection()): List<HostFeature> {
-        val states = snapshot().associateBy { it.id }
-        return defaults.values.map { feature -> entry(feature, states[feature.id], protection) }
+        fun read(): List<HostFeature> {
+            val states = snapshot().associateBy { it.id }
+            return defaults.values.map { feature -> entry(feature, states[feature.id], protection) }
+        }
+        // A handoff may complete between the manager snapshot and the corresponding option rows.
+        val revision = updates.value
+        val rows = read()
+        return if (revision == updates.value) rows else read()
     }
 
     private fun entry(feature: FeatureDefault, status: FeatureStatus?, protection: SettingsProtection): HostFeature {
@@ -84,7 +91,7 @@ internal class HostSettingsController(
             } catch (failure: Exception) {
                 throw SettingsWriteException(failure, restored = switches.read(featureId, feature.default) == before.configured)
             }
-            coordinator.saved(feature, before, enabled, values)
+            coordinator.saved(feature, before, enabled, values, groups.getValue(before.group))
         }
 
     fun setOptions(
@@ -98,7 +105,7 @@ internal class HostSettingsController(
         val changed = declaration.options.filter { next[it] != previous[it] }.associate { it.key to it.encode(next[it]) }
         require(changed.values.none { '\u0000' in it }) { "Embedded NUL in option" }
         checkNotNull(optionStore).save(featureId, changed)
-        coordinator.saved(feature, before, before.configured, next)
+        coordinator.saved(feature, before, before.configured, next, groups.getValue(before.group))
     }
 
     private inline fun edit(

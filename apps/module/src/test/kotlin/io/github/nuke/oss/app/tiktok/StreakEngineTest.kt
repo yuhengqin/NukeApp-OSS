@@ -45,6 +45,29 @@ class StreakEngineTest {
             sends.outcome(uid)
         }
 
+    @Test fun `a late sentence cannot populate a replacement and a new plan keeps the daily guards`() {
+        val store = MemoryStore(StreakState("1"))
+        val old = plan(mode = StreakMode.HITOKOTO)
+        val changed = plan(setOf("22", "33")).copy(text = "next", hour = 20, minute = 30)
+        val engine = StreakEngine("1", store)
+        engine.adopt(old, at(1, 7))
+        engine.tick(old, at(1, 19), { true }, { at(1, 19) }, {
+            engine.adopt(changed, at(1, 19))
+            PreparedMessage("obsolete")
+        }) { _, _, _ -> error("late send") }
+        assertEquals(null, store.state.daily)
+        val sends = Sends().apply { outcome = { StreakOutcome(StreakStatus.UNKNOWN) } }
+        engine.run(changed, at(1, 20, 30), sends)
+        val later = changed.copy(hour = 21, friends = setOf("33", "44"))
+        val replacement = StreakEngine("1", store)
+        replacement.adopt(later, at(1, 20, 40))
+        replacement.run(later, at(1, 21, 30), sends)
+        assertEquals(listOf("22", "33", "44"), sends.sent.map { it.first })
+        replacement.adopt(later, at(2, 22), at(2, 22))
+        replacement.run(later, at(2, 22), sends)
+        assertEquals(3, sends.sent.size)
+    }
+
     @Test fun `sends each friend once per local day from the send time`() {
         val store = MemoryStore(StreakState("1"))
         val engine = StreakEngine("1", store)

@@ -4,9 +4,14 @@ import io.github.nuke.oss.app.shared.dex.DexResolver
 import io.github.nuke.oss.app.shared.dex.UsesDexQueries
 import io.github.nuke.oss.app.shared.dex.fields
 import io.github.nuke.oss.app.shared.dex.methods
+import io.github.nuke.oss.app.shared.reflect.FieldOverride
+import io.github.nuke.oss.app.shared.reflect.copyHostModel
+import io.github.nuke.oss.hook.api.BeforeCall
 import io.github.nuke.oss.app.shared.reflect.NamedCall
 import io.github.nuke.oss.app.shared.reflect.NamedField
 import io.github.nuke.oss.app.shared.registry.HookEntry
+import io.github.nuke.oss.app.tiktok.TaskFeature
+import io.github.nuke.oss.app.tiktok.TaskWork
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeatureServices
 import io.github.nuke.oss.app.tiktok.query.DownloadQueries
@@ -51,7 +56,28 @@ internal class DownloadOriginalImages(
     private val hostClassLoader: ClassLoader,
     private val files: () -> MediaFiles,
     private val logger: Logger,
-) : RuntimeFeature, UsesDexQueries {
+) : TaskFeature, UsesDexQueries {
+    override val work = TaskWork()
+    override val keepHooksUntilIdle = true
+    private class Save(val permit: AutoCloseable?, var override: FieldOverride? = null)
+    private val calls = ThreadLocal<ArrayDeque<Save?>>()
+
+    // Nested synchronous conversion and mask decisions belong to the same admitted host call.
+    private fun task(id: String, prepare: (BeforeCall) -> FieldOverride?) = HookSpec(id, before = { call ->
+        val stack = calls.get() ?: ArrayDeque<Save?>().also(calls::set)
+        val save = if (stack.lastOrNull() != null) Save(null) else work.enter()?.let(::Save)
+        stack.addLast(save)
+        if (save != null) prepare(call)?.let { change ->
+            change.field.set(change.owner, change.value)
+            save.override = change
+        }
+    }, after = {
+        val stack = checkNotNull(calls.get())
+        val save = stack.removeLast()
+        if (stack.isEmpty()) calls.remove()
+        if (save != null) save.permit.use { save.override?.restore() }
+    })
+
     override val id = "DownloadOriginalImages"
     override val dexQueries = listOf(
         DownloadQueries.IMAGE_DOWNLOAD, DownloadQueries.VIDEO_PLAY, DownloadQueries.IMAGE_EXECUTOR,
@@ -67,6 +93,7 @@ internal class DownloadOriginalImages(
     private val video = NamedField("video")
 
     override fun install(scope: FeatureScope) {
+        work.install(scope)
         val methods = resolver.methods(
             hostClassLoader, DownloadQueries.IMAGE_DOWNLOAD, DownloadQueries.VIDEO_PLAY, DownloadQueries.IMAGE_EXECUTOR, DownloadQueries.LIVE_EXECUTOR,
             DownloadQueries.TASK_PATHS, DownloadQueries.LOCAL_MASK, DownloadQueries.LIVE_MASK, DownloadQueries.STORY_SINGLE, DownloadQueries.STORY_MULTI,
@@ -80,33 +107,44 @@ internal class DownloadOriginalImages(
         )
         listOf(awemeField, download, watermark, suffix).forEach { it.isAccessible = true }
         val media = files()
-        scope.hooks.install(imageDownload, HookSpec(id = "ImageSets", before = { call ->
-            val aweme = call.receiver?.let(awemeField::get) ?: return@HookSpec
-            if (isMultiImage.of(aweme)?.invoke(aweme) != true) return@HookSpec
-            for (image in images.of(aweme)?.get(aweme) as? List<*> ?: return@HookSpec) {
-                image ?: continue
+        scope.hooks.install(imageDownload, task("ImageSets") { call ->
+            val owner = call.receiver ?: return@task null
+            val aweme = awemeField.get(owner) ?: return@task null
+            if (isMultiImage.of(aweme)?.invoke(aweme) != true) return@task null
+            val field = images.of(aweme) ?: return@task null
+            val source = field.get(aweme) as? List<*> ?: return@task null
+            val copies = source.map { image ->
+                image ?: return@map null
+                val copy = copyHostModel(image)
                 val urls = urlList.of(image)?.get(image) as? List<*>
-                if (!urls.isNullOrEmpty()) downloadUrlList.of(image)?.set(image, urls)
-                val clip = video.of(image)?.get(image) ?: continue
-                val address = play.invoke(clip) ?: continue
-                download.set(clip, address)
-                watermark.setBoolean(clip, false)
-                suffix.setBoolean(clip, false)
+                if (!urls.isNullOrEmpty()) downloadUrlList.of(image)?.set(copy, ArrayList(urls))
+                val clip = video.of(image)?.get(image) ?: return@map copy
+                val address = play.invoke(clip) ?: return@map copy
+                val selected = copyHostModel(clip)
+                download.set(selected, address)
+                watermark.setBoolean(selected, false)
+                suffix.setBoolean(selected, false)
+                video.of(image)?.set(copy, selected)
+                copy
             }
-        }))
+            FieldOverride(owner, awemeField, copyHostModel(aweme).also { field.set(it, copies) })
+        })
         for ((index, executor) in listOf(methods[2], methods[3]).withIndex()) {
-            scope.hooks.install(executor, HookSpec(id = "ConvertTask$index", before = { call ->
-                val task = call.argument(0) ?: return@HookSpec
-                convert(media, taskPaths.invoke(task))
-            }))
+            scope.hooks.install(executor, task("ConvertTask$index") { call ->
+                call.argument(0)?.let { convert(media, taskPaths.invoke(it)) }
+                null
+            })
         }
         for ((index, mask) in listOf(methods[5], methods[6]).withIndex()) {
             scope.hooks.install(mask, HookSpec(id = "NoMask$index", requiredCapabilities = setOf(HookCapability.EARLY_RETURN), before = { call ->
-                call.returnEarly(false)
+                if (work.active || calls.get()?.lastOrNull() != null) call.returnEarly(false)
             }))
         }
         for ((index, composer) in listOf(methods[7], methods[8]).withIndex()) {
-            scope.hooks.install(composer, HookSpec(id = "ConvertStory$index", before = { call -> convert(media, call.argument(2)) }))
+            scope.hooks.install(composer, task("ConvertStory$index") { call ->
+                convert(media, call.argument(2))
+                null
+            })
         }
     }
 

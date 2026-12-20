@@ -250,9 +250,11 @@ internal fun HostSettingsScreen(
                     loadContacts = loadContacts,
                 )
             } else if (editing.id == PROTOCOL_SENDER) {
-                if (protocol != null) ProtocolSenderDialog(protocol) { optionsFor = null }
+                if (protocol != null) androidx.compose.runtime.key(protocol) {
+                    ProtocolSenderDialog(protocol) { optionsFor = null }
+                }
             } else if (editing.id == MCP_SERVER) {
-                if (mcp != null) McpServerDialog(mcp, loadContacts) { optionsFor = null }
+                if (mcp != null) McpServerDialog(mcp, editing.display(), loadContacts) { optionsFor = null }
             } else if (editing.id == STREAK_DAYS) {
                 StreakDaysDialog(
                     feature = editing,

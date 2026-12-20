@@ -20,6 +20,23 @@ class ChatFeaturesTest : HookHarness() {
         fun second(): Boolean = false
     }
 
+    @Test fun `old packet delays expire on stop or account change and a submitted order is not retried`() {
+        PacketApi.requests.opened.clear()
+        val feature = packets()
+        enable(feature)
+        repeat(4) { arrive(RawMessage(74, """{"order_no":"same"}""")) }
+        packetOwner++
+        runner.queued[0]()
+        assertTrue(PacketApi.requests.opened.isEmpty())
+        packetOwner--
+        runner.queued[1]()
+        runner.queued[2]()
+        assertEquals(1, PacketApi.requests.opened.size)
+        disable(feature)
+        runner.queued[3]()
+        assertEquals(1, PacketApi.requests.opened.size)
+    }
+
     @Test fun `every overload of the forward check answers yes`() {
         val feature = AllowAnyForward(resolver(ChatQueries.FORWARD_ACTION to listOf(method(ForwardAction::class.java, "type"))), loader)
         enable(feature)
@@ -183,6 +200,9 @@ class ChatFeaturesTest : HookHarness() {
     private val runner = QueueRunner()
     private val logged = ArrayList<String>()
 
+    private var packetOwner = 42L
+    private val packetMemory = io.github.nuke.oss.app.shared.settings.MemoryFeatureMemory()
+
     private fun packets(
         chats: List<String> = emptyList(), words: List<String> = emptyList(),
         anchor: java.lang.reflect.Method = packetAnchor, target: java.lang.reflect.Method = handle,
@@ -193,7 +213,7 @@ class ChatFeaturesTest : HookHarness() {
             OpenRedPackets.ID, OpenRedPackets.OPTIONS, "delay-ms" to 800L, "mode" to mode, "skip-chats" to chats,
             "allowed-chats" to allowed, "skip-words" to words,
         ),
-        io.github.nuke.oss.core.Logger { logged += it }, runner,
+        io.github.nuke.oss.core.Logger { logged += it }, runner, { packetOwner }, packetMemory,
     )
 
     private fun arrive(raw: RawMessage?, message: ChatMessage? = ChatMessage("chat-1", 77)) =

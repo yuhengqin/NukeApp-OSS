@@ -5,7 +5,10 @@ import io.github.nuke.oss.app.shared.dex.DexResolver
 import io.github.nuke.oss.app.shared.dex.UsesDexQueries
 import io.github.nuke.oss.app.shared.dex.methods
 import io.github.nuke.oss.app.shared.registry.HookEntry
+import io.github.nuke.oss.app.shared.settings.FeatureHold
 import io.github.nuke.oss.app.shared.settings.PetConsole
+import io.github.nuke.oss.app.tiktok.feature.chat.claims.NetworkNotReady
+import io.github.nuke.oss.app.tiktok.sdk.contact.DouyinContacts
 import io.github.nuke.oss.app.shared.settings.PetConsoleUnavailable
 import io.github.nuke.oss.app.shared.settings.PetFoodChoice
 import io.github.nuke.oss.app.shared.settings.FriendsOption
@@ -13,6 +16,8 @@ import io.github.nuke.oss.app.shared.settings.NumberOption
 import io.github.nuke.oss.app.shared.settings.OptionValues
 import io.github.nuke.oss.app.shared.settings.TextOption
 import io.github.nuke.oss.app.shared.settings.ToggleOption
+import io.github.nuke.oss.app.tiktok.TaskFeature
+import io.github.nuke.oss.app.tiktok.TaskWork
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeatureServices
 import io.github.nuke.oss.app.tiktok.feature.chat.claims.ClosenessBinding
@@ -23,7 +28,6 @@ import io.github.nuke.oss.app.tiktok.sdk.chat.ImAccount
 import io.github.nuke.oss.app.tiktok.sdk.contact.DouyinAccountReader
 import io.github.nuke.oss.core.Logger
 import io.github.nuke.oss.runtime.FeatureScope
-import io.github.nuke.oss.runtime.RuntimeFeature
 import java.io.File
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
@@ -50,13 +54,17 @@ internal class AutoPetFeed(
     private val transport: (conversationId: Method, active: () -> Boolean) -> PetFeedTransport,
     private val clock: () -> Long = System::currentTimeMillis,
     private val startWorker: ((task: () -> Unit) -> AutoCloseable)? = null,
-) : RuntimeFeature, UsesDexQueries, PetConsole {
+    private val isFriend: (String) -> Boolean = { true },
+) : TaskFeature, UsesDexQueries, PetConsole {
+    override val work = TaskWork()
     override val id = ID
-    override val dexQueries = listOf(ContactQueries.SINGLE_CONVERSATION_ID)
-    @Volatile private var active = false
+    override val dexQueries = listOf(ContactQueries.SINGLE_CONVERSATION_ID, ContactQueries.FRIENDS)
+    private val active get() = work.active
+    private var savedAt: Long? = null
+    override fun reschedule(previous: TaskFeature?) { savedAt = clock() }
     private var plan: PetFeedPlan? = null
     private var intervalMillis = 0L
-    private var pets: PetFeedTransport? = null
+    @Volatile private var pets: PetFeedTransport? = null
     // The transport the settings screen reads foods through while the feature is not running. A reading creates no
     // journal and feeds nothing.
     private val browsing by lazy {
@@ -67,6 +75,7 @@ internal class AutoPetFeed(
     private val nextCheckAt = HashMap<String, Long>()
 
     override fun install(scope: FeatureScope) {
+        work.install(scope)
         val policy = PetFeedPolicy(options.text(FOOD_ID).ifBlank { null }, options.toggle(ALLOW_PAID), options.number(MAX_PRICE))
         val chosen = PetFeedPlan(options.friends(FRIENDS).distinct(), policy)
         // A plan that does not validate, such as paid food without a food ID, fails the install so the reason shows.
@@ -74,17 +83,9 @@ internal class AutoPetFeed(
         val conversationId = resolver.methods(hostClassLoader, ContactQueries.SINGLE_CONVERSATION_ID).single().apply { isAccessible = true }
         plan = chosen
         intervalMillis = options.number(INTERVAL_MINUTES) * 60_000L
-        active = true
-        val installed = java.util.concurrent.atomic.AtomicBoolean(true)
-        pets = transport(conversationId) { installed.get() && active }
-        val worker = startWorker?.invoke(::run) ?: scope.lifetime.startThread("nuke-pet-feed", ::run).let { thread ->
-            AutoCloseable { thread.interrupt() }
-        }
-        scope.own(AutoCloseable {
-            active = false
-            installed.set(false)
-            worker.close()
-        })
+        pets = transport(conversationId) { active }
+        if (startWorker != null) scope.own(startWorker.invoke(::run))
+        else work.track(scope.lifetime.startThread("nuke-pet-feed", ::run))
     }
 
     // The foods a friend's pet offers, for the food picker. Reads with the feature's own transport when it runs.
@@ -95,7 +96,7 @@ internal class AutoPetFeed(
             throw PetConsoleUnavailable("No signed-in account", error)
         }
         try {
-            return PetFeedExecutor(pets ?: browsing).catalog(friendUid, account).map { PetFoodChoice(it.id, it.name, it.price, it.isFree) }
+            return PetFeedExecutor(if (active) pets ?: browsing else browsing).catalog(friendUid, account).map { PetFoodChoice(it.id, it.name, it.price, it.isFree) }
         } catch (error: IllegalStateException) {
             throw PetConsoleUnavailable(error.message ?: error.javaClass.simpleName, error)
         } catch (error: IllegalArgumentException) {
@@ -107,8 +108,8 @@ internal class AutoPetFeed(
 
     private fun run() {
         try {
-            Thread.sleep(START_DELAY_MILLIS)
-            while (active) Thread.sleep(round().coerceIn(MIN_SLEEP_MILLIS, MAX_SLEEP_MILLIS))
+            work.sleep(START_DELAY_MILLIS)
+            while (active) work.sleep(round().coerceIn(MIN_SLEEP_MILLIS, MAX_SLEEP_MILLIS))
         } catch (_: InterruptedException) {
             // The feature was turned off.
         }
@@ -116,6 +117,11 @@ internal class AutoPetFeed(
 
     // One pass of the worker: checks the friends if their interval is due and answers how long to wait.
     internal fun round(): Long {
+        val permit = work.enter() ?: return MAX_SLEEP_MILLIS
+        return permit.use { checkDue() }
+    }
+
+    private fun checkDue(): Long {
         val plan = plan ?: return MAX_SLEEP_MILLIS
         val pets = pets ?: return MAX_SLEEP_MILLIS
         if (!active || plan.friends.isEmpty()) return MAX_SLEEP_MILLIS
@@ -126,6 +132,7 @@ internal class AutoPetFeed(
         }
         val key = account.toString()
         val now = clock()
+        savedAt?.let { if (now < it + intervalMillis) return it + intervalMillis - now }
         nextCheckAt[key]?.let { if (now < it) return it - now }
         nextCheckAt[key] = now + intervalMillis
         try {
@@ -133,9 +140,22 @@ internal class AutoPetFeed(
             val executor = PetFeedExecutor(pets)
             val outcomes = engine.tick(
                 plan,
-                canContinue = { active && sameAccount(account) },
-                inspect = { uid -> executor.inspect(uid, account, plan.policy) },
-                feed = { uid, cycle, beforeSubmit -> executor.feed(uid, account, cycle, plan.policy, beforeSubmit) },
+                canContinue = { sameAccount(account) && active },
+                inspect = { uid ->
+                    check(isFriend(uid)) { "No longer a friend" }
+                    try {
+                        executor.inspect(uid, account, plan.policy).also { work.hold = null }
+                    } catch (waiting: NetworkNotReady) {
+                        work.hold = FeatureHold.WAITING_NETWORK
+                        throw waiting
+                    }
+                },
+                feed = { uid, cycle, beforeSubmit ->
+                    executor.feed(uid, account, cycle, plan.policy) { food ->
+                        check(isFriend(uid)) { "No longer a friend" }
+                        beforeSubmit(food)
+                    }
+                },
             )
             val counts = outcomes.groupingBy { it.status.name.lowercase() }.eachCount().entries.joinToString(" ") { "${it.key}=${it.value}" }
             logger.log("feature=$ID round ${counts.ifEmpty { "stopped" }}")
@@ -180,6 +200,7 @@ internal class AutoPetFeed(
 
         override fun create(services: TikTokFeatureServices) = with(services) {
             val account = ImAccount(hostClassLoader)
+            val friends = DouyinContacts.friendObjects(resolver, hostClassLoader)
             val reader = DouyinAccountReader(DouyinAccountReader.service(hostClassLoader)) { logger.log("feature=$ID account_unavailable ${it.javaClass.simpleName}") }
             // The pet journals sit beside the streak journals in the host's no_backup directory.
             listOf(AutoPetFeed(resolver, hostClassLoader, options(ID, OPTIONS), logger, streakDirectory.resolveSibling("pet"), account::id, { conversationId, active ->
@@ -190,7 +211,7 @@ internal class AutoPetFeed(
                     answer.poll(SEC_UID_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)?.getOrThrow()
                 }
                 HostPetFeedTransport(PetHost(hostClassLoader, account, ConversationModels(hostClassLoader), active, logger), conversationId, secUid)
-            }))
+            }, isFriend = { uid -> friends().any { it.first == uid } }))
         }
     }
 }

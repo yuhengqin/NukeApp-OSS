@@ -5,12 +5,15 @@ import io.github.nuke.oss.app.shared.registry.HookEntry
 import io.github.nuke.oss.app.shared.settings.ConsoleReply
 import io.github.nuke.oss.app.shared.settings.ProtocolConsole
 import io.github.nuke.oss.app.shared.settings.ProtocolInputException
+import io.github.nuke.oss.app.tiktok.TaskFeature
+import io.github.nuke.oss.app.tiktok.TaskWork
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeatureServices
 import io.github.nuke.oss.app.tiktok.protocol.PacketEndpoint
 import io.github.nuke.oss.app.tiktok.protocol.PacketExecutor
 import io.github.nuke.oss.app.tiktok.protocol.PacketRequest
 import io.github.nuke.oss.app.tiktok.protocol.PacketTransport
+import io.github.nuke.oss.app.tiktok.protocol.guarded
 import io.github.nuke.oss.app.tiktok.protocol.ProtoMessage
 import io.github.nuke.oss.app.tiktok.protocol.ProtocolErrorCode
 import io.github.nuke.oss.app.tiktok.protocol.ProtocolException
@@ -19,7 +22,6 @@ import io.github.nuke.oss.app.tiktok.protocol.ProtocolResult
 import io.github.nuke.oss.app.tiktok.sdk.chat.ImAccount
 import io.github.nuke.oss.core.Logger
 import io.github.nuke.oss.runtime.FeatureScope
-import io.github.nuke.oss.runtime.RuntimeFeature
 
 // NukeApp's custom protocol sender: a manual debugging tool that sends one raw IM request, as the signed-in account,
 // through the host's own IM SDK (PacketHost), and shows the full Response PB. The switch only makes the tool available
@@ -30,21 +32,24 @@ internal class CustomProtocolSender(
     private val transport: () -> PacketTransport,
     private val account: () -> Long,
     private val logger: Logger,
-) : RuntimeFeature, UsesDexQueries, ProtocolConsole {
+) : TaskFeature, UsesDexQueries, ProtocolConsole {
+    override val work = TaskWork()
     override val id = ID
     override val dexQueries = listOf(
         ProtocolQueries.SDK_CONTEXT, ProtocolQueries.COMMAND_ROUTE, ProtocolQueries.RAW_DISPATCH, ProtocolQueries.HANDLE_RESPONSE,
         ProtocolQueries.CHECK_RESPONSE, ProtocolQueries.BUILD_BODY, ProtocolQueries.RESPONSE_FIELD, ProtocolQueries.REQUEST_FIELD,
     )
+    private val sending = java.util.concurrent.atomic.AtomicBoolean()
     @Volatile private var active = false
-    private val executor by lazy { PacketExecutor(transport()) }
+    private val client by lazy(transport)
 
     override fun install(scope: FeatureScope) {
+        work.install(scope)
         active = true
         scope.own(AutoCloseable { active = false })
     }
 
-    override fun running() = active
+    override fun running() = active && work.active
 
     override fun account(): Long? = try {
         account.invoke()
@@ -69,8 +74,21 @@ internal class CustomProtocolSender(
     }
 
     override suspend fun send(account: Long, cmd: Int, inboxType: Int, requestBody: ByteArray): ConsoleReply {
-        check(active) { "The custom protocol sender is not running; turn it on and restart Douyin" }
+        val permit = checkNotNull(work.enter()) { "The sender is not running" }
+        return permit.use {
+            check(sending.compareAndSet(false, true)) { "A request is already running" }
+            try {
+                submit(account, cmd, inboxType, requestBody)
+            } finally {
+                sending.set(false)
+            }
+        }
+    }
+
+    private suspend fun submit(account: Long, cmd: Int, inboxType: Int, requestBody: ByteArray): ConsoleReply {
         check(account() == account) { "The account changed; reopen the sender" }
+        check(running()) { "The sender is not running" }
+        val executor = PacketExecutor(client.guarded { account() == account && running() })
         return when (val result = executor.request(PacketRequest(PacketEndpoint(cmd, inboxType), requestBody))) {
             is ProtocolResult.Ok -> {
                 val bytes = result.value.response

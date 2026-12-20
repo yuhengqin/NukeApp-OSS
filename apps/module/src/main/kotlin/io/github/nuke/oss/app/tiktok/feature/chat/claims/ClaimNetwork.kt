@@ -45,6 +45,8 @@ private fun hostUnit(returnType: Class<*>): Any? =
 
 // The host's own network provider: it signs requests and supplies the common parameters and the login state, so no
 // independent HTTP client is used. It exists only after the host's bridge runtime started, which a native page does.
+internal class NetworkNotReady : IllegalStateException("Open the native pet page first")
+
 private class NetworkProvider(hostClassLoader: ClassLoader) {
     private val provider: Method = RUNTIME.toClass(hostClassLoader).resolve().optional(silent = true).method {
         name = "getHostNetworkDepend"
@@ -54,9 +56,9 @@ private class NetworkProvider(hostClassLoader: ClassLoader) {
 
     fun get(): Any {
         val runtime = provider.declaringClass.resolve().firstField { name = "INSTANCE" }.get()
-            ?: error("The host bridge runtime is unavailable")
+            ?: throw NetworkNotReady()
         return try { provider.invoke(runtime) } catch (error: InvocationTargetException) { throw unwrap(error) }
-            ?: error("The host network bridge is not initialized; open the native pet page first")
+            ?: throw NetworkNotReady()
     }
 
     private companion object {

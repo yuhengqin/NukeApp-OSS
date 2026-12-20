@@ -19,6 +19,7 @@ import io.github.nuke.oss.app.tiktok.feature.chat.claims.ClosenessTarget
 import io.github.nuke.oss.app.tiktok.feature.chat.claims.SparkConversation
 import io.github.nuke.oss.app.tiktok.feature.general.McpServer
 import io.github.nuke.oss.app.tiktok.mcp.DouyinMcpHost
+import io.github.nuke.oss.app.tiktok.mcp.NativeMcp
 import io.github.nuke.oss.app.tiktok.mcp.RewardCounts
 import io.github.nuke.oss.app.tiktok.mcp.RewardSource
 import io.github.nuke.oss.app.tiktok.mcp.RewardTarget
@@ -102,19 +103,28 @@ class McpServerTest : HookHarness() {
     @Volatile private var readAll: (Long) -> Unit = { read += it }
     // What a stand-in claim does while it runs.
     @Volatile private var during: () -> Unit = {}
+    private val requestedLan = mutableListOf<Boolean>()
     private val server = McpServer(
         DouyinMcpHost(readAccount, { contacts() }, sender, { "text:$it" }, images, pictures,
-            { cmd, inboxType, body -> requests += "$cmd/$inboxType ${body.joinToString(",")}"; response(PacketEndpoint(cmd, inboxType)) },
+            { cmd, inboxType, body, allowed -> check(allowed()); requests += "$cmd/$inboxType ${body.joinToString(",")}"; response(PacketEndpoint(cmd, inboxType)) },
             sparks, { owner, chats -> closeness.targets(owner, chats) }, { readAll(it) },
             { logs += it }, McpServer.ID, clock = { now },
         ),
         readAccount, memory, Logger { logs += it }, addresses = { listOf("192.168.1.20") },
+        bind = { port, lan, config ->
+            // Observe the requested reach but keep this fixture on loopback for every test.
+            requestedLan += lan
+            NativeMcp.open(port, false, config)
+        },
     )
 
     private var registered = false
 
     @After fun stop() {
-        if (registered) disable(server)
+        if (registered) {
+            disable(server)
+            assertTrue(server.work.await(5_000))
+        }
         pictures.deleteRecursively()
     }
 
@@ -256,6 +266,11 @@ class McpServerTest : HookHarness() {
         assertEquals(1, pictures.listFiles()!!.size)
 
         assertEquals("PERMISSION_DENIED", errorCode(rpc(port, painter, "tools/call", mapOf("name" to "douyin_send_text", "arguments" to mapOf("conversationId" to "c-alice", "text" to "hi")))))
+        // A token revoked during the upload cannot authorize the final send.
+        val tokenId = server.state().tokens.single().id
+        upload = { server.revoke(tokenId) }
+        assertTrue(call(port, painter, "douyin_send_image", mapOf("conversationId" to "c-alice", "image" to encoded)).second)
+        assertEquals(3, sent.size)
         assertFalse(logs.any { it.contains(encoded) || it.contains("c-alice") })
     }
 
@@ -392,7 +407,7 @@ class McpServerTest : HookHarness() {
         assertEquals(1, read.size)
     }
 
-    @Test fun `the server opens to the local network and closes again without a restart`() {
+    @Test fun `the server requests LAN and then loopback without a restart`() {
         val port = start()
         val reader = token(McpPermission.READ_CONTACTS)
         val list = """{"jsonrpc":"2.0","id":1,"method":"tools/list"}"""
@@ -409,6 +424,7 @@ class McpServerTest : HookHarness() {
 
         val closed = server.setLan(false)
         assertFalse(closed.lan)
+        assertEquals(listOf(false, true, false), requestedLan)
         assertTrue(closed.addresses.isEmpty())
         assertEquals(200, post(port, reader, list).first)
 
@@ -524,9 +540,72 @@ class McpServerTest : HookHarness() {
             server.setPort(taken.localPort)
             switchOn()
             assertTrue(server.state().listening is McpListening.Failed)
+            assertEquals(io.github.nuke.oss.app.shared.settings.FeatureHold.LISTEN_FAILED, server.work.hold)
             val next = freePort()
             assertEquals(McpListening.On(next), server.setPort(next).listening)
+            assertNull(server.work.hold)
         }
+    }
+
+    @Test fun `a timed out port move cannot start a second listener and can recover after drain`() {
+        val port = start()
+        val next = freePort()
+        val writer = token(McpPermission.SEND_TEXT)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        answer = {
+            entered.countDown()
+            release.await(8, TimeUnit.SECONDS)
+            SendResult.Unknown("unconfirmed")
+        }
+        val result = java.util.concurrent.FutureTask {
+            call(port, writer, "douyin_send_text", mapOf("conversationId" to "c-alice", "text" to "test"))
+        }
+        thread { result.run() }
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val refused = assertThrows(McpInputException::class.java) { server.setPort(next) }
+            assertEquals(McpProblem.UNAVAILABLE, refused.problem)
+            assertTrue(server.state().listening is McpListening.Failed)
+            assertEquals(port, server.state().port)
+            assertEquals(listOf(false), requestedLan)
+        } finally {
+            release.countDown()
+        }
+        result.get(5, TimeUnit.SECONDS)
+        assertEquals(McpListening.On(next), server.setPort(next).listening)
+        assertNull(server.work.hold)
+        assertEquals(1, sent.size)
+    }
+
+    @Test fun `stop returns while a local client is still waiting and restart reuses the port only after exit`() {
+        val port = start()
+        val writer = token(McpPermission.SEND_TEXT)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        answer = {
+            entered.countDown()
+            release.await(5, TimeUnit.SECONDS)
+            SendResult.Unknown("unconfirmed")
+        }
+        val result = java.util.concurrent.FutureTask {
+            call(port, writer, "douyin_send_text", mapOf("conversationId" to "c-alice", "text" to "test"))
+        }
+        thread { result.run() }
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            disable(server)
+            assertEquals(McpListening.Stopping, server.state().listening)
+            assertFalse(server.work.await(10))
+        } finally {
+            release.countDown()
+        }
+        result.get(5, TimeUnit.SECONDS)
+        assertTrue(server.work.await(5_000))
+        assertEquals(McpListening.Off, server.state().listening)
+        assertEquals(io.github.nuke.oss.core.FeatureState.ACTIVE, manager.setEnabled(server.id, true).state)
+        assertEquals(McpListening.On(port), server.state().listening)
+        assertEquals(1, sent.size)
     }
 
     @Test fun `switching the feature off frees the port and keeps the tokens`() {
@@ -534,6 +613,7 @@ class McpServerTest : HookHarness() {
         val reader = token(McpPermission.READ_CONTACTS)
         val list = """{"jsonrpc":"2.0","id":1,"method":"tools/list"}"""
         disable(server)
+        assertTrue(server.work.await(5_000))
         assertEquals(McpListening.Off, server.state().listening)
         assertThrows(ConnectException::class.java) { post(port, reader, list) }
         assertEquals(1, server.state().tokens.size)

@@ -32,7 +32,7 @@ class ReplaceCommentVoiceTest : HookHarness() {
     private val picker = RecordingFilePicker()
     private val publish = method(Presenter::class.java, "publish", Request::class.java)
     private val printer = method(AudioModel::class.java, "toString")
-    private val now = TaskScheduler { _, task -> task(); AutoCloseable {} }
+    private var now = TaskScheduler { _, task -> task(); AutoCloseable {} }
 
     private fun feature(converter: FakeAudioConverter = FakeAudioConverter(), model: java.lang.reflect.Method = printer) = ReplaceCommentVoice(
         resolver(CommentQueries.COMMENT_SEND to listOf(publish), CommentQueries.AUDIO_MODEL to listOf(model)), loader, prompts, { picker }, { converter },
@@ -40,6 +40,26 @@ class ReplaceCommentVoiceTest : HookHarness() {
     )
 
     private fun recorded() = AudioModel(File(directory, "recorded.m4a").apply { writeText("recorded") }, listOf(1, 2, 3), 1_000L)
+
+    @Test fun `closing between conversion and main dispatch leaves the recording and publishes nothing`() {
+        val queue = ManualScheduler()
+        now = queue
+        val feature = feature()
+        enable(feature)
+        val presenter = Presenter()
+        val model = recorded()
+        backend.call(publish, presenter, Request(Content("", model)))
+        picker.answers += PickResult.Picked(File(directory, "chosen").apply { writeText("new") }, "chosen")
+        val choice = prompts.choices.single()
+        choice.onChosen(0)
+        assertEquals(1, queue.pending())
+        disable(feature)
+        choice.onUnavailable()
+        queue.advance(1)
+        assertEquals("recorded", model.localFile.readText())
+        assertEquals(1_000L, model.duration)
+        assertTrue(presenter.published.isEmpty())
+    }
 
     @Test fun `a text comment is published untouched`() {
         enable(feature())

@@ -79,6 +79,43 @@ class VoiceForwardTest : HookHarness() {
 
     private fun voice() = AudioContent().apply { duration = 4000; url = "https://voice"; md5 = "abc"; mention = "@original"; aiAudioText = "hi" }
 
+    private fun <T : Handler> menuFor(handler: T): T {
+        val closed = object : Capability { override fun canForward() = false }
+        backend.call(menu, Menu(), null, null, handler.message, handler.content, closed)
+        return handler
+    }
+
+    @Test fun `a menu from before a switch cycle is left to the host`() {
+        val original = feature()
+        enable(original)
+        val stale = menuFor(Handler(voice(), Message(false)))
+        disable(original)
+        val replacement = feature()
+        assertTrue(manager.replace(replacement))
+        backend.call(click, stale, "view")
+        assertEquals(1, stale.ran)
+        assertTrue(prompts.manyChoices.isEmpty())
+        backend.call(click, menuFor(stale), "view")
+        assertEquals(1, prompts.manyChoices.size)
+    }
+
+    @Test fun `old menus fall back and an old chooser cannot submit after stop or contact removal`() {
+        val feature = feature()
+        enable(feature)
+        val closed = object : Capability { override fun canForward() = false }
+        val made = backend.call(menu, Menu(), null, null, Message(false), voice(), closed) as Capability
+        backend.call(click, menuFor(Handler(voice(), Message(false))), "view")
+        list = HostContactList(emptyList(), emptyList())
+        prompts.manyChoices.single().onChosen(setOf(0))
+        assertTrue(sender.sent.isEmpty())
+        list = HostContactList(friends, groups)
+        backend.call(click, menuFor(Handler(voice(), Message(false))), "view")
+        disable(feature)
+        assertFalse(made.canForward())
+        prompts.manyChoices.last().onChosen(setOf(0, 1))
+        assertTrue(sender.sent.isEmpty())
+    }
+
     @Test fun `the menu's forward switch answers true for a voice that can be forwarded`() {
         enable(feature())
         val closed = object : Capability { override fun canForward() = false }
@@ -93,7 +130,7 @@ class VoiceForwardTest : HookHarness() {
     @Test fun `choosing a voice's forward lists friends and chats, and sends a clean copy to each pick`() {
         enable(feature())
         val handler = Handler(voice(), Message(false))
-        backend.call(click, handler, "view")
+        backend.call(click, menuFor(handler), "view")
         assertEquals(0, handler.ran)
         val choice = prompts.manyChoices.single()
         assertEquals(listOf<Any>("Ann", "Bob", "👥 Team"), choice.items)
@@ -110,14 +147,14 @@ class VoiceForwardTest : HookHarness() {
     @Test fun `the thread handler is taken over too`() {
         enable(feature())
         val handler = ThreadHandler(voice(), Message(false))
-        backend.call(threadClick, handler, "view")
+        backend.call(threadClick, menuFor(handler), "view")
         assertEquals(0, handler.ran)
         assertEquals(1, prompts.manyChoices.size)
     }
 
     @Test fun `a failed send stops the run and later recipients are not tried`() {
         enable(feature())
-        backend.call(click, Handler(voice(), Message(false)), "view")
+        backend.call(click, menuFor(Handler(voice(), Message(false))), "view")
         sender.results += SendResult.Sent("u", 1, "")
         sender.results += SendResult.Failed("403: no permission")
         prompts.manyChoices.single().onChosen(setOf(0, 1, 2))
@@ -128,7 +165,7 @@ class VoiceForwardTest : HookHarness() {
 
     @Test fun `an unknown outcome also stops the run`() {
         enable(feature())
-        backend.call(click, Handler(voice(), Message(false)), "view")
+        backend.call(click, menuFor(Handler(voice(), Message(false))), "view")
         sender.results += SendResult.Unknown("No answer from the host in 30 s")
         prompts.manyChoices.single().onChosen(setOf(0, 1))
         assertEquals(1, sender.sent.size)
@@ -137,7 +174,7 @@ class VoiceForwardTest : HookHarness() {
 
     @Test fun `a changed account stops before sending`() {
         enable(feature())
-        backend.call(click, Handler(voice(), Message(false)), "view")
+        backend.call(click, menuFor(Handler(voice(), Message(false))), "view")
         account = 43
         prompts.manyChoices.single().onChosen(setOf(0))
         assertTrue(sender.sent.isEmpty())
@@ -147,7 +184,7 @@ class VoiceForwardTest : HookHarness() {
     @Test fun `a message that cannot be forwarded is reported and the host's own forward is not run`() {
         enable(feature())
         val handler = Handler(voice(), Message(true))
-        backend.call(click, handler, "view")
+        backend.call(click, menuFor(handler), "view")
         assertEquals(0, handler.ran)
         assertTrue(prompts.manyChoices.isEmpty())
         assertEquals(R.string.host_notice_voice_failed, prompts.toasts.last().first)
@@ -156,7 +193,7 @@ class VoiceForwardTest : HookHarness() {
     @Test fun `other content is left to the host`() {
         enable(feature())
         val handler = Handler(TextContent(), Message(false))
-        backend.call(click, handler, "view")
+        backend.call(click, menuFor(handler), "view")
         assertEquals(1, handler.ran)
         assertTrue(prompts.manyChoices.isEmpty())
     }
@@ -164,11 +201,11 @@ class VoiceForwardTest : HookHarness() {
     @Test fun `without anyone to choose, or while one run is open, nothing new starts`() {
         enable(feature())
         list = HostContactList(emptyList(), emptyList())
-        backend.call(click, Handler(voice(), Message(false)), "view")
+        backend.call(click, menuFor(Handler(voice(), Message(false))), "view")
         assertEquals(R.string.host_notice_voice_none, prompts.toasts.last().first)
         list = HostContactList(friends, groups)
-        backend.call(click, Handler(voice(), Message(false)), "view")
-        backend.call(click, Handler(voice(), Message(false)), "view")
+        backend.call(click, menuFor(Handler(voice(), Message(false))), "view")
+        backend.call(click, menuFor(Handler(voice(), Message(false))), "view")
         assertEquals(1, prompts.manyChoices.size)
         assertEquals(R.string.host_notice_voice_busy, prompts.toasts.last().first)
     }

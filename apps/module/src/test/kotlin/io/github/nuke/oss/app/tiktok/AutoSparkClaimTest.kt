@@ -25,6 +25,7 @@ class AutoSparkClaimTest : HookHarness() {
     private var chats: () -> List<SparkConversation> = { listOf(chat) }
     private var account: Long? = 42L
     private var now = at("2026-11-15T21:30:00Z")
+    private var zone = ZoneOffset.UTC
     private var asked: Set<Long>? = null
 
     private fun at(time: String) = Instant.parse(time).toEpochMilli()
@@ -36,12 +37,36 @@ class AutoSparkClaimTest : HookHarness() {
             asked = friends
             SparkClaim(transport) { chats() }
         },
-        { now }, { ZoneOffset.UTC }, { AutoCloseable {} },
+        { now }, { zone }, { AutoCloseable {} },
     )
 
     private fun earned() {
         transport.gets += sparkList(sparkTask())
         transport.posts += 0L
+    }
+
+    @Test fun `saving a schedule after its time never starts a catch up claim`() {
+        val feature = feature()
+        feature.reschedule()
+        enable(feature)
+        earned()
+        assertEquals(at("2026-11-16T21:00:00Z") - now, feature.round())
+        assertTrue(transport.urls.isEmpty())
+        now = at("2026-11-16T21:00:00Z")
+        feature.round()
+        assertEquals(1, transport.bodies.size)
+        now = at("2026-11-15T21:45:00Z")
+        feature.round()
+        assertEquals(1, transport.bodies.size)
+    }
+
+    @Test fun `a stop during friend lookup aborts all pending calls`() {
+        val feature = feature()
+        enable(feature)
+        chats = { disable(feature); listOf(chat) }
+        earned()
+        feature.round()
+        assertTrue(transport.urls.isEmpty())
     }
 
     @Test fun `a round after the daily time claims once and waits for the next day`() {
@@ -77,6 +102,25 @@ class AutoSparkClaimTest : HookHarness() {
         now = at("2026-11-15T08:30:00Z")
         earned()
         feature.round()
+        assertEquals(1, transport.bodies.size)
+    }
+
+    @Test fun `moving the schedule forward by a minute cannot shorten a pending retry`() {
+        val previous = AutoSparkClaimTest()
+        val old = previous.feature()
+        previous.enable(old)
+        previous.chats = { emptyList() }
+        assertEquals(AutoSparkClaim.RETRY_MILLIS, old.round())
+        previous.disable(old)
+        val next = feature(AutoSparkClaim.MINUTE to 31)
+        next.reschedule(old)
+        enable(next)
+        earned()
+        now += 60_000L
+        assertEquals(AutoSparkClaim.RETRY_MILLIS - 60_000L, next.round())
+        assertTrue(transport.urls.isEmpty())
+        now += AutoSparkClaim.RETRY_MILLIS
+        next.round()
         assertEquals(1, transport.bodies.size)
     }
 
@@ -141,6 +185,40 @@ class AutoSparkClaimTest : HookHarness() {
         earned()
         feature.round()
         assertEquals(2, transport.bodies.size)
+    }
+
+    @Test fun `switching back does not repeat an uncertain submission for the first account`() {
+        val feature = feature()
+        enable(feature)
+        transport.gets += sparkList(sparkTask())
+        transport.posts += IOException("timeout")
+        feature.round()
+        for (owner in listOf(43L, 42L)) {
+            account = owner
+            transport.account = owner
+            earned()
+            feature.round()
+        }
+        assertEquals(2, transport.bodies.size)
+    }
+
+    @Test fun `a time zone change during lookup invalidates the previous schedule`() {
+        val feature = feature()
+        enable(feature)
+        chats = { zone = ZoneOffset.ofHours(-2); listOf(chat) }
+        earned()
+        feature.round()
+        assertTrue(transport.bodies.isEmpty())
+        assertEquals(90 * 60_000L, feature.round())
+    }
+
+    @Test fun `a lookup crossing midnight cannot start a submission for yesterday`() {
+        val feature = feature()
+        enable(feature)
+        chats = { now = at("2026-11-16T00:00:00Z"); listOf(chat) }
+        earned()
+        feature.round()
+        assertTrue(transport.bodies.isEmpty())
     }
 
     @Test fun `without a signed-in account nothing is asked until it signs in`() {

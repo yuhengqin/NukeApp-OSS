@@ -135,7 +135,13 @@ internal fun Option.normalize(value: Any?): Any = when (this) {
         is Int -> value.toLong().also { require(it in min..max) }
         else -> throw IllegalArgumentException("Option $key takes a number")
     }
-    is LinesOption, is ConversationsOption, is FriendsOption -> (value as? Collection<*>)
+    // An explicitly empty selection can mean all friends. Never turn a malformed pick into one.
+    is FriendsOption -> (value as? Collection<*>)?.map { item ->
+        val uid = (item as? String)?.trim()
+        require(!uid.isNullOrEmpty() && '\n' !in uid && '\r' !in uid) { "Option $key needs one ID per friend" }
+        uid
+    } ?: throw IllegalArgumentException("Option $key takes a list of friends")
+    is LinesOption, is ConversationsOption -> (value as? Collection<*>)
         ?.flatMap { splitLines(it as? String ?: throw IllegalArgumentException("Option $key takes strings")) }
         ?: throw IllegalArgumentException("Option $key takes a list of strings")
     is TextOption -> (value as? String)?.trim()?.also { require(it.length <= maxLength) }?.replace('\n', ' ')

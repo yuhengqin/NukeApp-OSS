@@ -274,7 +274,7 @@ internal class HostSettingsViewModel(private val session: HostSettingsSession?) 
     }
 
     // The host's protocol sender, when it has one.
-    val protocol: ProtocolConsole? get() = session?.protocol
+    val protocol: ProtocolConsole? get() = session?.protocol?.invoke()
 
     // The host's pet feeding, when it has one.
     val pets: PetConsole? get() = session?.pets

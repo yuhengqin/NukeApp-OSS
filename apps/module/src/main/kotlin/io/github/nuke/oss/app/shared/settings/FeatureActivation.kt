@@ -2,9 +2,11 @@ package io.github.nuke.oss.app.shared.settings
 
 import io.github.nuke.oss.core.FeatureState
 import io.github.nuke.oss.core.FeatureStatus
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 
 enum class ActivationTiming(val needsRestart: Boolean) {
-    RESTART(true), NEW_PROCESS(true), FORCE_STOP(true), NEXT_EVENT(false), REBIND(false), REFRESH(false), PRESET(false), IMMEDIATE(false),
+    RESTART(true), NEW_PROCESS(true), FORCE_STOP(true), NEXT_EVENT(false), REBIND(false), REFRESH(false), PRESET(false), HANDOFF(false), IMMEDIATE(false),
 }
 
 internal class ActivationTarget(val enabled: Boolean, val options: OptionValues?)
@@ -35,10 +37,11 @@ internal class FeatureChange(
     val running: OptionValues?,
     val changedKeys: Set<String>,
     val timing: ActivationTiming,
+    val finish: (() -> ActivationResult) -> Unit,
     val isCurrent: () -> Boolean,
 )
 
-internal enum class ActivationResult { APPLIED, PRESET, RESTART, MISSING_TARGET, FAILED }
+internal enum class ActivationResult { APPLYING, TIMEOUT, APPLIED, PRESET, RESTART, MISSING_TARGET, FAILED }
 
 // One coordinator per host generation. The caller serializes edits to the same switch group.
 // An applier must not wait for a worker or the UI thread. It must use isCurrent at the point
@@ -55,6 +58,9 @@ internal class FeatureActivationCoordinator(
 
     private val revisions = mutableMapOf<String, Revision>()
     private val accepted = mutableMapOf<String, OptionValues>()
+    val updates = MutableStateFlow(0L)
+    fun changed() = updates.update { it + 1 }
+
     private var sequence = 0L
 
     @Synchronized
@@ -83,7 +89,7 @@ internal class FeatureActivationCoordinator(
         revisions[group] = Revision(++sequence, ActivationTiming.RESTART, FeatureHold.SAVE_FAILED)
     }
 
-    fun saved(feature: FeatureDefault, before: HostFeature, enabled: Boolean, options: OptionValues?) {
+    fun saved(feature: FeatureDefault, before: HostFeature, enabled: Boolean, options: OptionValues?, groupLock: Any) {
         val active = before.state == FeatureState.ACTIVE
         val running = if (active && before.options.isNotEmpty()) {
             OptionValues(before.options.associate { it.option.key to checkNotNull(it.running) })
@@ -102,32 +108,46 @@ internal class FeatureActivationCoordinator(
                 .also { revisions[before.group] = it }
         }
         if (timing.needsRestart || before.hold == FeatureHold.SAFE_MODE) return
-        if (active == activate && (!active || keys.isEmpty()) && feature.id == before.group) return
-        val change = FeatureChange(
-            feature.id, revision.number, activate, target, FeatureStatus(feature.id, checkNotNull(before.state), before.reason),
-            running, keys, timing,
-        ) {
-            synchronized(this) {
-                val current = revisions[before.group]
-                current?.number == revision.number && current.failure == null && !current.timing.needsRestart
-            }
+        if (active == activate && (!active || keys.isEmpty()) && feature.id == before.group &&
+            before.hold != FeatureHold.APPLYING && before.hold != FeatureHold.TIMEOUT) return
+        fun current() = synchronized(this) {
+            val actual = revisions[before.group]
+            actual?.number == revision.number && !actual.timing.needsRestart &&
+                (actual.failure == null || actual.failure == FeatureHold.APPLYING)
         }
-        val result = try {
-            apply(change)
-        } catch (_: Exception) {
-            ActivationResult.FAILED
-        }
-        synchronized(this) {
-            if (!change.isCurrent()) return
+        fun record(result: ActivationResult) = synchronized(this) {
+            if (!current()) return@synchronized
             revisions[before.group] = when (result) {
                 ActivationResult.APPLIED, ActivationResult.PRESET -> {
                     if (activate && target != null) accepted[feature.id] = target
                     Revision(revision.number, if (result == ActivationResult.PRESET) ActivationTiming.PRESET else timing)
                 }
+                ActivationResult.APPLYING -> Revision(revision.number, timing, FeatureHold.APPLYING)
+                ActivationResult.TIMEOUT -> Revision(revision.number, timing, FeatureHold.TIMEOUT)
                 ActivationResult.RESTART -> Revision(revision.number, ActivationTiming.RESTART)
                 ActivationResult.MISSING_TARGET -> Revision(revision.number, timing, FeatureHold.OPTIONS_UNAVAILABLE)
                 ActivationResult.FAILED -> Revision(revision.number, timing, FeatureHold.APPLY_FAILED)
             }
         }
+        fun attempt(action: () -> ActivationResult) = try {
+            action()
+        } catch (_: Exception) {
+            ActivationResult.FAILED
+        } catch (_: LinkageError) {
+            ActivationResult.FAILED
+        }
+        val change = FeatureChange(
+            feature.id, revision.number, activate, target, FeatureStatus(feature.id, checkNotNull(before.state), before.reason),
+            running, keys, timing, finish = { action ->
+                // Only the final, non-waiting install runs under the same lock as the next edit.
+                synchronized(groupLock) {
+                    if (current()) {
+                        record(attempt(action))
+                        changed()
+                    }
+                }
+            }, isCurrent = ::current,
+        )
+        record(attempt { apply(change) })
     }
 }

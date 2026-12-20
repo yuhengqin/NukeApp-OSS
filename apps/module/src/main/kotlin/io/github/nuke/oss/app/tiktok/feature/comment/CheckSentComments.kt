@@ -11,10 +11,11 @@ import io.github.nuke.oss.app.shared.registry.HookEntry
 import io.github.nuke.oss.app.shared.settings.NumberOption
 import io.github.nuke.oss.app.shared.settings.OptionValues
 import io.github.nuke.oss.app.shared.settings.ToggleOption
+import io.github.nuke.oss.app.tiktok.TaskFeature
+import io.github.nuke.oss.app.tiktok.TaskWork
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeatureServices
 import io.github.nuke.oss.app.tiktok.feature.chat.BackgroundRunner
-import io.github.nuke.oss.app.tiktok.feature.chat.threadRunner
 import io.github.nuke.oss.app.tiktok.feature.sharing.SharePanelEntries
 import io.github.nuke.oss.app.tiktok.feature.sharing.SharePanelEntry
 import io.github.nuke.oss.app.tiktok.query.CommentQueries
@@ -22,7 +23,6 @@ import io.github.nuke.oss.core.Logger
 import io.github.nuke.oss.hook.api.CallOutcome
 import io.github.nuke.oss.hook.api.HookSpec
 import io.github.nuke.oss.runtime.FeatureScope
-import io.github.nuke.oss.runtime.RuntimeFeature
 import java.io.File
 import java.io.IOException
 import java.lang.ref.WeakReference
@@ -32,7 +32,6 @@ import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.atomic.AtomicBoolean
 
 // A comment kept by the module: one this account published, or one bookmarked from a long-press menu.
 internal data class CommentRecord(val awemeId: String, val cid: String, val text: String, val createdAt: Long)
@@ -163,10 +162,13 @@ internal class CheckSentComments(
     private val prompts: HostPrompts,
     private val logger: Logger,
     private val lookup: CommentLookup = WebCommentLookup,
-    private val runner: BackgroundRunner = threadRunner,
-) : RuntimeFeature, UsesDexQueries {
+    runner: BackgroundRunner? = null,
+) : TaskFeature, UsesDexQueries {
+    override val work = TaskWork()
     override val id = ID
     override val dexQueries = listOf(CommentQueries.PUBLISH_SUCCESS, CommentQueries.WEB_COOKIE) + SharePanelEntries.QUERIES
+    private val writeRunner = runner
+    private val runner = runner ?: work.background
     private val autoCheck = options.toggle(AUTO_CHECK)
     private val delaySeconds = options.number(DELAY_SECONDS)
     private val responseComment = NamedField("comment")
@@ -176,45 +178,63 @@ internal class CheckSentComments(
     private val createTime = NamedField("createTime")
 
     override fun install(scope: FeatureScope) {
+        work.install(scope)
+        val writes = writeRunner ?: BackgroundRunner { _, task ->
+            work.track(scope.lifetime.startThread("nuke-comment-log", task))
+        }
         val (published, cookieReader) = resolver.methods(hostClassLoader, CommentQueries.PUBLISH_SUCCESS, CommentQueries.WEB_COOKIE)
         check(java.lang.reflect.Modifier.isStatic(cookieReader.modifiers)) { "${cookieReader.declaringClass.name}.${cookieReader.name} is not static" }
         published.isAccessible = true
         cookieReader.isAccessible = true
         prompts.install(scope)
         val ui = pages()
-        val active = AtomicBoolean(true)
-        scope.own(AutoCloseable { active.set(false) })
         val cookie = { (cookieReader.invoke(null) as? String)?.takeIf { it.isNotBlank() } }
         scope.hooks.install(published, HookSpec(id = "Published", after = { call ->
             if (call.outcome !is CallOutcome.Returned) return@HookSpec
             val comment = call.argument(0)?.let { response -> responseComment.of(response)?.get(response) } ?: return@HookSpec
             val sent = read(comment) ?: return@HookSpec
-            runner.run(0) {
-                try {
-                    log.add(sent)
-                } catch (failure: IOException) {
-                    logger.log("feature=$ID record_failed ${failure.javaClass.simpleName}")
+            // Reserve the write at publication. Disabling cancels lookups, never a committed log entry.
+            val permit = work.enter() ?: return@HookSpec
+            try {
+                writes.run(0) {
+                    permit.use {
+                        try {
+                            log.add(sent)
+                        } catch (failure: IOException) {
+                            logger.log("feature=$ID record_failed ${failure.javaClass.simpleName}")
+                        }
+                    }
                 }
+            } catch (error: Throwable) {
+                permit.close()
+                throw error
             }
             if (autoCheck) runner.run(delaySeconds * 1000) {
-                if (active.get()) report(lookUp(sent, cookie), open = null)
+                work.enter()?.use { report(lookUp(sent, cookie), open = null) }
             }
         }))
         entries.add(scope, ID, SharePanelEntry(ID, R.string.host_sent_comments_entry, android.R.drawable.ic_menu_agenda) { activity, _, dismiss ->
+            if (!work.active) return@SharePanelEntry
             dismiss()
             val held = WeakReference(activity)
             runner.run(0) {
+                if (!work.active) return@run
                 val kept = try { log.read().asReversed() } catch (failure: IOException) {
                     logger.log("feature=$ID read_failed ${failure.javaClass.simpleName}")
                     return@run prompts.toast(R.string.host_sent_comments_unreadable)
                 }
+                if (!work.active) return@run
                 if (kept.isEmpty()) return@run prompts.toast(R.string.host_sent_comments_empty)
                 val format = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
                 val items = kept.map { "${format.format(Date(it.createdAt * 1000))}  ${it.text.take(PREVIEW)}" }
                 prompts.choose(R.string.host_sent_comments_title, items, android.R.string.cancel, onUnavailable = {}, onCancel = {}) { index ->
                     val chosen = kept[index]
                     runner.run(0) {
-                        if (active.get()) report(lookUp(chosen, cookie)) { held.get()?.let { ui.open(it, chosen.awemeId, chosen.cid) } }
+                        work.enter()?.use {
+                            report(lookUp(chosen, cookie)) {
+                                if (work.active) held.get()?.let { ui.open(it, chosen.awemeId, chosen.cid) }
+                            }
+                        }
                     }
                 }
             }
@@ -237,6 +257,7 @@ internal class CheckSentComments(
             return CommentVisibility.Failed("cookie ${(failure.cause ?: failure).javaClass.simpleName}")
         } ?: return CommentVisibility.Failed("no cookie")
         return try {
+            if (!work.active) return CommentVisibility.Failed("stopped")
             commentVisibility(lookup.fetch(comment.awemeId, comment.cid, session), comment.cid)
         } catch (failure: IOException) {
             CommentVisibility.Failed(failure.javaClass.simpleName)
@@ -253,6 +274,7 @@ internal class CheckSentComments(
             CommentVisibility.NotListed -> "not_listed"
             is CommentVisibility.Failed -> "failed ${result.reason}"
         }}")
+        if (!work.active) return
         val (message, args) = when (result) {
             is CommentVisibility.Listed -> when (result.status) {
                 VISIBLE -> R.string.host_sent_comment_visible to emptyArray<Any>()

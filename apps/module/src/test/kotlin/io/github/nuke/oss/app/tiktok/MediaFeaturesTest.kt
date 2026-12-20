@@ -139,7 +139,7 @@ class MediaFeaturesTest : HookHarness() {
     class Video(@JvmField var download: Any? = "download", @JvmField var watermark: Boolean = true, @JvmField var suffix: Boolean = true) {
         fun play(): Any = "play"
     }
-    class Aweme(private val video: Video?, @JvmField var multi: Boolean = false, @JvmField var images: List<Any?>? = null) {
+    class Aweme(private val video: Video? = null, @JvmField var multi: Boolean = false, @JvmField var images: List<Any?>? = null) {
         @JvmField var status = AwemeStatus()
         fun getVideo(): Video? = video
         fun isMultiImage() = multi
@@ -221,7 +221,15 @@ class MediaFeaturesTest : HookHarness() {
     }
 
     class Image(@JvmField var urlList: List<String>?, @JvmField var downloadUrlList: List<String>? = null, @JvmField var video: Video? = null)
-    class ImageDownloader { @JvmField var aweme: Aweme? = null; fun download(pack: Any?) {} }
+    class ImageDownloader {
+        @JvmField var aweme: Aweme? = null
+        var captured: Image? = null
+        var during: () -> Unit = {}
+        fun download(pack: Any?) {
+            captured = aweme?.images?.first() as? Image
+            during()
+        }
+    }
     class ExecutorA { fun run(task: Any?): Boolean = true }
     class ExecutorB { fun run(task: Any?): Boolean = true }
     class Task(private val paths: List<String>) { fun paths(): List<String> = paths }
@@ -237,7 +245,7 @@ class MediaFeaturesTest : HookHarness() {
         val multi = method(Story::class.java, "multi", Any::class.java, Any::class.java, Any::class.java)
         val local = method(Masks::class.java, "local")
         val liveMask = method(Masks::class.java, "live")
-        enable(DownloadOriginalImages(
+        val gallery = DownloadOriginalImages(
             resolverOf(
                 DownloadQueries.IMAGE_DOWNLOAD to download, DownloadQueries.VIDEO_PLAY to method(Video::class.java, "play"),
                 DownloadQueries.IMAGE_EXECUTOR to execute, DownloadQueries.LIVE_EXECUTOR to live,
@@ -249,15 +257,21 @@ class MediaFeaturesTest : HookHarness() {
                 DownloadQueries.VIDEO_SUFFIX_WATERMARK to Video::class.java.getDeclaredField("suffix"),
             ),
             loader, { files }, logger,
-        ))
+        )
+        enable(gallery)
         val clip = Video()
         val image = Image(listOf("u1"), video = clip)
         val owner = ImageDownloader().apply { aweme = Aweme(null, multi = true, images = listOf(image)) }
         backend.call(download, owner, null)
-        assertEquals(listOf("u1"), image.downloadUrlList)
-        assertEquals("play", clip.download)
-        assertFalse(clip.watermark)
-        assertFalse(clip.suffix)
+        val selected = checkNotNull(owner.captured)
+        assertEquals(listOf("u1"), selected.downloadUrlList)
+        assertEquals("play", selected.video?.download)
+        assertEquals(false, selected.video?.watermark)
+        assertEquals(false, selected.video?.suffix)
+        assertEquals(null, image.downloadUrlList)
+        assertEquals("download", clip.download)
+        assertTrue(clip.watermark && clip.suffix)
+        assertTrue(owner.aweme?.images?.first() === image)
         assertEquals(false, backend.call(local, Masks()))
         assertEquals(false, backend.call(liveMask, Masks()))
         val file = File.createTempFile("nuke-test", ".png")
@@ -265,6 +279,18 @@ class MediaFeaturesTest : HookHarness() {
             backend.call(execute, ExecutorA(), Task(listOf(file.path, "/no/such/file")))
             backend.call(story, Story(), null, null, listOf(listOf(file.path)))
             assertEquals(listOf(file, file), files.converted)
+            owner.during = {
+                gallery.work.close()
+                assertTrue(gallery.work.busy())
+                assertEquals(false, backend.call(liveMask, Masks()))
+                backend.call(live, ExecutorB(), Task(listOf(file.path)))
+            }
+            backend.call(download, owner, null)
+            assertFalse(gallery.work.busy())
+            assertTrue(owner.aweme?.images?.first() === image)
+            assertEquals(true, backend.call(liveMask, Masks()))
+            backend.call(live, ExecutorB(), Task(listOf(file.path)))
+            assertEquals(listOf(file, file, file), files.converted)
         } finally {
             file.delete()
         }

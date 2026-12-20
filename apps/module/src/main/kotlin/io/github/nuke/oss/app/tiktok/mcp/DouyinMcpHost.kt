@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 // One raw IM request, a whole RequestBody, through the host's own IM SDK. Blocks until the host answers or gives up.
 internal fun interface RawRequests {
-    fun send(cmd: Int, inboxType: Int, requestBody: ByteArray): ProtocolResult<PacketResponse>
+    fun send(cmd: Int, inboxType: Int, requestBody: ByteArray, allowed: () -> Boolean): ProtocolResult<PacketResponse>
 }
 
 // Douyin as the MCP server sees it: the signed-in IM account, the friend and group lists, the host's own content
@@ -54,12 +54,15 @@ internal class DouyinMcpHost(
 ) : McpHost {
     // One send at a time: the workers answer different clients, and the host hears them in the order they arrived.
     private val sending = Any()
+    @Volatile private var authorization = Any()
+    fun invalidateRequests() { authorization = Any() }
 
     // One claim at a time, of either kind: a second one is refused instead of holding its worker for minutes.
     private val claiming = AtomicBoolean()
 
     override fun request(operation: String, arguments: String, payload: ByteArray?): String = MiniJson.write(
         try {
+            check(serving()) { "Server stopped" }
             when (operation) {
                 "account" -> mapOf("ok" to true, "account" to account().toString())
                 "contacts" -> contacts()
@@ -125,14 +128,20 @@ internal class DouyinMcpHost(
     // A friend is addressed by user ID and a group by its conversation, as the host's own sender takes them. The
     // content is built only once the recipient reads, and inside the same turn as its send.
     private inline fun deliver(request: Map<String, Any?>, kind: String, content: () -> Any): Map<String, Any?> {
+        val revision = authorization
+        val signedIn = account()
+        val target = when (request["type"]) {
+            "friend" -> request["uid"] as? String ?: return failure("HOST_FAILED", "No user ID")
+            "group" -> request["conversationId"] as? String ?: return failure("HOST_FAILED", "No conversation ID")
+            else -> return failure("HOST_FAILED", "Unknown contact type")
+        }
         val result = synchronized(sending) {
-            when (request["type"]) {
-                "friend" -> sender.send(request["uid"] as? String ?: return failure("HOST_FAILED", "No user ID"), content(), timeoutMillis)
-                "group" -> sender.sendToConversation(
-                    request["conversationId"] as? String ?: return failure("HOST_FAILED", "No conversation ID"), content(), timeoutMillis,
-                )
-                else -> return failure("HOST_FAILED", "Unknown contact type")
-            }
+            val allowed = { account() == signedIn && serving() && revision === authorization }
+            check(allowed()) { "Request expired" }
+            val prepared = content()
+            check(allowed()) { "Request expired" }
+            if (request["type"] == "friend") sender.sendChecked(target, prepared, timeoutMillis, allowed)
+            else sender.sendToConversationChecked(target, prepared, timeoutMillis, allowed)
         }
         logger.log("feature=$owner send kind=$kind type=${request["type"]} result=${result.javaClass.simpleName}")
         return when (result) {
@@ -148,7 +157,13 @@ internal class DouyinMcpHost(
         val request = MiniJson.obj(MiniJson.parse(arguments)) ?: return failure("HOST_FAILED", "Unreadable arguments")
         val cmd = (request["cmd"] as? Long)?.toInt() ?: return failure("HOST_FAILED", "No command")
         val inboxType = (request["inboxType"] as? Long)?.toInt() ?: return failure("HOST_FAILED", "No inbox type")
-        val result = synchronized(sending) { raw.send(cmd, inboxType, payload ?: ByteArray(0)) }
+        val revision = authorization
+        val signedIn = account()
+        val result = synchronized(sending) {
+            val allowed = { account() == signedIn && serving() && revision === authorization }
+            check(allowed()) { "Request expired" }
+            raw.send(cmd, inboxType, payload ?: ByteArray(0), allowed)
+        }
         return when (result) {
             is ProtocolResult.Ok -> {
                 val bytes = result.value.response
@@ -174,6 +189,7 @@ internal class DouyinMcpHost(
         if (!claiming.compareAndSet(false, true)) return failure("BUSY", "Another claim is still running; wait for it to end")
         try {
             val signedIn = account()
+            val revision = authorization
             val targets = source.targets(signedIn, conversations).sortedBy { it.conversation }
             val deadline = clock() + claimMillis
             val totals = IntArray(6)
@@ -181,7 +197,7 @@ internal class DouyinMcpHost(
             var reached = minOf(skip, targets.size)
             while (reached < targets.size) {
                 val stop = when {
-                    !serving() -> "The server stopped; the claim ended early"
+                    !serving() || revision !== authorization -> "The server stopped; the claim ended early"
                     (try { account() } catch (_: IllegalStateException) { 0L }) != signedIn -> "The account changed; the claim ended early"
                     else -> null
                 }
@@ -190,7 +206,7 @@ internal class DouyinMcpHost(
                     break
                 }
                 if (clock() >= deadline) break
-                val counts = targets[reached++].claim(serving)
+                val counts = targets[reached++].claim { serving() && revision === authorization }
                 listOf(counts.scanned, counts.claimed, counts.already, counts.failed, counts.unknown, counts.unavailable)
                     .forEachIndexed { index, count -> totals[index] += count }
                 details += counts.details

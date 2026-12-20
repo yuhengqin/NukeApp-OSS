@@ -50,6 +50,25 @@ class CheckSentCommentsTest : HookHarness() {
         lookup, runner = { delay, task -> delays += delay; task() },
     )
 
+    @Test fun `a pending log write survives stop but an automatic check and old panel do not`() {
+        val queued = mutableListOf<() -> Unit>()
+        val feature = CheckSentComments(
+            resolver(CommentQueries.PUBLISH_SUCCESS to listOf(publish), CommentQueries.WEB_COOKIE to listOf(cookie)), loader,
+            values(CheckSentComments.ID, CheckSentComments.OPTIONS), log, entries, { pages }, prompts, Logger {},
+            lookup, runner = { _, task -> queued += task },
+        )
+        enable(feature)
+        backend.call(publish, Publisher(), PublishResponse(Comment("c1", "post", "hi", 5)), null)
+        val panel = entries.added.single()
+        disable(feature)
+        assertTrue(feature.work.busy())
+        panel.onClick(Any(), Any()) { error("stale panel") }
+        queued.reversed().forEach { it() }
+        assertTrue(feature.work.await(200))
+        assertEquals("c1", log.read().single().cid)
+        assertTrue(requests.isEmpty())
+    }
+
     @Test fun `the web list status is read from comments and their replies`() {
         assertEquals(CommentVisibility.Listed(1), commentVisibility("""{"status_code":0,"comments":[{"cid":"c1","status":1}]}""", "c1"))
         assertEquals(

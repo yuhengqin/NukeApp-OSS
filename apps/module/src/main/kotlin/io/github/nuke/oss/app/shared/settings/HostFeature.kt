@@ -15,10 +15,10 @@ data class HostFeature(
     val revision: Long = 0,
 )
 
-enum class FeatureHold { LOCKED, MISSING_ADAPTATION, OPTIONS_UNAVAILABLE, SAFE_MODE, APPLY_FAILED, SAVE_FAILED, WAITING_SHORTCUT, FALLBACK }
+enum class FeatureHold { APPLYING, TIMEOUT, LISTEN_FAILED, WAITING_NETWORK, LOCKED, MISSING_ADAPTATION, OPTIONS_UNAVAILABLE, SAFE_MODE, APPLY_FAILED, SAVE_FAILED, WAITING_SHORTCUT, FALLBACK }
 
 enum class FeatureDisplay {
-    ACTIVE, OFF, PRESET, OPTION_PRESET, APPLYING, NEXT_EVENT, REBIND, REFRESH, WAITING_SHORTCUT, FALLBACK,
+    WAITING_NETWORK, ACTIVE, OFF, PRESET, OPTION_PRESET, APPLYING, NEXT_EVENT, REBIND, REFRESH, WAITING_SHORTCUT, FALLBACK,
     ON_AFTER_RESTART, OFF_AFTER_RESTART, OPTIONS_AFTER_RESTART,
     LOCKED, MISSING_ADAPTATION, SAFE_MODE, FAILED, UNAVAILABLE,
 }
@@ -29,6 +29,9 @@ internal val HostFeature.editable: Boolean
 
 fun HostFeature.display(): FeatureDisplay {
     when (hold) {
+        FeatureHold.APPLYING -> return FeatureDisplay.APPLYING
+        FeatureHold.TIMEOUT, FeatureHold.LISTEN_FAILED -> return FeatureDisplay.FAILED
+        FeatureHold.WAITING_NETWORK -> return FeatureDisplay.WAITING_NETWORK
         FeatureHold.WAITING_SHORTCUT -> return FeatureDisplay.WAITING_SHORTCUT
         FeatureHold.FALLBACK -> return FeatureDisplay.FALLBACK
         FeatureHold.LOCKED -> return FeatureDisplay.LOCKED

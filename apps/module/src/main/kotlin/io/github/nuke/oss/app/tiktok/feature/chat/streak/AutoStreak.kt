@@ -12,15 +12,19 @@ import io.github.nuke.oss.app.shared.settings.FriendsOption
 import io.github.nuke.oss.app.shared.settings.NumberOption
 import io.github.nuke.oss.app.shared.settings.OptionValues
 import io.github.nuke.oss.app.shared.settings.TextOption
+import io.github.nuke.oss.app.tiktok.TaskFeature
+import io.github.nuke.oss.app.tiktok.TaskWork
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeatureServices
 import io.github.nuke.oss.app.tiktok.feature.comment.CustomCommentStyle
 import io.github.nuke.oss.app.tiktok.query.StreakQueries
+import io.github.nuke.oss.app.tiktok.query.ContactQueries
+import io.github.nuke.oss.app.tiktok.sdk.contact.DouyinContacts
+import io.github.nuke.oss.app.shared.settings.HostContactsUnavailable
 import io.github.nuke.oss.app.tiktok.sdk.chat.ChatSender
 import io.github.nuke.oss.app.tiktok.sdk.chat.SendResult
 import io.github.nuke.oss.core.Logger
 import io.github.nuke.oss.runtime.FeatureScope
-import io.github.nuke.oss.runtime.RuntimeFeature
 import java.io.File
 import java.security.MessageDigest
 import java.time.ZoneId
@@ -41,18 +45,24 @@ internal class AutoStreak(
     private val accountId: () -> String?,
     private val clock: () -> Long = System::currentTimeMillis,
     private val zone: () -> String = { ZoneId.systemDefault().id },
-    private val sleeper: (Long) -> Unit = Thread::sleep,
-) : RuntimeFeature, UsesDexQueries {
+    private val sleeper: ((Long) -> Unit)? = null,
+) : TaskFeature, UsesDexQueries {
+    override val work = TaskWork()
     override val id = ID
     // The sender's queries, and the interactive emoji's only in that mode.
-    override val dexQueries: List<DexQuery> = SENDER_QUERIES +
+    override val dexQueries: List<DexQuery> = SENDER_QUERIES + ContactQueries.FRIENDS +
         (if (options.choice(MODE).equals("interactive", ignoreCase = true)) EMOJI_QUERIES else emptyList())
-    @Volatile private var active = false
+    private val active get() = work.active
+    private val friends = DouyinContacts.friendObjects(resolver, hostClassLoader)
+    private var savedAt: Long? = null
+    override fun reschedule(previous: TaskFeature?) { savedAt = clock() }
+    private fun sleep(ms: Long) = sleeper?.invoke(ms) ?: work.sleep(ms)
 
     override fun install(scope: FeatureScope) {
+        work.install(scope)
         val mode = StreakMode.valueOf(options.choice(MODE).uppercase())
         val plan = StreakPlan(
-            friends = options.friends(FRIENDS).mapNotNull(StreakPlan::canonical).toSet(),
+            friends = options.friends(FRIENDS).map { requireNotNull(StreakPlan.canonical(it)) }.toSet(),
             mode = mode,
             text = options.text(TEXT),
             hitokotoUrl = options.text(HITOKOTO_URL),
@@ -68,48 +78,51 @@ internal class AutoStreak(
             val (entry, configuration, convert, resources, owner, emojiContent) = resolver.methods(hostClassLoader, EMOJI_QUERIES)
             StreakEmoji(entry, configuration, convert, resources, owner, emojiContent)
         } else null
-        active = true
-        val thread = Thread { run(plan, sender, emoji) }.apply { isDaemon = true; name = "nuke-streak" }
-        scope.lifetime.track(thread)
-        scope.own(AutoCloseable {
-            active = false
-            thread.interrupt()
-        })
-        thread.start()
+        work.track(scope.lifetime.startThread("nuke-streak") { run(plan, sender, emoji) })
     }
 
-    private fun run(plan: StreakPlan, sender: ChatSender, emoji: StreakEmoji?) {
+    private fun run(initial: StreakPlan, sender: ChatSender, emoji: StreakEmoji?) {
+        var plan = initial
         val engines = HashMap<String, StreakEngine>()
         try {
             while (active) {
                 val account = accountId()?.let(StreakPlan::canonical)
                 if (account == null) {
-                    sleeper(ACCOUNT_RETRY_MILLIS)
+                    sleep(ACCOUNT_RETRY_MILLIS)
                     continue
                 }
                 try {
-                    val engine = engines.getOrPut(account) { StreakEngine(account, StreakFileStore(journalFile(journalDirectory, account), account)) }
-                    val now = clock()
-                    engine.adopt(plan, now)
-                    var sentOne = false
-                    engine.tick(
-                        plan, now,
-                        allowed = { active && accountId()?.let(StreakPlan::canonical) == account },
-                        clock = clock,
-                        prepare = { StreakMessages.prepare(it, HitokotoClient::fetch) { check(emoji != null) { "No interactive emoji provider" }; emoji.create() } },
-                        send = { uid, message, canContinue ->
-                            if (sentOne) sleeper(SEND_GAP_MILLIS)
-                            sentOne = true
-                            deliver(sender, emoji, uid, message, canContinue)
-                        },
-                    )
-                    sleeper((engine.nextWakeAt(plan, clock()) - clock()).coerceIn(MIN_SLEEP_MILLIS, MAX_SLEEP_MILLIS))
+                    if (zone() != plan.zoneId) plan = plan.copy(zoneId = zone())
+                    val permit = work.enter()
+                    if (permit == null) {
+                        sleep(MIN_SLEEP_MILLIS)
+                        continue
+                    }
+                    val delay = permit.use {
+                        val engine = engines.getOrPut(account) { StreakEngine(account, StreakFileStore(journalFile(journalDirectory, account), account)) }
+                        val now = clock()
+                        engine.adopt(plan, now, savedAt)
+                        var sentOne = false
+                        engine.tick(
+                            plan, now,
+                            allowed = { zone() == plan.zoneId && accountId()?.let(StreakPlan::canonical) == account && active },
+                            clock = clock,
+                            prepare = { StreakMessages.prepare(it, HitokotoClient::fetch) { check(emoji != null) { "No interactive emoji provider" }; emoji.create() } },
+                            send = { uid, message, canContinue ->
+                                if (sentOne) sleep(SEND_GAP_MILLIS)
+                                sentOne = true
+                                deliver(sender, emoji, uid, message, canContinue)
+                            },
+                        )
+                        (engine.nextWakeAt(plan, clock()) - clock()).coerceIn(MIN_SLEEP_MILLIS, MAX_SLEEP_MILLIS)
+                    }
+                    sleep(delay)
                 } catch (error: InterruptedException) {
                     throw error
                 } catch (error: RuntimeException) {
                     // A broken journal or a changed host is reported once per round; no send happens without a claim.
                     logger.log("feature=$ID round_failed ${error.javaClass.simpleName}")
-                    sleeper(FAILURE_RETRY_MILLIS)
+                    sleep(FAILURE_RETRY_MILLIS)
                 }
             }
         } catch (_: InterruptedException) {
@@ -120,7 +133,13 @@ internal class AutoStreak(
     private fun deliver(sender: ChatSender, emoji: StreakEmoji?, uid: String, message: String, canContinue: () -> Boolean): StreakOutcome {
         val content = if (emoji != null) emoji.create() else sender.text(message)
         if (!canContinue()) return StreakOutcome(StreakStatus.UNKNOWN, "Stopped before the send")
-        return when (val result = sender.send(uid, content, SEND_TIMEOUT_MILLIS)) {
+        val present = try {
+            friends().any { it.first == uid }
+        } catch (_: HostContactsUnavailable) {
+            false
+        }
+        if (!present || !canContinue()) return StreakOutcome(StreakStatus.FAILED, "Friend or account unavailable")
+        return when (val result = sender.sendChecked(uid, content, SEND_TIMEOUT_MILLIS, canContinue)) {
             is SendResult.Sent -> StreakOutcome(StreakStatus.ACKNOWLEDGED, result.detail, result.clientMessageId, result.serverMessageId)
             is SendResult.Failed -> StreakOutcome(StreakStatus.FAILED, result.detail)
             is SendResult.Unknown -> StreakOutcome(StreakStatus.UNKNOWN, result.detail)

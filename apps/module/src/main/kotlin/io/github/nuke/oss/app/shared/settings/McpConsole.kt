@@ -42,10 +42,10 @@ internal object McpLimits {
     const val MAX_REQUESTS = 600
 }
 
-// Whether the server answers in this process. Off: the feature is not running here, because it is switched off or the
-// host has not restarted since it was switched on. Failed: it runs but could not take its port.
+// Report socket ownership separately from the feature switch.
 internal sealed interface McpListening {
     data object Off : McpListening
+    data object Stopping : McpListening
     data class On(val port: Int) : McpListening
     data class Failed(val reason: String) : McpListening
 }
@@ -84,11 +84,10 @@ internal interface McpConsole {
     // The signed-in account new tokens would belong to, or null without one.
     fun account(): String?
 
-    // Keeps the previous port, and the listener on it, when the new one cannot be taken.
+    // Restores the prior listener after a bind failure. A stop timeout requires a later retry.
     fun setPort(port: Int): McpState
 
-    // Serves the local networks, or this device alone again. Keeps the previous choice, and the listener, when the
-    // port cannot be taken the other way.
+    // Serves the local networks or this device alone, with the same handoff as a port change.
     fun setLan(enabled: Boolean): McpState
 
     fun create(draft: McpTokenDraft): McpIssued

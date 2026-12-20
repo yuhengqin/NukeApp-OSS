@@ -78,7 +78,8 @@ internal class AndroidFilePicker(
         installation = owner
         this.featureId = featureId
         // Lower 16 bits only: androidx Activities reject larger request codes.
-        requestCode = BASE_REQUEST + (featureId.hashCode() and 0xFF)
+        // A late result from an earlier installation must never answer the new picker.
+        requestCode = BASE_REQUEST + (serial.getAndIncrement() and 0x1fff)
         val deliveries = Activity::class.java.declaredMethods.filter { it.name == "dispatchActivityResult" }.mapNotNull { method ->
             val ints = method.parameterTypes.withIndex().filter { it.value == Int::class.javaPrimitiveType }.map { it.index }
             val data = method.parameterTypes.indexOf(Intent::class.java)
@@ -113,7 +114,7 @@ internal class AndroidFilePicker(
                         activity == null -> deliver(pick) { PickResult.Failed("no activity") }
                         else -> {
                             val resolver = activity.contentResolver
-                            deliver(pick) { copy(resolver, uri, limit) }
+                            deliver(pick) { copy(resolver, uri, limit, pick.owner) }
                         }
                     }
                 },
@@ -154,27 +155,34 @@ internal class AndroidFilePicker(
         }
     }
 
-    private fun copy(resolver: ContentResolver, uri: Uri, maxBytes: Long): PickResult = try {
+    private fun copy(resolver: ContentResolver, uri: Uri, maxBytes: Long, owner: Any?): PickResult = try {
         val name = displayName(resolver, uri)
         if (!directory.isDirectory && !directory.mkdirs()) throw IOException("Cannot create the pick directory")
-        directory.listFiles()?.forEach { it.delete() }
+        val previous = directory.listFiles()
+        // A provider can answer after re-enabling. Never clean up a later installation's pick.
+        if (closed || installation !== owner) throw IOException("File picker closed")
+        previous?.forEach { it.delete() }
         val extension = name?.substringAfterLast('.', "")?.filter { it.isLetterOrDigit() }?.take(8).orEmpty()
-        val target = File(directory, "picked-${System.currentTimeMillis()}" + if (extension.isEmpty()) "" else ".$extension")
         val input = resolver.openInputStream(uri) ?: throw IOException("The provider gave no stream")
-        input.use { source ->
+        input.use useCopy@{ source ->
+            val target = File.createTempFile("picked-", if (extension.isEmpty()) "" else ".$extension", directory)
             target.outputStream().use { sink ->
                 val buffer = ByteArray(BUFFER)
                 var total = 0L
                 while (true) {
                     val read = source.read(buffer)
+                    if (closed || installation !== owner) {
+                        target.delete()
+                        return@useCopy PickResult.Cancelled
+                    }
                     if (read < 0) break
                     total += read
                     if (total > maxBytes) throw IOException("The file is larger than ${maxBytes / 1024 / 1024} MiB")
                     sink.write(buffer, 0, read)
                 }
             }
+            PickResult.Picked(target, name)
         }
-        PickResult.Picked(target, name)
     } catch (failure: IOException) {
         logger.log("feature=$featureId pick_copy_failed ${failure.javaClass.simpleName}")
         PickResult.Failed(failure.message ?: failure.javaClass.simpleName)
@@ -189,6 +197,7 @@ internal class AndroidFilePicker(
         }
 
     private companion object {
+        val serial = java.util.concurrent.atomic.AtomicInteger()
         const val BASE_REQUEST = 0x4E00
         const val BUFFER = 64 * 1024
     }

@@ -238,35 +238,14 @@ class TikTokHostAdapter internal constructor(
                 manager.setEnabled(guard.id, true)
             }
         }
-        for ((feature, default) in features) {
-            manager.register(feature)
-            val enabled = !safeMode && switches.read(feature.id, default)
-            if (enabled) environment.lifetime.expect(feature.id)
-            if (!enabled || feature.id in held) continue
-            // Install the initial selection only. Hook callbacks never touch the settings store.
-            manager.setEnabled(feature.id, true)
+        lateinit var coordinator: FeatureActivationCoordinator
+        val tasks = features.mapNotNull { it.feature as? TaskFeature }.associate { task ->
+            task.id to TaskBinding(task, environment.lifetime, { coordinator.changed() })
         }
-        // A saved long press cannot bind when the profile tab was removed at startup.
-        // Keep a reachable shortcut without rewriting the user's selection.
-        val active = manager.snapshot().filter { it.state == FeatureState.ACTIVE }.map { it.id }
-        if (SettingsProfileEntry.ID in active && HideHomeTabs.BOTTOM_ID in active && SettingsVideoEntry.ID !in held &&
-            "homepage_profile" in optionRegistry.features().single { it.featureId == HideHomeTabs.BOTTOM_ID }.initial.multi(HideHomeTabs.HIDDEN)
-        ) {
-            if (manager.setEnabled(SettingsVideoEntry.ID, true).state == FeatureState.ACTIVE) {
-                services.settings.select(features.single { it.feature.id == SettingsProfileEntry.ID }.feature, manager, { true })
-            }
-        }
-        writeMirror(environment, host, features, safeMode, held)
-        val scripts = registerScripts(environment, manager, host, loader, paths, safeMode, locked, worker)
-        val collector = EnvironmentCollector(
-            environment.event.loaderId, environment.event.framework,
-            ProcessFacts(environment.event.process.processName, environment.event.process.pid),
-            environment.event.build,
-        ) { host.resolver.status() }
         val byId = features.associateBy { it.feature.id }
-        val coordinator = FeatureActivationCoordinator(pendingHold = { id ->
+        coordinator = FeatureActivationCoordinator(pendingHold = { id ->
             when (recorder.pendingPhase(id)) {
-                null -> services.settings.hold(id)
+                null -> services.settings.hold(id) ?: tasks[id]?.feature?.work?.let { if (it.active) it.hold else null }
                 FailurePhases.DEX_FIND -> FeatureHold.MISSING_ADAPTATION
                 else -> FeatureHold.LOCKED
             }
@@ -281,6 +260,16 @@ class TikTokHostAdapter internal constructor(
                 if (change.id in ShortcutSwitches.ids) {
                     return@FeatureActivationCoordinator if (services.settings.select(original, manager, change.isCurrent, current))
                         ActivationResult.APPLIED else ActivationResult.FAILED
+                }
+                tasks[change.id]?.let { task ->
+                    return@FeatureActivationCoordinator task.apply(manager, change, current) {
+                        // Keep the MCP console and its lifetime participant stable across listener restarts.
+                        val next = if (original is McpConsole) original else built.entry.create(services.copy(options = { id, _ ->
+                            check(id == change.id)
+                            checkNotNull(saved)
+                        })).single { it.id == change.id }
+                        (next as TaskFeature).takeUnless { it is UsesDexQueries && !host.resolver.ready(it) }
+                    }
                 }
                 val editPlayback = change.enabled && change.running != null && change.id == KeepAutoPlayOn.ID &&
                     change.changedKeys.all { it == KeepAutoPlayOn.LIVE_SECONDS || it == KeepAutoPlayOn.IMAGES_SECONDS || it == KeepAutoPlayOn.REMEMBER }
@@ -327,6 +316,31 @@ class TikTokHostAdapter internal constructor(
                 else -> ActivationResult.RESTART
             }
         }
+        for ((feature, default) in features) {
+            manager.register(tasks[feature.id] ?: feature)
+            val enabled = !safeMode && switches.read(feature.id, default)
+            if (enabled) environment.lifetime.expect(feature.id)
+            if (!enabled || feature.id in held) continue
+            // Install the initial selection only. Hook callbacks never touch the settings store.
+            manager.setEnabled(feature.id, true)
+        }
+        // A saved long press cannot bind when the profile tab was removed at startup.
+        // Keep a reachable shortcut without rewriting the user's selection.
+        val active = manager.snapshot().filter { it.state == FeatureState.ACTIVE }.map { it.id }
+        if (SettingsProfileEntry.ID in active && HideHomeTabs.BOTTOM_ID in active && SettingsVideoEntry.ID !in held &&
+            "homepage_profile" in optionRegistry.features().single { it.featureId == HideHomeTabs.BOTTOM_ID }.initial.multi(HideHomeTabs.HIDDEN)
+        ) {
+            if (manager.setEnabled(SettingsVideoEntry.ID, true).state == FeatureState.ACTIVE) {
+                services.settings.select(features.single { it.feature.id == SettingsProfileEntry.ID }.feature, manager, { true })
+            }
+        }
+        writeMirror(environment, host, features, safeMode, held)
+        val scripts = registerScripts(environment, manager, host, loader, paths, safeMode, locked, worker)
+        val collector = EnvironmentCollector(
+            environment.event.loaderId, environment.event.framework,
+            ProcessFacts(environment.event.process.processName, environment.event.process.pid),
+            environment.event.build,
+        ) { host.resolver.status() }
         // The entry is how switches get changed, so it is always on and not itself switchable.
         val controller = HostSettingsController(
             features.map { (feature, default, entry) -> FeatureDefault(feature.id, default, activationPolicy(feature.id, entry.processes)) },
@@ -335,8 +349,8 @@ class TikTokHostAdapter internal constructor(
         // The streak journal is the only activity record a feature keeps so far.
         val streakAccount = CustomCommentStyle.accountUserId(loader)
         val activity = FeatureActivity { id -> if (id == AutoStreak.ID) AutoStreak.history(host.streakDirectory, streakAccount()) else emptyList() }
-        val protocol = features.map { it.feature }.filterIsInstance<ProtocolConsole>().singleOrNull()
-        val pets = features.map { it.feature }.filterIsInstance<PetConsole>().singleOrNull()
+        val protocol = { tasks["CustomProtocolSender"]?.feature as? ProtocolConsole }
+        val pets = tasks["AutoPetFeed"]?.let { binding -> PetConsole { uid -> (binding.feature as PetConsole).foods(uid) } }
         val mcp = features.map { it.feature }.filterIsInstance<McpConsole>().singleOrNull()
         val rescan = ManualRescan(host.resolver, host.diagnostics, requirements = { ids ->
             // Recreate only the affected declarations with saved options. No hooks are installed.

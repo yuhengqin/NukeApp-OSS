@@ -28,6 +28,12 @@ internal sealed interface SendResult {
 internal interface ContentSender {
     fun send(uid: String, content: Any, timeoutMillis: Long): SendResult
     fun sendToConversation(conversationId: String, content: Any, timeoutMillis: Long): SendResult
+
+    fun sendChecked(uid: String, content: Any, timeoutMillis: Long, allowed: () -> Boolean): SendResult =
+        if (allowed()) send(uid, content, timeoutMillis) else SendResult.Failed("Stopped before dispatch")
+
+    fun sendToConversationChecked(conversationId: String, content: Any, timeoutMillis: Long, allowed: () -> Boolean): SendResult =
+        if (allowed()) sendToConversation(conversationId, content, timeoutMillis) else SendResult.Failed("Stopped before dispatch")
 }
 
 internal class ChatSender(
@@ -57,15 +63,21 @@ internal class ChatSender(
     override fun send(uid: String, content: Any, timeoutMillis: Long): SendResult =
         dispatch(content, timeoutMillis) { sender -> call(setUser, sender, uid) }
 
-    override fun sendToConversation(conversationId: String, content: Any, timeoutMillis: Long): SendResult {
+    override fun sendChecked(uid: String, content: Any, timeoutMillis: Long, allowed: () -> Boolean) =
+        dispatch(content, timeoutMillis, allowed) { sender -> call(setUser, sender, uid) }
+
+    override fun sendToConversation(conversationId: String, content: Any, timeoutMillis: Long) =
+        sendToConversationChecked(conversationId, content, timeoutMillis) { true }
+
+    override fun sendToConversationChecked(conversationId: String, content: Any, timeoutMillis: Long, allowed: () -> Boolean): SendResult {
         val task = checkNotNull(taskField) { "Sending to a chat needs the message task field" }.apply { isAccessible = true }
         val conversation = checkNotNull(conversationField) { "Sending to a chat needs the conversation field" }.apply { isAccessible = true }
-        return dispatch(content, timeoutMillis) { sender ->
+        return dispatch(content, timeoutMillis, allowed) { sender ->
             conversation.set(checkNotNull(task.get(sender)) { "The sender has no message task" }, conversationId)
         }
     }
 
-    private fun dispatch(content: Any, timeoutMillis: Long, address: (sender: Any) -> Unit): SendResult {
+    private fun dispatch(content: Any, timeoutMillis: Long, allowed: () -> Boolean = { true }, address: (sender: Any) -> Unit): SendResult {
         val sender = call(createSender, null, null) ?: error("The host returned no content sender")
         call(setContent, sender, content)
         address(sender)
@@ -79,6 +91,7 @@ internal class ChatSender(
             answer(method, args ?: emptyArray())?.let(answers::offer)
             null
         }
+        if (!allowed()) return SendResult.Failed("Stopped before dispatch")
         call(send, sender, listener)
         return answers.poll(timeoutMillis, TimeUnit.MILLISECONDS) ?: SendResult.Unknown("No answer from the host in ${timeoutMillis / 1000} s")
     }
@@ -140,6 +153,10 @@ internal class HostContentSender(
     override fun send(uid: String, content: Any, timeoutMillis: Long) = sender.send(uid, content, timeoutMillis)
     override fun sendToConversation(conversationId: String, content: Any, timeoutMillis: Long) =
         sender.sendToConversation(conversationId, content, timeoutMillis)
+    override fun sendChecked(uid: String, content: Any, timeoutMillis: Long, allowed: () -> Boolean) =
+        sender.sendChecked(uid, content, timeoutMillis, allowed)
+    override fun sendToConversationChecked(conversationId: String, content: Any, timeoutMillis: Long, allowed: () -> Boolean) =
+        sender.sendToConversationChecked(conversationId, content, timeoutMillis, allowed)
 
     // Text content of the host's own message type, built through the same located factory as the sender.
     fun text(text: String): Any = sender.text(text)

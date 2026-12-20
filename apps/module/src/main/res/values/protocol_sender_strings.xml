@@ -5,7 +5,7 @@
     <string name="host_packet_hint">Enter cmd, inboxType and raw PB. Send a complete RequestBody directly, or wrap business PB with an explicit bodyTag. The host supplies authentication. Only Send submits a request.</string>
     <string name="host_packet_account">Current account: %1$s</string>
     <string name="host_packet_account_changed">The account changed. Close and reopen the sender.</string>
-    <string name="host_packet_not_ready">The sender is not running. Turn its switch on, restart Douyin and check the feature status page.</string>
+    <string name="host_packet_not_ready">The sender is off. Turn it on and wait until it is ready before sending.</string>
     <string name="host_packet_business_pb">Business PB</string>
     <string name="host_packet_body_tag">RequestBody field number bodyTag (independent of cmd)</string>
     <string name="host_packet_payload">Raw bytes in the selected Hex / Base64 encoding; empty PB is allowed</string>

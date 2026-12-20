@@ -8,6 +8,8 @@ import io.github.nuke.oss.app.shared.settings.HostContacts
 import io.github.nuke.oss.app.shared.settings.HostContactsUnavailable
 import io.github.nuke.oss.app.shared.settings.NumberOption
 import io.github.nuke.oss.app.shared.settings.OptionValues
+import io.github.nuke.oss.app.tiktok.TaskFeature
+import io.github.nuke.oss.app.tiktok.TaskWork
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeatureServices
 import io.github.nuke.oss.app.tiktok.query.ContactQueries
@@ -16,7 +18,6 @@ import io.github.nuke.oss.app.tiktok.sdk.chat.ImAccount
 import io.github.nuke.oss.app.tiktok.sdk.contact.DouyinContacts
 import io.github.nuke.oss.core.Logger
 import io.github.nuke.oss.runtime.FeatureScope
-import io.github.nuke.oss.runtime.RuntimeFeature
 import java.security.MessageDigest
 import java.time.Instant
 import java.time.ZoneId
@@ -25,8 +26,8 @@ import java.time.ZoneId
 // message tab's menu, over the chosen friends, or over every friend with a positive streak when none is chosen. The
 // rules are SparkClaim's own: only loaded private chats, only rewards already earned, no submission sent twice.
 // A worker thread sleeps until the time, in steps of at most a minute so a changed clock is noticed, and stops with
-// the feature. A host started after the time catches up the current day. The day counts as done once the server
-// answered for at least one chat, and is remembered per account so a restart does not claim again; a run that
+// the feature. A host started after the time catches up the current day. The day is reserved before the first
+// submission or when a chat answered, and is remembered per account so a restart does not claim again. A run that
 // reached nothing (no chat loaded yet, contacts or network unavailable) is tried again later the same day.
 // Nothing runs while the host process is not running. Logs carry counts, never a friend or an account.
 @HookEntry
@@ -39,36 +40,39 @@ internal class AutoSparkClaim(
     private val clock: () -> Long = System::currentTimeMillis,
     private val zone: () -> ZoneId = ZoneId::systemDefault,
     private val startWorker: ((task: () -> Unit) -> AutoCloseable)? = null,
-) : RuntimeFeature, UsesDexQueries {
+) : TaskFeature, UsesDexQueries {
+    override val work = TaskWork()
     override val id = ID
     // The friend list with its streak days, which decides the chats a reward may be asked for.
     override val dexQueries = listOf(ContactQueries.FRIENDS, ContactQueries.SINGLE_CONVERSATION_ID, ContactQueries.STREAK_DAYS)
-    @Volatile private var active = false
+    private val active get() = work.active
+    private var savedAt: Long? = null
     private var claim: SparkClaim? = null
     private var hour = 0
     private var minute = 0
-    private var retryAt = 0L
+    private var retries = mutableMapOf<String, Long>()
+
+    override fun reschedule(previous: TaskFeature?) {
+        savedAt = clock()
+        // The outgoing worker may still record a retry. Only its successor reads this after drain.
+        if (previous is AutoSparkClaim) retries = previous.retries
+    }
 
     override fun install(scope: FeatureScope) {
+        work.install(scope)
         val friends = validatedFriends(options)
         hour = options.number(HOUR).toInt()
         minute = options.number(MINUTE).toInt()
-        active = true
         claim = claims(friends) { active }
-        val worker = startWorker?.invoke(::run) ?: scope.lifetime.startThread("nuke-spark-claim", ::run).let { thread ->
-            AutoCloseable { thread.interrupt() }
-        }
-        scope.own(AutoCloseable {
-            active = false
-            worker.close()
-        })
+        if (startWorker != null) scope.own(startWorker.invoke(::run))
+        else work.track(scope.lifetime.startThread("nuke-spark-claim", ::run))
     }
 
     private fun run() {
         try {
             // The host loads its chats after it starts; a catch-up run before that would find none.
-            Thread.sleep(START_DELAY_MILLIS)
-            while (active) Thread.sleep(round().coerceIn(MIN_SLEEP_MILLIS, MAX_SLEEP_MILLIS))
+            work.sleep(START_DELAY_MILLIS)
+            while (active) work.sleep(round().coerceIn(MIN_SLEEP_MILLIS, MAX_SLEEP_MILLIS))
         } catch (_: InterruptedException) {
             // The feature was turned off.
         }
@@ -76,6 +80,11 @@ internal class AutoSparkClaim(
 
     // One pass of the worker: claims when today's run is due and answers how long to wait.
     internal fun round(): Long {
+        val permit = work.enter() ?: return MAX_SLEEP_MILLIS
+        return permit.use { checkDue() }
+    }
+
+    private fun checkDue(): Long {
         val claim = claim ?: return MAX_SLEEP_MILLIS
         if (!active) return MAX_SLEEP_MILLIS
         val account = try {
@@ -87,19 +96,47 @@ internal class AutoSparkClaim(
         val zone = zone()
         val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
         fun timeOn(daysAhead: Long) = today.plusDays(daysAhead).atTime(hour, minute).atZone(zone).toInstant().toEpochMilli()
-        val stamp = "${accountKey(account)}:${today.toEpochDay()}"
-        if (memory.read(ID, LAST_RUN) == stamp) return timeOn(1) - now
+        val key = accountKey(account)
+        val day = today.toEpochDay()
+        val stamp = "$key:$day"
+        val last = memory.read(ID, LAST_RUN)
+        // Preserve the previous single-account record before another account replaces it.
+        if (last != null && last.substringBefore(':') != key) {
+            val previous = "$LAST_RUN.${last.substringBefore(':')}"
+            if (memory.read(ID, previous) == null) memory.write(ID, previous, last.substringAfter(':'))
+        }
+        val completed = memory.read(ID, "$LAST_RUN.$key")?.toLongOrNull()
+            ?: last?.takeIf { it.startsWith("$key:") }?.substringAfter(':')?.toLongOrNull()
+        val due = timeOn(0)
+        val midnight = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        if ((completed != null && completed >= day) || (savedAt?.let { due <= it } == true)) return timeOn(1) - now
+        fun markDay() {
+            memory.write(ID, "$LAST_RUN.$key", day.toString())
+            check(memory.read(ID, "$LAST_RUN.$key") == day.toString()) { "Cannot retain the daily claim" }
+            memory.write(ID, LAST_RUN, stamp)
+        }
+        val retryAt = retries[key] ?: 0L
         if (now < timeOn(0)) return timeOn(0) - now
         // A retry time further away than one delay was set before the clock moved back and no longer holds.
         if (now < retryAt && retryAt - now <= RETRY_MILLIS) return retryAt - now
         try {
-            val report = claim.claimAll(account) { active }
+            var guarded = false
+            val report = claim.claimAll(account, beforeWrite = {
+                if (!guarded) {
+                    markDay()
+                    guarded = true
+                }
+            }) {
+                val observed = clock()
+                observed >= due && observed < midnight && zone() == zone && accountId() == account && active
+            }
             logger.log("feature=$ID round scanned=${report.scanned} claimed=${report.claimed} already=${report.already} " +
                 "failed=${report.failed} unknown=${report.unknown} unavailable=${report.unavailable}")
             // A later reward list can only fail to read after a submission, so these counts tell an answer apart.
             val answered = report.scanned > report.unavailable || report.claimed + report.already + report.failed + report.unknown > 0
             if (answered) {
-                memory.write(ID, LAST_RUN, stamp)
+                if (!guarded) markDay()
+                retries.remove(key)
                 return timeOn(1) - clock()
             }
         } catch (failure: HostContactsUnavailable) {
@@ -110,7 +147,7 @@ internal class AutoSparkClaim(
             // A lookup that could not be made asked the server nothing.
             logger.log("feature=$ID round_failed ${failure.javaClass.simpleName}")
         }
-        retryAt = clock() + RETRY_MILLIS
+        retries[key] = clock() + RETRY_MILLIS
         return RETRY_MILLIS
     }
 

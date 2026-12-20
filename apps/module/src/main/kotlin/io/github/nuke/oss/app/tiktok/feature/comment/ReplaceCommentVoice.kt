@@ -4,6 +4,7 @@ import io.github.nuke.oss.R
 import io.github.nuke.oss.app.shared.activity.FilePicker
 import io.github.nuke.oss.app.shared.activity.HostPrompts
 import io.github.nuke.oss.app.shared.activity.PickResult
+import io.github.nuke.oss.app.shared.activity.Timers
 import io.github.nuke.oss.app.shared.activity.TaskScheduler
 import io.github.nuke.oss.app.shared.dex.DexResolver
 import io.github.nuke.oss.app.shared.dex.UsesDexQueries
@@ -11,6 +12,8 @@ import io.github.nuke.oss.app.shared.dex.methods
 import io.github.nuke.oss.app.shared.media.AudioConversion
 import io.github.nuke.oss.app.shared.media.AudioConverter
 import io.github.nuke.oss.app.shared.registry.HookEntry
+import io.github.nuke.oss.app.tiktok.TaskFeature
+import io.github.nuke.oss.app.tiktok.TaskWork
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeatureServices
 import io.github.nuke.oss.app.tiktok.query.CommentQueries
@@ -19,7 +22,6 @@ import io.github.nuke.oss.core.Logger
 import io.github.nuke.oss.hook.api.HookCapability
 import io.github.nuke.oss.hook.api.HookSpec
 import io.github.nuke.oss.runtime.FeatureScope
-import io.github.nuke.oss.runtime.RuntimeFeature
 import java.io.File
 import java.lang.reflect.Field
 import java.lang.reflect.InvocationTargetException
@@ -44,7 +46,8 @@ internal class ReplaceCommentVoice(
     private val voiceDirectory: File,
     private val scheduler: TaskScheduler,
     private val logger: Logger,
-) : RuntimeFeature, UsesDexQueries {
+) : TaskFeature, UsesDexQueries {
+    override val work = TaskWork()
     override val id = ID
     override val dexQueries = listOf(CommentQueries.COMMENT_SEND, CommentQueries.AUDIO_MODEL)
     private val replaying = ThreadLocal<Any?>()
@@ -53,6 +56,7 @@ internal class ReplaceCommentVoice(
     private class AudioFields(val file: Field, val duration: Field)
 
     override fun install(scope: FeatureScope) {
+        work.install(scope)
         val (send, printer) = resolver.methods(hostClassLoader, CommentQueries.COMMENT_SEND, CommentQueries.AUDIO_MODEL)
         val model = printer.declaringClass
         val fields = audioFields(model)
@@ -64,30 +68,38 @@ internal class ReplaceCommentVoice(
         files.install(scope, ID)
         val audio = converter()
         val finder = ChatMessageFinder(model)
-        val active = AtomicBoolean(true)
-        scope.own(AutoCloseable { active.set(false) })
+        val timers = scope.own(Timers(scheduler))
         scope.hooks.install(send, HookSpec(
             id = "VoicePublish",
             requiredCapabilities = setOf(HookCapability.EARLY_RETURN),
             before = { call ->
                 val request = call.argument(0) ?: return@HookSpec
-                if (replaying.get() === request) return@HookSpec
+                if (scope.isClosed || replaying.get() === request) return@HookSpec
                 val recording = finder.find(request) ?: return@HookSpec
                 val presenter = call.receiver
                 val arguments = Array(call.argumentCount) { call.argument(it) }
                 call.returnEarly(null)
-                val resend = { publish(send, presenter, arguments, request) }
+                val decided = AtomicBoolean()
+                val published = AtomicBoolean()
+                fun resend() {
+                    if (published.compareAndSet(false, true)) work.enter()?.use { publish(send, presenter, arguments, request) }
+                }
+                val keep = { if (decided.compareAndSet(false, true)) resend() }
                 prompts.choose(
                     R.string.host_voice_replace_title, listOf<Any>(R.string.host_voice_replace_choose, R.string.host_voice_replace_keep),
-                    android.R.string.cancel, onUnavailable = resend, onCancel = {},
+                    android.R.string.cancel, onUnavailable = keep, onCancel = { decided.set(true) },
                 ) { index ->
-                    if (index != 0) return@choose resend()
+                    if (index != 0) return@choose keep()
+                    if (!work.active || !decided.compareAndSet(false, true)) return@choose
+                    val answered = AtomicBoolean()
                     files.pick(listOf("audio/*"), MAX_BYTES) { picked ->
-                        if (!active.get()) return@pick
-                        when (picked) {
-                            is PickResult.Cancelled -> Unit
-                            is PickResult.Failed -> prompts.toast(R.string.host_voice_replace_failed, picked.reason)
-                            is PickResult.Picked -> replace(audio, picked.file, recording, fields, resend)
+                        if (!answered.compareAndSet(false, true)) return@pick
+                        work.enter()?.use {
+                            when (picked) {
+                                is PickResult.Cancelled -> Unit
+                                is PickResult.Failed -> prompts.toast(R.string.host_voice_replace_failed, picked.reason)
+                                is PickResult.Picked -> replace(audio, picked.file, recording, fields, timers, ::resend)
+                            }
                         }
                     }
                 }
@@ -105,7 +117,7 @@ internal class ReplaceCommentVoice(
     }
 
     // Runs on the picker's background thread.
-    private fun replace(audio: AudioConverter, chosen: File, recording: Any, fields: AudioFields, resend: () -> Unit) {
+    private fun replace(audio: AudioConverter, chosen: File, recording: Any, fields: AudioFields, timers: Timers, resend: () -> Unit) {
         if (!voiceDirectory.isDirectory && !voiceDirectory.mkdirs()) return prompts.toast(R.string.host_voice_replace_failed, "no voice directory")
         voiceDirectory.listFiles()?.filter { it.lastModified() < System.currentTimeMillis() - KEEP_MS }?.forEach { it.delete() }
         val output = File(voiceDirectory, "voice-${System.currentTimeMillis()}.m4a")
@@ -116,10 +128,15 @@ internal class ReplaceCommentVoice(
                     prompts.toast(R.string.host_voice_replace_failed, converted.reason)
                 }
                 is AudioConversion.Converted -> {
-                    fields.file.set(recording, converted.file)
-                    fields.duration.set(recording, converted.durationMillis)
-                    logger.log("feature=$ID replaced duration_ms=${converted.durationMillis}")
-                    scheduler.schedule(0) { resend() }
+                    timers.after(0) {
+                        work.enter()?.use {
+                            if (!work.active) return@use
+                            fields.file.set(recording, converted.file)
+                            fields.duration.set(recording, converted.durationMillis)
+                            logger.log("feature=$ID replaced duration_ms=${converted.durationMillis}")
+                            resend()
+                        }
+                    }
                 }
             }
         } finally {

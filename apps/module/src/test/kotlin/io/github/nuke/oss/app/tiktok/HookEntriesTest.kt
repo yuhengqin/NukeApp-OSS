@@ -15,11 +15,14 @@ class HookEntriesTest : HookHarness() {
         val sources = File("src/main/kotlin/io/github/nuke/oss/app/tiktok")
         assertTrue(sources.absolutePath, sources.isDirectory)
         val declared = sources.walk().filter { it.extension == "kt" }.flatMap { file ->
-            Regex("""(?s)\bclass (\w+)(?:\([^{]*?\))?\s*:\s*RuntimeFeature\b""").findAll(file.readText()).map { it.groupValues[1] }
+            Regex("""(?s)\bclass (\w+)(?:\([^{]*?\))?\s*:\s*(?:RuntimeFeature|TaskFeature)\b""").findAll(file.readText()).map { it.groupValues[1] }
         }.toSet()
         val built = features.map { it.first.javaClass.simpleName }.toSet()
-        // The settings entry, init and debug hot-reload guard are registered by the adapter itself, not through the registry.
-        assertEquals(emptySet<String>(), declared - built - setOf(SettingsEntry::class.java.simpleName, HotReloadDexCacheGuard::class.java.simpleName))
+        // The adapter registers its own entries. TaskBinding wraps the generated tasks without adding a feature ID.
+        val adapter = setOf(
+            SettingsEntry::class.java.simpleName, HotReloadDexCacheGuard::class.java.simpleName, TaskBinding::class.java.simpleName,
+        )
+        assertEquals(emptySet<String>(), declared - built - adapter)
     }
 
     @Test fun `entries are ordered by qualified name and only the video shortcut and double tap protection default to on`() {

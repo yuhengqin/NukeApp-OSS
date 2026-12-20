@@ -71,7 +71,7 @@ internal class SettingsEntry(
     private val logger: Logger,
     private val scripts: ScriptRuntime? = null,
     private val records: FeatureActivity = FeatureActivity { emptyList() },
-    private val protocol: ProtocolConsole? = null,
+    private val protocol: () -> ProtocolConsole? = { null },
     private val featureFiles: java.io.File? = null,
     private val pets: PetConsole? = null,
     private val mcp: McpConsole? = null,

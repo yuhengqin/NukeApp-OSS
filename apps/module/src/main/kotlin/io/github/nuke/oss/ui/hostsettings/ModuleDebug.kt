@@ -78,7 +78,7 @@ internal fun debugStatus(feature: HostFeature, record: FailureRecord?): DebugSta
     if (record != null) return DebugStatus.LOCKED
     return when (feature.display()) {
         FeatureDisplay.LOCKED, FeatureDisplay.MISSING_ADAPTATION, FeatureDisplay.FAILED -> DebugStatus.LOCKED
-        FeatureDisplay.ACTIVE, FeatureDisplay.OFF, FeatureDisplay.PRESET, FeatureDisplay.OPTION_PRESET,
+        FeatureDisplay.WAITING_NETWORK, FeatureDisplay.ACTIVE, FeatureDisplay.OFF, FeatureDisplay.PRESET, FeatureDisplay.OPTION_PRESET,
         FeatureDisplay.NEXT_EVENT, FeatureDisplay.REBIND, FeatureDisplay.REFRESH,
         FeatureDisplay.WAITING_SHORTCUT, FeatureDisplay.FALLBACK -> DebugStatus.NORMAL
         else -> DebugStatus.UNAVAILABLE
@@ -161,7 +161,10 @@ internal fun activationText(feature: HostFeature): String = when (feature.displa
     FeatureDisplay.LOCKED -> stringResource(R.string.host_feature_locked)
     FeatureDisplay.SAFE_MODE -> stringResource(R.string.host_debug_reason_safe_mode)
     FeatureDisplay.UNAVAILABLE -> stringResource(R.string.host_feature_unavailable)
+    FeatureDisplay.WAITING_NETWORK -> stringResource(R.string.host_feature_pet_waiting)
     FeatureDisplay.FAILED -> when {
+        feature.hold == FeatureHold.TIMEOUT -> stringResource(R.string.host_feature_stop_timeout)
+        feature.hold == FeatureHold.LISTEN_FAILED -> stringResource(R.string.host_feature_listen_failed)
         feature.hold == FeatureHold.SAVE_FAILED -> stringResource(R.string.host_options_incomplete)
         feature.hold != FeatureHold.APPLY_FAILED ->
             stringResource(R.string.host_feature_failed, feature.reason ?: stringResource(R.string.host_feature_failed_unknown))
@@ -171,10 +174,16 @@ internal fun activationText(feature: HostFeature): String = when (feature.displa
     FeatureDisplay.ON_AFTER_RESTART, FeatureDisplay.OFF_AFTER_RESTART -> when (feature.timing) {
         ActivationTiming.FORCE_STOP -> stringResource(R.string.host_feature_force_stop)
         ActivationTiming.NEW_PROCESS -> stringResource(R.string.host_feature_new_process)
-        else -> stringResource(if (feature.configured) R.string.host_feature_on_after_restart else R.string.host_feature_off_after_restart)
+        else -> if (feature.id == "TimedClose") stringResource(R.string.host_feature_timer_pending)
+            else stringResource(if (feature.configured) R.string.host_feature_on_after_restart else R.string.host_feature_off_after_restart)
     }
-    FeatureDisplay.OPTIONS_AFTER_RESTART -> stringResource(R.string.host_feature_options_pending)
-    FeatureDisplay.ACTIVE -> stringResource(R.string.host_feature_active)
+    FeatureDisplay.OPTIONS_AFTER_RESTART -> stringResource(
+        if (feature.id == "TimedClose") R.string.host_feature_timer_pending else R.string.host_feature_options_pending,
+    )
+    FeatureDisplay.ACTIVE -> stringResource(
+        if (feature.timing == ActivationTiming.HANDOFF && feature.id in setOf("AutoStreak", "AutoSparkClaim", "AutoPetFeed"))
+            R.string.host_feature_schedule_updated else R.string.host_feature_active,
+    )
     FeatureDisplay.OPTION_PRESET -> stringResource(R.string.host_feature_option_preset)
     FeatureDisplay.PRESET -> stringResource(R.string.host_feature_preset)
     FeatureDisplay.APPLYING -> stringResource(R.string.host_feature_applying)
@@ -184,6 +193,7 @@ internal fun activationText(feature: HostFeature): String = when (feature.displa
         else -> R.string.host_feature_next_event
     })
     FeatureDisplay.REFRESH -> stringResource(when (feature.id) {
+        "TimedClose" -> R.string.host_feature_timer_updated
         "ProgressTime" -> R.string.host_feature_progress_next
         "AddDislikeButton" -> R.string.host_feature_dislike_next
         else -> R.string.host_feature_refresh
@@ -191,6 +201,7 @@ internal fun activationText(feature: HostFeature): String = when (feature.displa
     FeatureDisplay.WAITING_SHORTCUT -> stringResource(R.string.host_feature_shortcut_waiting)
     FeatureDisplay.FALLBACK -> stringResource(R.string.host_feature_shortcut_fallback)
     FeatureDisplay.REBIND -> stringResource(when (feature.id) {
+        "ShareFriendGroups" -> R.string.host_feature_groups_updated
         "DisableChatEffects", "ReplyBySwipe", "MessageSendTime", "RepeatMessage", "PreventMessageRecall", "PreventMessageRecall2" ->
             R.string.host_feature_rebind_chat
         else -> R.string.host_feature_rebind

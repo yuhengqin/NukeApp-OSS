@@ -15,10 +15,11 @@ import io.github.nuke.oss.app.shared.registry.HookEntry
 import io.github.nuke.oss.app.shared.settings.HostContactsUnavailable
 import io.github.nuke.oss.app.shared.settings.LinesOption
 import io.github.nuke.oss.app.shared.settings.OptionValues
+import io.github.nuke.oss.app.tiktok.TaskFeature
+import io.github.nuke.oss.app.tiktok.TaskWork
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeatureServices
 import io.github.nuke.oss.app.tiktok.feature.chat.BackgroundRunner
-import io.github.nuke.oss.app.tiktok.feature.chat.threadRunner
 import io.github.nuke.oss.app.tiktok.query.ShareGroupQueries
 import io.github.nuke.oss.app.tiktok.sdk.chat.ImAccount
 import io.github.nuke.oss.app.tiktok.sdk.contact.DouyinContacts
@@ -27,7 +28,6 @@ import io.github.nuke.oss.hook.api.CallOutcome
 import io.github.nuke.oss.hook.api.HookCapability
 import io.github.nuke.oss.hook.api.HookSpec
 import io.github.nuke.oss.runtime.FeatureScope
-import io.github.nuke.oss.runtime.RuntimeFeature
 import java.io.File
 import java.lang.ref.WeakReference
 import java.lang.reflect.Field
@@ -58,17 +58,19 @@ internal class ShareFriendGroups(
     private val logger: Logger,
     // Where the settings screen saves the groups' custom pictures.
     private val avatarDirectory: File,
-    private val runner: BackgroundRunner = threadRunner,
+    runner: BackgroundRunner? = null,
     private val download: (url: String) -> ByteArray? = ::downloadImage,
-) : RuntimeFeature, UsesDexQueries {
+) : TaskFeature, UsesDexQueries {
+    override val work = TaskWork()
     override val id = ID
     override val dexQueries = listOf(ShareGroupQueries.FRIEND_PICKER, ShareGroupQueries.SHARE_WITH_CALLBACK)
     private val lines = options.lines(GROUPS)
     private val avatarLines = options.lines(AVATARS)
-    private val active = AtomicBoolean()
+    private val runner = runner ?: work.background
     private val sending = AtomicBoolean()
 
     override fun install(scope: FeatureScope) {
+        work.install(scope)
         val groups = parseShareGroups(lines)
         val avatars = parseShareAvatars(avatarLines, groups)
         val picker = resolver.constructors(hostClassLoader, ShareGroupQueries.FRIEND_PICKER).single()
@@ -81,19 +83,18 @@ internal class ShareFriendGroups(
         val share = HostGroupShare(hostClassLoader, send, imService, main)
         prompts.install(scope)
         prefixes.install(scope, ID)
-        active.set(true)
-        scope.own(AutoCloseable { active.set(false) })
         if (groups.isEmpty()) return
         val shown = groups.map { PrefixGroup(it.name, it.uids.size, avatarOf(it, avatars[it.name])) }
         scope.hooks.install(picker, HookSpec(
             id = "Picker",
             requiredCapabilities = setOf(HookCapability.CONSTRUCTOR_OBSERVE_AFTER),
             after = { call ->
-                if (!active.get() || call.outcome !is CallOutcome.Returned) return@HookSpec
+                if (!work.active || call.outcome !is CallOutcome.Returned) return@HookSpec
                 val arguments = call.argument(0) ?: return@HookSpec
                 val sharePackage = packageField.get(arguments) ?: return@HookSpec
                 val list = call.receiver?.let(listField::get) ?: return@HookSpec
-                val page = Page(WeakReference(arguments), WeakReference(sharePackage), WeakReference(list), packageField)
+                val owner = try { account() } catch (_: IllegalStateException) { return@HookSpec }
+                val page = Page(owner, WeakReference(arguments), WeakReference(sharePackage), WeakReference(list), packageField)
                 prefixes.attach(list, shown) { index -> tapped(groups[index], page, share) }
             },
         ))
@@ -101,6 +102,7 @@ internal class ShareFriendGroups(
 
     // The picker a tap came from. current answers the post only while that picker is on screen and still shows it.
     private inner class Page(
+        val owner: Long,
         private val arguments: WeakReference<Any>,
         private val sharePackage: WeakReference<Any>,
         private val list: WeakReference<Any>,
@@ -115,11 +117,11 @@ internal class ShareFriendGroups(
     }
 
     private fun tapped(group: ShareGroup, page: Page, share: HostGroupShare) {
-        if (!active.get()) return
+        if (!work.active) return
         if (!sending.compareAndSet(false, true)) return prompts.toast(R.string.host_notice_share_groups_busy)
         runner.run(0) {
             try {
-                send(group, page, share)
+                work.enter()?.use { send(group, page, share) }
             } finally {
                 sending.set(false)
             }
@@ -128,14 +130,17 @@ internal class ShareFriendGroups(
 
     private fun send(group: ShareGroup, page: Page, share: HostGroupShare) {
         val result = try {
-            val owner = account()
+            val owner = page.owner
+            check(account() == owner) { "Account changed" }
             check(owner.toString() !in group.uids) { "${group.name} lists your own account" }
             val recipients = resolveShareGroup(group, friends())
             val sharePackage = checkNotNull(page.current()) { "The share page was closed or changed" }
-            check(active.get()) { "The feature was turned off" }
+            check(work.active) { "The feature was turned off" }
             check(account() == owner) { "Account changed" }
             prompts.toast(R.string.host_notice_share_groups_working, group.name, recipients.size)
-            share.share(sharePackage, recipients, group.uids.toSet(), TIMEOUT_MILLIS)
+            share.share(sharePackage, recipients, group.uids.toSet(), TIMEOUT_MILLIS) {
+                account() == owner && page.current() === sharePackage && work.active
+            }
         } catch (failure: IllegalStateException) {
             return failed(failure)
         } catch (failure: HostContactsUnavailable) {
@@ -205,7 +210,7 @@ internal class HostGroupShare(
 ) {
     private val callbackType = send.parameterTypes[CALLBACK]
 
-    fun share(sharePackage: Any, recipients: List<Any>, uids: Set<String>, timeoutMillis: Long): GroupShareResult {
+    fun share(sharePackage: Any, recipients: List<Any>, uids: Set<String>, timeoutMillis: Long, allowed: () -> Boolean = { true }): GroupShareResult {
         val outcome = ShareGroupOutcome(uids)
         val ended = ArrayBlockingQueue<String>(1)
         var open = true
@@ -236,8 +241,9 @@ internal class HostGroupShare(
                 val service = im.callByName("getShareService") ?: error("The share service is unavailable")
                 check(send.declaringClass.isInstance(service)) { "The share service is not the located one" }
                 // A worker that already gave up has told the user nothing was sent, so a late turn must not send.
+                check(allowed()) { "The share request expired" }
                 synchronized(outcome) {
-                    if (!open) return@schedule
+                    if (!open || dispatched) return@schedule
                     dispatched = true
                 }
                 send.invoke(service, sharePackage, recipients, callback, null)

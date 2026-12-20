@@ -155,6 +155,34 @@ class TikTokHostAdapterTest {
         else -> method
     }).serialize())
 
+    @Test fun `a failed bind is visible in settings and the same MCP service can recover`() {
+        val id = "McpServer"
+        val model = settings(services(enabled = { _, _ -> false }, written = stored))
+        java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use { occupied ->
+            memory.write(id, "config", io.github.nuke.oss.app.tiktok.mcp.McpConfig(port = occupied.localPort).encode())
+            assertEquals(FeatureDisplay.FAILED, model.switch(id, true))
+            assertEquals(FeatureDisplay.OFF, model.switch(id, false))
+        }
+        try {
+            assertEquals(FeatureDisplay.ACTIVE, model.switch(id, true))
+        } finally {
+            assertTrue(model.switch(id, false) in setOf(FeatureDisplay.APPLYING, FeatureDisplay.OFF))
+            lifetime.close(io.github.nuke.oss.runtime.ReloadDeadline(5_000))
+        }
+    }
+
+    @Test fun `the generated sender cycles without loading the transport or requiring restart`() {
+        val model = settings(services(enabled = { _, _ -> false }, written = stored))
+        val id = "CustomProtocolSender"
+        repeat(3) {
+            assertEquals(FeatureDisplay.ACTIVE, model.switch(id, true))
+            assertTrue(id in lifetime.expectedFeatures())
+            assertEquals(FeatureDisplay.OFF, model.switch(id, false))
+            assertFalse(id in lifetime.expectedFeatures())
+        }
+        assertEquals(0, searches)
+    }
+
     @Test fun `disabled presets and zero crossings change the cache limit without scanning or reattaching`() {
         val page = OptionFeaturesTest.CachePage()
         val count = page.javaClass.getDeclaredMethod("cacheCount")

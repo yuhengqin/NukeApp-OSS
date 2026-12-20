@@ -53,7 +53,7 @@ internal class TimedClose(
     private val idleMillis = options.number(MINUTES) * 60_000
     private val scheme = options.choice(SCHEME)
     override val dexQueries = if (scheme == HOST) listOf(OptionQueries.COUNTDOWN_TASK) else emptyList()
-    @Volatile private var countdown: AutoCloseable? = null
+
 
     override fun install(scope: FeatureScope) {
         if (scheme == HOST) installHostTimer(scope) else installIdleTimer(scope)
@@ -62,11 +62,27 @@ internal class TimedClose(
     private fun installIdleTimer(scope: FeatureScope) {
         prompts.install(scope)
         val timers = scope.own(Timers(scheduler))
-        scope.own(AutoCloseable { countdown?.close(); countdown = null })
-        val restart = {
+        var countdown: AutoCloseable? = null
+        val serial = java.util.concurrent.atomic.AtomicLong()
+        fun cancel() {
+            serial.incrementAndGet()
+            timers.cancel(IDLE)
             countdown?.close()
             countdown = null
-            timers.replace(IDLE, idleMillis) { startCountdown(timers) }
+        }
+        scope.own(AutoCloseable { cancel() })
+        fun restart() {
+            if (scope.isClosed) return
+            cancel()
+            val ticket = serial.get()
+            timers.replace(IDLE, idleMillis) {
+                if (scope.isClosed || serial.get() != ticket) return@replace
+                countdown = prompts.countdown(
+                    R.string.host_timed_close_title, R.string.host_timed_close_message, COUNTDOWN_SECONDS, R.string.host_timed_close_cancel,
+                    onCancel = { if (!scope.isClosed && serial.compareAndSet(ticket, ticket + 1)) restart() },
+                    onFinish = { if (!scope.isClosed && serial.compareAndSet(ticket, ticket + 1)) exit.exit() },
+                )
+            }
         }
         val signal = signals()
         for (method in listOf(signal.touch, signal.resume, signal.pause)) method.isAccessible = true
@@ -75,16 +91,9 @@ internal class TimedClose(
             if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_UP) restart()
         }))
         scope.hooks.install(signal.resume, HookSpec(id = "IdleResume", after = { restart() }))
-        scope.hooks.install(signal.pause, HookSpec(id = "IdlePause", before = { timers.cancel(IDLE) }))
-        restart()
-    }
-
-    private fun startCountdown(timers: Timers) {
-        countdown = prompts.countdown(
-            R.string.host_timed_close_title, R.string.host_timed_close_message, COUNTDOWN_SECONDS, R.string.host_timed_close_cancel,
-            onCancel = { countdown = null; timers.replace(IDLE, idleMillis) { startCountdown(timers) } },
-            onFinish = { exit.exit() },
-        )
+        scope.hooks.install(signal.pause, HookSpec(id = "IdlePause", before = { cancel() }))
+        // A live edit occurs in the foreground. A cold install must still wait for an Activity.
+        if (scope.replacing) scope.onActivated(::restart)
     }
 
     // Douyin's count-down task takes the time in seconds, a mode and the source that started it. Its owner may not be

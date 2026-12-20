@@ -58,6 +58,25 @@ class FeedEventFeaturesTest : HookHarness() {
         loader,
     )
 
+    @Test fun `a replaced idle timer ignores its old countdown and starts from the edit`() {
+        val exit = RecordingExit()
+        enable(timedClose(TimedClose.MODULE, exit))
+        scheduler.advance(30 * 60_000L)
+        assertTrue(prompts.countdowns.isEmpty())
+        backend.call(resume, Lifecycle(), null)
+        scheduler.advance(30 * 60_000L)
+        val stale = prompts.countdowns.single()
+        assertTrue(manager.replace(timedClose(TimedClose.MODULE, exit)))
+        stale.onFinish()
+        stale.onCancel()
+        assertTrue(stale.closed)
+        assertEquals(0, exit.exits)
+        scheduler.advance(30 * 60_000L)
+        assertEquals(2, prompts.countdowns.size)
+        prompts.countdowns.last().apply { onFinish(); onFinish() }
+        assertEquals(1, exit.exits)
+    }
+
     @Test fun `dwell edits only cancel the affected timer and never catch up on the current post`() {
         val feed = FeedEvents(resolver(
             FeedQueries.AWEME_CHANGED to listOf(change), FeedQueries.PAGER_SELECT to listOf(select),

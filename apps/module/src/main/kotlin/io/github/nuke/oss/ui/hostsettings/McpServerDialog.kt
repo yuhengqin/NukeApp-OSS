@@ -105,10 +105,12 @@ internal fun mcpProblemText(problem: McpProblem): Int = when (problem) {
 }
 
 // The MCP server's own dialog: where it listens, the access tokens with what each may do and reach, and the tool calls
-// it answered. Unlike a feature's options, every change here is made in the host at once and needs no restart; only
-// the feature switch does. A token's text is shown once, right after it is made or given a new secret.
+// it answered. A token is shown once, right after it is made or given a new secret.
 @Composable
-internal fun McpServerDialog(console: McpConsole, loadContacts: suspend () -> HostContactList, onDismiss: () -> Unit) {
+internal fun McpServerDialog(
+    console: McpConsole, status: io.github.nuke.oss.app.shared.settings.FeatureDisplay,
+    loadContacts: suspend () -> HostContactList, onDismiss: () -> Unit,
+) {
     val worker = LocalUiWorker.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -123,7 +125,7 @@ internal fun McpServerDialog(console: McpConsole, loadContacts: suspend () -> Ho
     var names by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
 
     // The lists that show what the server did are read again whenever they come into view.
-    LaunchedEffect(page) {
+    LaunchedEffect(page, status) {
         if (page == McpPage.MAIN || page == McpPage.CALLS) {
             state = withContext(worker) { console.state() }
             account = withContext(worker) { console.account() }
@@ -147,6 +149,7 @@ internal fun McpServerDialog(console: McpConsole, loadContacts: suspend () -> Ho
             try {
                 action()
             } catch (error: McpInputException) {
+                state = withContext(worker) { console.state() }
                 notice = context.getString(mcpProblemText(error.problem), error.message.orEmpty())
             } finally {
                 busy = false
@@ -248,6 +251,7 @@ internal fun McpServerDialog(console: McpConsole, loadContacts: suspend () -> Ho
                             OptionsBodyText(stringResource(R.string.host_mcp_listening, listening.port))
                             SelectionContainer { OptionsBodyText(stringResource(R.string.host_mcp_connect, listening.port)) }
                         }
+                        McpListening.Stopping -> OptionsBodyText(stringResource(R.string.host_feature_applying))
                         McpListening.Off -> OptionsBodyText(stringResource(R.string.host_mcp_off), warning = true)
                         is McpListening.Failed -> OptionsBodyText(stringResource(R.string.host_mcp_failed, listening.reason), warning = true)
                     }

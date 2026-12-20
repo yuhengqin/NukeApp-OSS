@@ -5,7 +5,7 @@
     <string name="host_packet_hint">填写 cmd、inboxType 和原始 PB。RequestBody 直接发送；业务 PB 需填写独立的 bodyTag。外层认证由宿主封装，仅点击发送才会提交。</string>
     <string name="host_packet_account">当前账号：%1$s</string>
     <string name="host_packet_account_changed">账号已切换，请关闭后重新打开发送器。</string>
-    <string name="host_packet_not_ready">发送器未运行：请打开功能开关并重启抖音，再到功能状态页查看原因。</string>
+    <string name="host_packet_not_ready">发送器未运行。请开启功能，等待应用完成后再发送。</string>
     <string name="host_packet_business_pb">业务 PB</string>
     <string name="host_packet_body_tag">RequestBody 字段号 bodyTag（与 cmd 独立）</string>
     <string name="host_packet_payload">原始字节，按所选 Hex / Base64 编码填写；允许空 PB</string>

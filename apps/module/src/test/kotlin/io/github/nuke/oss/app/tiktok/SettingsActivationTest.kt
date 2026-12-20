@@ -53,6 +53,27 @@ class SettingsActivationTest : HookHarness() {
         ) { listOf(FeatureStatus(id, if (running) FeatureState.ACTIVE else FeatureState.DISABLED)) }
     }
 
+    @Test fun `the automatic comment delay is a preset until automatic checks resume`() {
+        val id = "CheckSentComments"
+        val checks = runtime(id, true, mapOf("auto-check" to false))
+        assertEquals(FeatureDisplay.OPTION_PRESET, checks.setOptions(id, mapOf("delay-seconds" to 23)).single().display())
+        val active = checks.setOptions(id, mapOf("auto-check" to true)).single()
+        assertEquals(ActivationTiming.HANDOFF, active.timing)
+        assertEquals(23L, active.options.single { it.option.key == "delay-seconds" }.running)
+    }
+
+    @Test fun `idle timer changes live but a host timer cannot be taken back`() {
+        val id = "TimedClose"
+        val timer = runtime(id, true)
+        assertFalse(timer.setOptions(id, mapOf("minutes" to 3)).single().options.any { it.pending })
+        assertEquals(FeatureDisplay.OPTIONS_AFTER_RESTART, timer.setOptions(id, mapOf("scheme" to "host")).single().display())
+        assertEquals(FeatureState.DISABLED, timer.set(id, false).single().state)
+        assertEquals(FeatureDisplay.ON_AFTER_RESTART, timer.set(id, true).single().display())
+        val host = runtime(id, true, mapOf("scheme" to "host"))
+        assertEquals(FeatureDisplay.OPTIONS_AFTER_RESTART, host.setOptions(id, mapOf("minutes" to 5)).single().display())
+        assertEquals(FeatureDisplay.OFF_AFTER_RESTART, host.set(id, false).single().display())
+    }
+
     @Test fun `stopping a constructed component tree releases only its reversible buttons`() {
         val id = "HideFeedComponents"
         val controller = runtime(id, true, mapOf("like" to true, "comment" to true))
@@ -130,7 +151,15 @@ class SettingsActivationTest : HookHarness() {
             "OfflineCacheCount", "ShowPreciseCounts", "LongVideoNotice", "ConfirmBeforeActions", "CommentPreciseTime",
             "CustomCommentStyle", "LongPressSpeed", "SkipChapterAds", "PauseOnCommentOpen", "KeepAutoplayOn",
         )
+        val tasks = setOf(
+            "CustomProtocolSender", "McpServer", "AutoStreak", "OpenRedPackets", "CheckSentComments",
+            "ReplaceCommentVoice", "CustomDiceResult", "DownloadOriginalImages", "VoiceForward", "AutoPetFeed", "AutoSparkClaim",
+        )
+        val bound = generatedHookEntries.flatMap { it.create(testServices(resolver(), loader)) }
+            .filterIsInstance<TaskFeature>().mapTo(mutableSetOf()) { it.id }
+        assertEquals(tasks + "ShareFriendGroups", bound)
         val rebind = setOf(
+            "ShareFriendGroups",
             "HideFeedAvatarFollow", "HideMessageTopFriends", "HideRelatedRecommendations",
             "AllowAnyForward", "HideCommentSearch", "AutoOriginalMedia",
             "RemoveShortDramaAds", "HideChatQuickEmoji", "ShowHiddenEmoji", "DanmakuBlockWords", "FilterFeedVideos",
@@ -144,13 +173,15 @@ class SettingsActivationTest : HookHarness() {
             "ShowCommentGender", "TrimCommentPanel", "HideCommentTabs", "ColorfulDanmaku", "AllowFeedDownloads",
         )
         val refresh = setOf(
+            "TimedClose",
             "SettingsVideoEntry", "SettingsSidebarEntry", "SettingsProfileEntry", "HideStatusBar", "ProgressTime",
             "TransparentNavigationBar", "CleanMode", "ControlOpacity", "HideFeedComponents", "AddDislikeButton",
             "MessageTabMenu", "CommentPanelLook",
         )
-        assertEquals(emptySet<String>(), (nextEvent + rebind + refresh) - rows.map { it.id }.toSet())
+        assertEquals(emptySet<String>(), (nextEvent + rebind + refresh + tasks) - rows.map { it.id }.toSet())
         for (feature in rows) {
             val expected = when (feature.id) {
+                in tasks -> ActivationTiming.HANDOFF
                 in refresh -> ActivationTiming.REFRESH
                 in nextEvent -> ActivationTiming.NEXT_EVENT
                 in rebind -> ActivationTiming.REBIND
@@ -163,7 +194,7 @@ class SettingsActivationTest : HookHarness() {
             for (entry in feature.options) {
                 val timing = when ("${feature.id}/${entry.option.key}") {
                     "HideAvatarRings/daily" -> ActivationTiming.NEXT_EVENT
-                    "KeepAutoplayOn/scheme", "HideFeedComponents/like", "HideFeedComponents/favorite",
+                    "TimedClose/scheme", "KeepAutoplayOn/scheme", "HideFeedComponents/like", "HideFeedComponents/favorite",
                     "HideFeedComponents/music", "HideFeedComponents/components" -> ActivationTiming.RESTART
                     "AddDislikeButton/confirm", "PreventMessageRecall/own" -> ActivationTiming.NEXT_EVENT
                     "HideVideoControls/hidden", "VideoBottomInfo/template", "VideoBottomInfo/time-pattern",
@@ -175,12 +206,12 @@ class SettingsActivationTest : HookHarness() {
             }
             if (!expected.needsRestart && feature.options.isNotEmpty()) {
                 val all = feature.options.map { it.option.key }.toSet()
-                assertEquals(feature.id, feature.id in setOf("KeepAutoplayOn", "HideFeedComponents"), policy.resolve(false, all).needsRestart)
+                assertEquals(feature.id, feature.id in setOf("KeepAutoplayOn", "HideFeedComponents", "TimedClose"), policy.resolve(false, all).needsRestart)
             }
             assertEquals(feature.id, if (expected.needsRestart) expected else ActivationTiming.IMMEDIATE, feature.timing)
             for (entry in feature.options) assertNotNull(optionLabel(feature.id, entry.option.key))
         }
-        val live = rows.filter { it.id in nextEvent || it.id in rebind || it.id in refresh }
+        val live = rows.filter { it.id in nextEvent || it.id in rebind || it.id in refresh || it.id in tasks }
         println("Live coverage: ${live.size} features, ${live.sumOf { it.options.size }} keys")
         println("Settings coverage: ${rows.size} features, ${registry.features().size} configurable, ${rows.sumOf { it.options.size }} keys")
     }
@@ -214,6 +245,9 @@ class SettingsActivationTest : HookHarness() {
         reject("ShareFriendGroups", "groups" to listOf("first=10"), "avatars" to listOf("missing=bad"))
         reject("AutoPetFeed", "allow-paid" to true, "max-price" to 2)
         reject("AutoSparkClaim", "friends" to listOf("invalid"))
+        reject("AutoSparkClaim", "friends" to listOf(" "))
+        reject("AutoSparkClaim", "friends" to listOf("7\n8"))
+        reject("AutoStreak", "friends" to listOf("123"), "mode" to "text", "hitokoto-url" to "bad")
         reject("AutoStreak", "friends" to listOf("123"), "mode" to "hitokoto", "hitokoto-url" to "invalid")
         reject("HideCommentTabs", "page-types" to listOf("3", "x"))
         reject("FilterComments", "words" to listOf("bad\u0000word"))

@@ -116,7 +116,9 @@ internal object SparkCodec {
 internal class SparkClaim(private val transport: SparkTransport, private val conversations: SparkConversations) {
     private class Stopped(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
 
-    fun claimAll(account: Long, canSubmit: () -> Boolean): SparkReport {
+    fun claimAll(account: Long, canSubmit: () -> Boolean): SparkReport = claimAll(account, {}, canSubmit)
+
+    fun claimAll(account: Long, beforeWrite: () -> Unit, canSubmit: () -> Boolean): SparkReport {
         require(account > 0)
         fun allowed() {
             if (!canSubmit()) throw Stopped("Spark collection was stopped")
@@ -177,6 +179,8 @@ internal class SparkClaim(private val transport: SparkTransport, private val con
                     var acknowledged = false
                     try {
                         val response = transport.request(SparkCodec.REWARD_URL, SparkCodec.claimBody(conversation, task)) {
+                            allowed()
+                            beforeWrite()
                             allowed()
                             dispatched = true
                         }

@@ -31,7 +31,7 @@ internal class HostSettingsSession(
     val scripts: ScriptRuntime? = null,
     val activity: FeatureActivity = FeatureActivity { emptyList() },
     // Null when the host has no protocol sender.
-    val protocol: ProtocolConsole? = null,
+    val protocol: () -> ProtocolConsole? = { null },
     // Where a feature's settings keep files, one subdirectory per feature ID; null when the host keeps none.
     val featureFiles: File? = null,
     // Null when the host has no pet feeding.
@@ -53,6 +53,7 @@ internal class HostSettingsSession(
     }
     fun attachActivity(): Boolean = use.get() != null || reserveLaunch()
     fun releaseActivity() { use.getAndSet(null)?.close() }
+    val updates get() = controller.updates
     val promptKeywords get() = controller.promptKeywords
     fun environment(version: ModuleVersion): EnvironmentInfo = readEnvironment(version)
     fun account(): HostAccount = readAccount()

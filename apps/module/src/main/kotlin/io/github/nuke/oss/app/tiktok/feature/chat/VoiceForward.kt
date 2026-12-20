@@ -11,6 +11,8 @@ import io.github.nuke.oss.app.shared.dex.methods
 import io.github.nuke.oss.app.shared.reflect.callByName
 import io.github.nuke.oss.app.shared.registry.HookEntry
 import io.github.nuke.oss.app.shared.settings.HostContacts
+import io.github.nuke.oss.app.tiktok.TaskFeature
+import io.github.nuke.oss.app.tiktok.TaskWork
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeatureServices
 import io.github.nuke.oss.app.tiktok.query.VoiceQueries
@@ -23,10 +25,9 @@ import io.github.nuke.oss.core.Logger
 import io.github.nuke.oss.hook.api.HookCapability
 import io.github.nuke.oss.hook.api.HookSpec
 import io.github.nuke.oss.runtime.FeatureScope
-import io.github.nuke.oss.runtime.RuntimeFeature
+import java.lang.ref.WeakReference
 import java.lang.reflect.Proxy
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 // The host's own JSON helper turns a content object into text and back, so a snapshot keeps exactly what the host keeps.
 internal interface ContentCodec {
@@ -99,23 +100,27 @@ internal class VoiceForward(
     private val codec: ContentCodec,
     private val prompts: HostPrompts,
     private val logger: Logger,
-    private val runner: BackgroundRunner = threadRunner,
-    private val guardTimer: BackgroundRunner = threadRunner,
-) : RuntimeFeature, UsesDexQueries {
+    runner: BackgroundRunner? = null,
+    guardTimer: BackgroundRunner? = null,
+) : TaskFeature, UsesDexQueries {
+    override val work = TaskWork()
     override val id = ID
     override val dexQueries = listOf(
         VoiceQueries.MENU_FACTORY, VoiceQueries.FORWARD_CAPABILITY, VoiceQueries.FORWARD_ACTION,
         VoiceQueries.THREAD_FORWARD_ACTION,
     ) + HostContentSender.QUERIES
-    private val active = AtomicBoolean()
-    // 0 idle, 1 a list is open, 2 sending. One run at a time.
-    private val state = AtomicInteger()
+    private val runner = runner ?: work.background
+    private val guardTimer = guardTimer ?: work.background
+    // Each chooser owns a distinct token. Neither its timeout nor its answer can consume a later chooser.
+    private val pending = AtomicReference<Any?>()
+    private val sending = Any()
 
     // Only a message the host has sent or received whole, and has not been recalled, can be forwarded.
     private fun eligible(message: Any): Boolean =
         (message.callByName("getMsgStatus") as? Number)?.toInt() in listOf(2, 5) && message.callByName("isRecalled") != true
 
     override fun install(scope: FeatureScope) {
+        work.install(scope)
         prompts.install(scope)
         val methods = resolver.methods(
             hostClassLoader, VoiceQueries.MENU_FACTORY, VoiceQueries.FORWARD_CAPABILITY, VoiceQueries.FORWARD_ACTION, VoiceQueries.THREAD_FORWARD_ACTION,
@@ -123,21 +128,23 @@ internal class VoiceForward(
         methods.forEach { it.isAccessible = true }
         val factory = methods[0]
         val capability = methods[1]
+        // A menu already on screen belongs to the installation that decorated it.
+        val menuMessage = AtomicReference<WeakReference<Any>?>()
         val messageType = MESSAGE.toClass(hostClassLoader)
         val contentType = CONTENT.toClass(hostClassLoader)
-        active.set(true)
-        scope.own(AutoCloseable { active.set(false) })
         scope.hooks.install(factory, HookSpec(id = "Menu", requiredCapabilities = setOf(HookCapability.ARGUMENT_REWRITE), before = { call ->
             val message = call.argument(2) ?: return@HookSpec
             val content = call.argument(3) ?: return@HookSpec
             val delegate = call.argument(4) ?: return@HookSpec
-            if (!VoiceSnapshot.supports(content) || !eligible(message)) return@HookSpec
+            if (!work.active || !VoiceSnapshot.supports(content)) return@HookSpec
+            menuMessage.set(WeakReference(message))
+            if (!eligible(message)) return@HookSpec
             call.setArgument(4, Proxy.newProxyInstance(hostClassLoader, arrayOf(capability.declaringClass)) { proxy, method, values ->
                 when {
                     method.name == "equals" -> proxy === values?.firstOrNull()
                     method.name == "hashCode" -> System.identityHashCode(proxy)
                     method.name == "toString" -> "NukeVoiceMenuCapability"
-                    method.name == capability.name && method.parameterCount == 0 && active.get() -> eligible(message)
+                    method.name == capability.name && method.parameterCount == 0 && work.active -> eligible(message)
                     else -> try { method.invoke(delegate, *(values ?: emptyArray())) } catch (error: java.lang.reflect.InvocationTargetException) { throw error.targetException }
                 }
             })
@@ -148,11 +155,13 @@ internal class VoiceForward(
                 val content = fieldOf(handler, contentType) ?: return@HookSpec
                 if (!VoiceSnapshot.supports(content)) return@HookSpec
                 // The host's own forward needs a share package, which a voice has none of; sending goes through the content SDK.
+                val message = fieldOf(handler, messageType) ?: return@HookSpec
+                val bound = menuMessage.get() ?: return@HookSpec
+                if (!work.active || bound.get() !== message || !menuMessage.compareAndSet(bound, null)) return@HookSpec
                 call.returnEarly(null)
-                val message = fieldOf(handler, messageType)
                 try {
-                    check(active.get() && message != null && eligible(message)) { "Voice message cannot be forwarded" }
-                    begin(VoiceSnapshot.capture(content, codec))
+                    check(work.active && eligible(message)) { "Voice message cannot be forwarded" }
+                    begin(account(), VoiceSnapshot.capture(content, codec))
                 } catch (failure: IllegalStateException) {
                     fail(failure)
                 } catch (failure: IllegalArgumentException) {
@@ -168,36 +177,34 @@ internal class VoiceForward(
 
     private class Recipient(val name: String, val uid: String?, val conversationId: String?)
 
-    private fun begin(snapshot: VoiceSnapshot) {
-        if (!state.compareAndSet(0, 1)) return prompts.toast(R.string.host_notice_voice_busy)
+    private fun begin(owner: Long, snapshot: VoiceSnapshot) {
+        val ticket = Any()
+        if (!pending.compareAndSet(null, ticket)) return prompts.toast(R.string.host_notice_voice_busy)
         runner.run(0) {
             try {
-                val owner = account()
+                check(work.active && account() == owner) { "Account changed" }
                 val list = contacts.load()
                 val recipients = list.friends.map { Recipient(it.name, it.uid, null) } + list.groups.map { Recipient("👥 ${it.name}", null, it.conversationId) }
+                if (!work.active) return@run
                 if (recipients.isEmpty()) {
-                    state.set(0)
+                    pending.compareAndSet(ticket, null)
                     return@run prompts.toast(R.string.host_notice_voice_none)
                 }
                 prompts.chooseMany(
                     R.string.host_voice_forward_title, recipients.map { it.name }, LIMIT, R.string.host_voice_forward_confirm, android.R.string.cancel,
-                    R.string.host_voice_forward_limit, onUnavailable = { state.set(0) },
+                    R.string.host_voice_forward_limit, onUnavailable = { pending.compareAndSet(ticket, null) },
                 ) { chosen ->
-                    if (state.compareAndSet(1, 2)) runner.run(0) { send(owner, snapshot, chosen.sorted().map(recipients::get)) }
+                    if (work.active && pending.compareAndSet(ticket, sending)) runner.run(0) {
+                        work.enter()?.use { send(owner, snapshot, chosen.sorted().map(recipients::get)) }
+                    }
                 }
-                cancelGuard()
+                guardTimer.run(GUARD_MILLIS) { pending.compareAndSet(ticket, null) }
             } catch (failure: Exception) {
-                state.set(0)
+                pending.compareAndSet(ticket, null)
                 if (failure is IllegalStateException || failure is java.io.IOException || failure is io.github.nuke.oss.app.shared.settings.HostContactsUnavailable) fail(failure)
                 else throw failure
             }
         }
-    }
-
-    // The list has no cancel callback, so a list nobody confirmed frees the guard after a while; a run that is already
-    // sending keeps it until it ends.
-    private fun cancelGuard() {
-        guardTimer.run(GUARD_MILLIS) { state.compareAndSet(1, 0) }
     }
 
     private fun send(owner: Long, snapshot: VoiceSnapshot, recipients: List<Recipient>) {
@@ -205,11 +212,16 @@ internal class VoiceForward(
         var done = 0
         try {
             for (recipient in recipients) {
-                check(active.get()) { "Voice forwarding was stopped" }
+                check(work.active) { "Voice forwarding was stopped" }
                 check(account() == owner) { "Account changed" }
                 val content = snapshot.freshContent()
-                val result = if (recipient.uid != null) sender.send(recipient.uid, content, TIMEOUT_MILLIS)
-                    else sender.sendToConversation(checkNotNull(recipient.conversationId), content, TIMEOUT_MILLIS)
+                val current = contacts.load()
+                val present = if (recipient.uid != null) current.friends.any { it.uid == recipient.uid }
+                    else current.groups.any { it.conversationId == recipient.conversationId }
+                check(present && account() == owner && work.active) { "Recipient or account changed" }
+                val allowed = { account() == owner && work.active }
+                val result = if (recipient.uid != null) sender.sendChecked(recipient.uid, content, TIMEOUT_MILLIS, allowed)
+                    else sender.sendToConversationChecked(checkNotNull(recipient.conversationId), content, TIMEOUT_MILLIS, allowed)
                 when (result) {
                     is SendResult.Sent -> done++
                     is SendResult.Failed -> return stopped(done, recipients.size, result.detail)
@@ -218,10 +230,12 @@ internal class VoiceForward(
             }
             logger.log("feature=$ID forwarded count=$done")
             prompts.toast(R.string.host_notice_voice_done, done)
+        } catch (failure: io.github.nuke.oss.app.shared.settings.HostContactsUnavailable) {
+            stopped(done, recipients.size, "Contacts unavailable")
         } catch (failure: IllegalStateException) {
             stopped(done, recipients.size, failure.message ?: failure.javaClass.simpleName)
         } finally {
-            state.set(0)
+            pending.compareAndSet(sending, null)
         }
     }
 

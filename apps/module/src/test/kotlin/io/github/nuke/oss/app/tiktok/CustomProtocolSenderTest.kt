@@ -13,6 +13,8 @@ import io.github.nuke.oss.app.tiktok.protocol.ProtocolErrorCode
 import io.github.nuke.oss.app.tiktok.protocol.ProtocolResult
 import io.github.nuke.oss.core.Logger
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.async
+import kotlinx.coroutines.CoroutineStart
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -36,6 +38,38 @@ class CustomProtocolSenderTest : HookHarness() {
     }
 
     private fun sender() = CustomProtocolSender({ transport }, { if (account > 0) account else error("Not logged in") }, Logger {})
+
+    @Test fun `closing rejects another submission while the old reply drains exactly once`() = runBlocking {
+        lateinit var complete: (ProtocolResult<PacketResponse>) -> Unit
+        val tool = CustomProtocolSender({
+            PacketTransport { request, answer ->
+                sent += request
+                complete = answer
+                PacketCall {}
+            }
+        }, { 42L }, Logger {})
+        enable(tool)
+        val first = async(start = CoroutineStart.UNDISPATCHED) { tool.send(42, 1, 1, byteArrayOf()) }
+        assertTrue(tool.work.busy())
+        assertThrows(IllegalStateException::class.java) { runBlocking { tool.send(42, 1, 1, byteArrayOf()) } }
+        disable(tool)
+        assertFalse(tool.running())
+        assertThrows(IllegalStateException::class.java) { runBlocking { tool.send(42, 1, 1, byteArrayOf()) } }
+        complete(answer(sent.single()))
+        complete(ProtocolResult.Err(ProtocolError(ProtocolErrorCode.TIMEOUT, "late")))
+        assertTrue(first.await() is ConsoleReply.Response)
+        assertEquals(1, sent.size)
+        assertTrue(tool.work.await(200))
+    }
+
+    @Test fun `closing during transport preparation cancels dispatch`() = runBlocking {
+        lateinit var tool: CustomProtocolSender
+        tool = CustomProtocolSender({ disable(tool); transport }, { 42L }, Logger {})
+        enable(tool)
+        assertTrue(tool.send(42, 1, 1, byteArrayOf()) is ConsoleReply.Failed)
+        assertTrue(sent.isEmpty())
+        assertTrue(tool.work.await(200))
+    }
 
     @Test fun `nothing is sent before send and nothing while the tool is off`() = runBlocking {
         val tool = sender()

@@ -83,6 +83,23 @@ class ShareFriendGroupsTest : HookHarness() {
         { friendFailure?.let { throw it }; friends }, { im }, { account }, prefixes, prompts, inlineMain, Logger {}, avatarDirectory, runner,
     )
 
+    @Test fun `a picker belongs to its opening account and the final dispatch rechecks the edition`() {
+        val feature = feature()
+        enable(feature)
+        open()
+        account++
+        prefixes.attached.single().onTap(0)
+        assertTrue(service.calls.isEmpty())
+        val host = HostGroupShare(loader, send, { im }, TaskScheduler { _, task ->
+            disable(feature)
+            task()
+            AutoCloseable {}
+        })
+        val result = host.share(SharePackage(), listOf(ann), setOf("1"), 100) { feature.work.active }
+        assertFalse(result.dispatched)
+        assertTrue(service.calls.isEmpty())
+    }
+
     @Test fun `a group shows its custom picture or its first friend and a bad picture line is refused`() {
         val name = "0123abcd-0000-4000-8000-0123456789ab.png"
         java.io.File(avatarDirectory, name).writeBytes(byteArrayOf(7, 8))

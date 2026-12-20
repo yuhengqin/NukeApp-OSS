@@ -404,7 +404,7 @@
     <string name="host_feature_timed_close_description">一段时间不操作后关闭抖音。</string>
     <string name="host_option_timed_close_minutes">时间（分钟）</string>
     <string name="host_option_timed_close_scheme">方案</string>
-    <string name="host_option_timed_close_scheme_description">模块方案在这段时间内没有任何操作时关闭抖音；抖音方案启动抖音自带的定时关闭。</string>
+    <string name="host_option_timed_close_scheme_description">模块方案从保存时重新计算空闲时间。切换方案或更改抖音方案需重启，已交给抖音的倒计时可能仍在继续。</string>
     <string name="host_choice_timed_close_module">模块方案</string>
     <string name="host_choice_timed_close_host">抖音方案</string>
     <string name="host_notice_long_video">请注意，本条视频长达 %1$s！</string>
@@ -947,4 +947,11 @@
     <string name="host_copy_music_url">复制音乐直链</string>
     <string name="host_copy_media_stale">作品或链接已变化，请重新打开分享面板。</string>
     <string name="host_copy_media_failed">复制失败，请重试。</string>
+    <string name="host_feature_pet_waiting">请打开一次小火人页面，等待下一轮检查。</string>
+    <string name="host_feature_listen_failed">监听失败，请打开 MCP 服务设置检查端口。</string>
+    <string name="host_feature_stop_timeout">旧任务未能及时退出，新任务尚未启动。请稍后重新切换开关。</string>
+    <string name="host_feature_timer_updated">已按新时长重新计时</string>
+    <string name="host_feature_timer_pending">重启后生效，抖音已启动的倒计时可能仍在继续。</string>
+    <string name="host_feature_schedule_updated">已更新计划，等待下次执行</string>
+    <string name="host_feature_groups_updated">重新打开分享面板后使用新分组</string>
 </resources>

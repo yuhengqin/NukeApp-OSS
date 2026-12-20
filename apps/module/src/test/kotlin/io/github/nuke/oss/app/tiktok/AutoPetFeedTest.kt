@@ -76,6 +76,59 @@ class AutoPetFeedTest : HookHarness() {
         return engine.tick(plan, allowed, { executor.inspect(it, 42, plan.policy) }, { uid, cycle, before -> executor.feed(uid, 42, cycle, plan.policy, before) })
     }
 
+    @Test fun `reconfiguration schedules the next interval and a missing bridge is visible until a successful read`() {
+        val feature = feature(AutoPetFeed.FRIENDS to listOf("7"), AutoPetFeed.INTERVAL_MINUTES to 5)
+        feature.reschedule()
+        enable(feature)
+        assertEquals(300_000L, feature.round())
+        assertTrue(pets.sent.isEmpty())
+        now += 300_000
+        pets.read = { throw io.github.nuke.oss.app.tiktok.feature.chat.claims.NetworkNotReady() }
+        feature.round()
+        assertEquals(io.github.nuke.oss.app.shared.settings.FeatureHold.WAITING_NETWORK, feature.work.hold)
+        now += 300_000
+        pets.read = { response(action(EXPIRED_START, EXPIRED_END)) }
+        feature.round()
+        assertEquals(1, pets.sent.size)
+        assertNull(feature.work.hold)
+    }
+
+    @Test fun `a removed friend and a new quote over the limit stop a paid dispatch`() {
+        val feature = feature(AutoPetFeed.FRIENDS to listOf("7"), AutoPetFeed.FOOD_ID to "12",
+            AutoPetFeed.ALLOW_PAID to true, AutoPetFeed.MAX_PRICE to 50)
+        enable(feature)
+        var reads = 0
+        pets.read = {
+            val price = if (++reads == 1) 50 else 51
+            response(action(EXPIRED_START, EXPIRED_END), foods = """[{"food_id":12,"is_free":false,"price":$price}]""")
+        }
+        feature.round()
+        assertEquals(2, reads)
+        assertTrue(pets.sent.isEmpty())
+        now += 900_000
+        pets.read = {
+            if (++reads == 4) friend = false
+            response(action(EXPIRED_START, EXPIRED_END))
+        }
+        feature.round()
+        assertEquals(4, reads)
+        assertTrue(pets.sent.isEmpty())
+    }
+
+    @Test fun `tightening paid permission while the price is being checked blocks the old submission`() {
+        val feature = feature(AutoPetFeed.FRIENDS to listOf("7"), AutoPetFeed.FOOD_ID to "12",
+            AutoPetFeed.ALLOW_PAID to true, AutoPetFeed.MAX_PRICE to 50)
+        enable(feature)
+        var reads = 0
+        pets.read = {
+            if (++reads == 2) disable(feature)
+            response(action(EXPIRED_START, EXPIRED_END), foods = """[{"food_id":12,"is_free":false,"price":50}]""")
+        }
+        feature.round()
+        assertEquals(2, reads)
+        assertTrue(pets.sent.isEmpty())
+    }
+
     @Test fun `a pet whose food ran out gets one free food, saved before it is sent`() {
         val engine = engine()
         assertEquals(listOf(PetFeedStatus.CONFIRMED), tick(engine).map { it.status })
@@ -216,12 +269,14 @@ class AutoPetFeedTest : HookHarness() {
         directory.deleteRecursively()
     }
 
+    private var now = NOW
+    private var friend = true
     private var account: Long? = 42L
 
     private fun feature(vararg saved: Pair<String, Any>, directory: java.io.File = Files.createTempDirectory("pet").toFile().apply { deleteOnExit() }) = AutoPetFeed(
         resolver(ContactQueries.SINGLE_CONVERSATION_ID to listOf(method(Chats::class.java, "conversationId", String::class.java))),
         loader, values(AutoPetFeed.ID, AutoPetFeed.OPTIONS, *saved), Logger {}, directory,
-        { account ?: throw IllegalStateException("The IM SDK is not logged in") }, { _, _ -> pets }, { NOW }, { AutoCloseable {} },
+        { account ?: throw IllegalStateException("The IM SDK is not logged in") }, { _, _ -> pets }, { now }, { AutoCloseable {} }, { friend },
     )
 
     @Test fun `a round feeds the chosen friends once per interval`() {

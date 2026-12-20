@@ -406,7 +406,7 @@
     <string name="host_feature_timed_close_description">Closes Douyin after a stretch without use.</string>
     <string name="host_option_timed_close_minutes">Time (minutes)</string>
     <string name="host_option_timed_close_scheme">Scheme</string>
-    <string name="host_option_timed_close_scheme_description">The module scheme closes Douyin when it is not touched for this long; Douyin\'s scheme starts its own sleep timer.</string>
+    <string name="host_option_timed_close_scheme_description">The module restarts its idle timer when you save. Switching schemes or changing the Douyin timer requires a restart. A timer already started by Douyin may still run.</string>
     <string name="host_choice_timed_close_module">Module</string>
     <string name="host_choice_timed_close_host">Douyin</string>
     <string name="host_notice_long_video">Heads up: this video is %1$s long.</string>
@@ -949,4 +949,11 @@
     <string name="host_copy_music_url">Copy music URL</string>
     <string name="host_copy_media_stale">The post or link changed. Reopen the share panel.</string>
     <string name="host_copy_media_failed">Could not copy. Try again.</string>
+    <string name="host_feature_pet_waiting">Open the pet page and wait for the next check.</string>
+    <string name="host_feature_listen_failed">Could not listen. Check the port in MCP server settings.</string>
+    <string name="host_feature_stop_timeout">The previous task has not stopped yet. No new task started. Try toggling again later.</string>
+    <string name="host_feature_timer_updated">Idle timer restarted with the new duration</string>
+    <string name="host_feature_timer_pending">Applies after restart. A timer already started by Douyin may still run.</string>
+    <string name="host_feature_schedule_updated">Schedule updated. Waiting for the next run.</string>
+    <string name="host_feature_groups_updated">Reopen the share panel to use the new groups.</string>
 </resources>

@@ -16,6 +16,12 @@ import java.lang.reflect.Method
 import java.lang.reflect.Proxy
 import java.util.concurrent.atomic.AtomicReference
 
+// Keep the final check next to dispatch even when resolving the host and building the proxy takes time.
+internal fun PacketTransport.guarded(allowed: () -> Boolean) = PacketTransport { request, callback ->
+    check(allowed()) { "Request expired" }
+    if (this is PacketHost) dispatchChecked(request, callback, allowed) else dispatch(request, callback)
+}
+
 // Sends one raw request through the Douyin IM SDK by subclassing its native request handler per request.
 // Nothing hooks host traffic and nothing is reused between requests. Host shapes are resolved lazily at the
 // first dispatch from unique Dex queries; no Douyin version has been verified against them on a device.
@@ -44,7 +50,10 @@ internal class PacketHost(
         override fun findClass(name: String): Class<*> = PacketHost::class.java.classLoader!!.loadClass(name)
     }
 
-    override fun dispatch(request: PacketRequest, callback: (ProtocolResult<PacketResponse>) -> Unit): PacketCall {
+    override fun dispatch(request: PacketRequest, callback: (ProtocolResult<PacketResponse>) -> Unit): PacketCall =
+        dispatchChecked(request, callback) { true }
+
+    fun dispatchChecked(request: PacketRequest, callback: (ProtocolResult<PacketResponse>) -> Unit, allowed: () -> Boolean): PacketCall {
         val client = requireLoggedInClient()
         val found = try {
             members
@@ -81,6 +90,7 @@ internal class PacketHost(
                 .build()
         }
         try {
+            check(allowed()) { "Request expired" }
             found.dispatch.invoke(handler, endpoint.inboxType, body, emptyArray<Any>())
         } catch (error: Exception) {
             delivery.set(null)

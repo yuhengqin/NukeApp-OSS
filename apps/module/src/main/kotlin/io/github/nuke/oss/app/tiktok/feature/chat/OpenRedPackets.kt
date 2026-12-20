@@ -14,7 +14,11 @@ import io.github.nuke.oss.app.shared.settings.ChoiceOption
 import io.github.nuke.oss.app.shared.settings.ConversationsOption
 import io.github.nuke.oss.app.shared.settings.LinesOption
 import io.github.nuke.oss.app.shared.settings.NumberOption
+import io.github.nuke.oss.app.shared.settings.FeatureMemory
+import io.github.nuke.oss.app.tiktok.sdk.chat.ImAccount
 import io.github.nuke.oss.app.shared.settings.OptionValues
+import io.github.nuke.oss.app.tiktok.TaskFeature
+import io.github.nuke.oss.app.tiktok.TaskWork
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeatureServices
 import io.github.nuke.oss.app.tiktok.query.ChatQueries
@@ -22,7 +26,6 @@ import io.github.nuke.oss.core.Logger
 import io.github.nuke.oss.hook.api.CallOutcome
 import io.github.nuke.oss.hook.api.HookSpec
 import io.github.nuke.oss.runtime.FeatureScope
-import io.github.nuke.oss.runtime.RuntimeFeature
 
 // Runs a task after a delay somewhere other than the Hook callback's thread.
 internal fun interface BackgroundRunner {
@@ -50,8 +53,11 @@ internal class OpenRedPackets(
     private val hostClassLoader: ClassLoader,
     options: OptionValues,
     private val logger: Logger,
-    private val runner: BackgroundRunner = threadRunner,
-) : RuntimeFeature, UsesDexQueries {
+    runner: BackgroundRunner? = null,
+    private val account: () -> Long,
+    private val memory: FeatureMemory,
+) : TaskFeature, UsesDexQueries {
+    override val work = TaskWork()
     override val id = ID
     override val dexQueries = listOf(ChatQueries.INCOMING_MESSAGE, ChatQueries.RED_PACKET_API)
     private val delayMillis = options.number(DELAY_MS)
@@ -63,9 +69,10 @@ internal class OpenRedPackets(
     private val content = NamedField("content")
     private val conversationId = NamedCall("getConversationId")
     private val messageId = NamedCall("getMsgId")
-    @Volatile private var active = false
+    private val runner = runner ?: work.background
 
     override fun install(scope: FeatureScope) {
+        work.install(scope)
         val (handler, apiAnchor) = resolver.methods(hostClassLoader, ChatQueries.INCOMING_MESSAGE, ChatQueries.RED_PACKET_API)
         check(handler.parameterCount >= 3) { "${handler.declaringClass.name}.${handler.name} does not take the raw message third" }
         val entry = apiAnchor.declaringClass.resolve().optional(silent = true).method {
@@ -83,14 +90,15 @@ internal class OpenRedPackets(
         handler.isAccessible = true
         // An empty whitelist opens nothing; say so, since that is rarely what a switched-on feature is for.
         if (whitelistMode && whitelist.isEmpty()) logger.log("feature=$ID whitelist_empty no chat is allowed, nothing will be opened")
-        active = true
-        scope.own(AutoCloseable { active = false })
         scope.hooks.install(handler, HookSpec(id = "OpenRedPackets", after = { call ->
             val message = (call.outcome as? CallOutcome.Returned)?.value
             val raw = call.argument(2)
             if (message != null && raw != null) consider(raw, message) { orderNo, msgId ->
+                val owner = owner() ?: return@consider
                 runner.run(delayMillis) {
-                    if (active) claim(entry, open, orderNo, msgId)
+                    work.enter()?.use {
+                        if (owner() == owner) claim(entry, open, owner, orderNo, msgId)
+                    }
                 }
             }
         }))
@@ -111,11 +119,24 @@ internal class OpenRedPackets(
 
     private fun allowed(chat: String): Boolean = if (whitelistMode) chat in whitelist else chat !in blacklist
 
-    private fun claim(entry: java.lang.reflect.Method, open: java.lang.reflect.Method, orderNo: String, msgId: Long) {
+    private fun owner(): Long? = try { account().takeIf { it > 0 } } catch (_: IllegalStateException) { null }
+
+    private fun claim(entry: java.lang.reflect.Method, open: java.lang.reflect.Method, owner: Long, orderNo: String, msgId: Long) {
         try {
             val api = entry.invoke(null)
+            if (owner() != owner || !work.active) return
+            // subscribe has no reliable receipt. Never reopen the same order after a reload.
+            val digest = java.security.MessageDigest.getInstance("SHA-256").digest("$owner:$orderNo".toByteArray())
+            val key = digest.joinToString("") { "%02x".format(it) }
+            synchronized(memory) {
+                if (memory.read(ID, key) != null || !work.active) return
+                memory.write(ID, key, "1")
+                if (memory.read(ID, key) != "1") return logger.log("feature=$ID guard_failed")
+            }
+            if (owner() != owner || !work.active) return
             val request = open.invoke(api, orderNo, "0", msgId, 0, 0, CLIENT_VERSION)
-            request.asResolver().firstMethod { name = "subscribe"; emptyParameters(); superclass(interfaces = true) }.invoke()
+            val subscribe = request.asResolver().firstMethod { name = "subscribe"; emptyParameters(); superclass(interfaces = true) }
+            if (owner() == owner && work.active) subscribe.invoke()
         } catch (error: ReflectiveOperationException) {
             // The log names the failure and nothing about the chat, the sender or the packet.
             logger.log("feature=$ID open_failed ${(error.cause ?: error).javaClass.simpleName}")
@@ -144,7 +165,7 @@ internal class OpenRedPackets(
         )
 
         override fun create(services: TikTokFeatureServices) = with(services) {
-            listOf(OpenRedPackets(resolver, hostClassLoader, options(ID, OPTIONS), logger))
+            listOf(OpenRedPackets(resolver, hostClassLoader, options(ID, OPTIONS), logger, account = ImAccount(hostClassLoader)::id, memory = memory))
         }
     }
 }

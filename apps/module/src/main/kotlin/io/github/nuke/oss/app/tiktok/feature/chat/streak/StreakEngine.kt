@@ -57,9 +57,12 @@ internal class StreakEngine(private val account: String, private val store: Stre
     fun snapshot(): StreakState = state
 
     // Records a plan the journal has not run yet; its day starts counting from now.
-    @Synchronized fun adopt(plan: StreakPlan, now: Long) {
+    @Synchronized fun adopt(plan: StreakPlan, now: Long, rescheduledAt: Long? = null) {
         plan.validate()
-        if (state.revision != plan.revision) persist(state.copy(revision = plan.revision, savedAt = now, daily = null))
+        val start = rescheduledAt?.plus(1) ?: now
+        if (state.revision != plan.revision || rescheduledAt != null && state.savedAt < start) {
+            persist(state.copy(revision = plan.revision, savedAt = start, daily = null))
+        }
     }
 
     @Synchronized fun nextWakeAt(plan: StreakPlan, now: Long): Long {

@@ -82,6 +82,7 @@ class HostSettingsActivity : ComponentActivity() {
             finish()
             return
         }
+        lifecycleScope.launch { session.updates.collect { settings.refresh() } }
         enableEdgeToEdge()
         setContent {
             var query by rememberSaveable { mutableStateOf("") }

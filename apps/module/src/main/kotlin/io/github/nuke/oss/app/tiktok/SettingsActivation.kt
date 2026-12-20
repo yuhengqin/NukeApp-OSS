@@ -19,6 +19,7 @@ import io.github.nuke.oss.app.tiktok.feature.chat.pet.AutoPetFeed
 import io.github.nuke.oss.app.tiktok.feature.chat.pet.PetFeedPlan
 import io.github.nuke.oss.app.tiktok.feature.chat.pet.PetFeedPolicy
 import io.github.nuke.oss.app.tiktok.feature.chat.streak.AutoStreak
+import io.github.nuke.oss.app.tiktok.feature.chat.streak.HitokotoClient
 import io.github.nuke.oss.app.tiktok.feature.chat.streak.StreakMode
 import io.github.nuke.oss.app.tiktok.feature.chat.streak.StreakPlan
 import io.github.nuke.oss.app.tiktok.feature.comment.BlockEmptyCommentInput
@@ -46,6 +47,14 @@ internal fun activationPolicy(id: String, processes: Set<HostProcess>): Activati
     HostProcess.ALL -> ActivationPolicy(ActivationTiming.FORCE_STOP)
     HostProcess.MAIN_AND_MINI_APP -> ActivationPolicy(ActivationTiming.NEW_PROCESS)
     HostProcess.MAIN_ONLY -> when (id) {
+        "TimedClose" -> ActivationPolicy(REFRESH, mapOf("scheme" to RESTART)) { enabled, running, saved ->
+            when {
+                running?.choice("scheme") == "host" -> null
+                !enabled -> ActivationTarget(false, running)
+                saved.choice("scheme") == "host" -> null
+                else -> ActivationTarget(true, saved)
+            }
+        }
         KeepAutoPlayOn.ID -> ActivationPolicy(
             NEXT_EVENT, mapOf("scheme" to RESTART, "button" to REFRESH, "button-style" to REFRESH),
         ) { enabled, running, saved ->
@@ -102,6 +111,7 @@ internal fun FeatureChange.onlyPresets(): Boolean {
                 "template", "time-pattern" -> !values.toggle("line")
                 else -> false
             }
+            "CheckSentComments" -> key == "delay-seconds" && !values.toggle("auto-check")
             "ControlOpacity" -> key == "caption" && !values.toggle("separate-caption")
             else -> false
         }
@@ -109,6 +119,10 @@ internal fun FeatureChange.onlyPresets(): Boolean {
 }
 
 private fun mainTiming(id: String): ActivationTiming = when (id) {
+    "CustomProtocolSender", "McpServer", AutoStreak.ID, "OpenRedPackets", "CheckSentComments",
+    "ReplaceCommentVoice", "CustomDiceResult", "DownloadOriginalImages", "VoiceForward",
+    AutoPetFeed.ID, AutoSparkClaim.ID -> ActivationTiming.HANDOFF
+    ShareFriendGroups.ID -> ActivationTiming.REBIND
     "SettingsVideoEntry", "SettingsSidebarEntry", "SettingsProfileEntry", "HideStatusBar", "ProgressTime",
     "TransparentNavigationBar", "CleanMode", "ControlOpacity", "MessageTabMenu", "CommentPanelLook" -> REFRESH
     "SkipChapterAds", "LongPressSpeed", "PauseOnCommentOpen" -> NEXT_EVENT
@@ -174,9 +188,11 @@ internal fun validateSettings(id: String, values: OptionValues) {
             parseShareAvatars(values.lines(ShareFriendGroups.AVATARS), groups)
         }
         AutoStreak.ID -> with(AutoStreak) {
+            val url = values.text(HITOKOTO_URL)
+            require(url.isEmpty() || HitokotoClient.isValidUrl(url))
             StreakPlan(
                 values.friends(FRIENDS).map { requireNotNull(StreakPlan.canonical(it)) }.toSet(),
-                StreakMode.valueOf(values.choice(MODE).uppercase()), values.text(TEXT), values.text(HITOKOTO_URL),
+                StreakMode.valueOf(values.choice(MODE).uppercase()), values.text(TEXT), url,
                 values.number(HOUR).toInt(), values.number(MINUTE).toInt(), ZoneId.systemDefault().id,
             ).validate()
         }
