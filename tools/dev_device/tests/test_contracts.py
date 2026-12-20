@@ -185,6 +185,45 @@ class SnapshotContracts(unittest.TestCase):
             with self.assertRaises(RuntimeError): snapshot._recover('same', journal, manifest)
         self.assertTrue(journal.exists()); remove.assert_not_called()
 
+    def test_staging_errors_leave_original_directory_untouched(self):
+        directory = Path(self.temp.name)
+        before = {'.': {'kind': 'dir'}, 'original': {'kind': 'file'}}
+        manifest = {'archiveSha256': 'digest', 'entries': {'.': {'kind': 'dir'}, 'new': {'kind': 'file'}},
+                    'originalApk': {'sha256': 'original'}}
+        for reason in ('No space left on device', 'Invalid archive data'):
+            with self.subTest(reason=reason), patch('nuke_dev.snapshot.read_backup', return_value=manifest), \
+                    patch('nuke_dev.apk.installed_hash', return_value='original'), patch('nuke_dev.snapshot._ensure_stopped'), \
+                    patch('nuke_dev.snapshot._remote_entries', side_effect=[before, before, {}, before]), \
+                    patch('nuke_dev.snapshot.subprocess.run'), patch('nuke_dev.snapshot.adb_su', side_effect=[None,
+                        subprocess.CalledProcessError(1, 'tar', stderr=reason)]) as root, \
+                    patch('nuke_dev.snapshot._remove_transaction') as remove:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    snapshot.restore('same', directory)
+                self.assertFalse(any('mv ' in call.args[1] for call in root.call_args_list))
+                self.assertFalse((directory / 'restore.json').exists())
+                remove.assert_called_once()
+
+    def test_disconnect_retains_journal_until_same_device_recovery(self):
+        directory = Path(self.temp.name)
+        journal = directory / 'restore.json'
+        before = {'.': {'kind': 'dir'}, 'original': {'kind': 'file'}}
+        manifest = {'archiveSha256': 'digest', 'entries': {'.': {'kind': 'dir'}, 'new': {'kind': 'file'}},
+                    'originalApk': {'sha256': 'original'}}
+        offline = subprocess.CalledProcessError(1, 'adb', stderr='device offline')
+        with patch('nuke_dev.snapshot.read_backup', return_value=manifest), \
+                patch('nuke_dev.apk.installed_hash', return_value='original'), patch('nuke_dev.snapshot._ensure_stopped'), \
+                patch('nuke_dev.snapshot._remote_entries', side_effect=[before, offline]), \
+                patch('nuke_dev.snapshot.adb_su', side_effect=offline):
+            with self.assertRaisesRegex(RuntimeError, 'Restore interrupted'):
+                snapshot.restore('same', directory)
+        self.assertTrue(journal.exists())
+        with self.assertRaisesRegex(RuntimeError, 'does not belong'):
+            snapshot._recover('different', journal, manifest)
+        with patch('nuke_dev.snapshot._remote_entries', side_effect=[before, {}, before]), \
+                patch('nuke_dev.snapshot._remove_transaction') as remove:
+            self.assertFalse(snapshot._recover('same', journal, manifest))
+        self.assertFalse(journal.exists()); remove.assert_called_once()
+
     @patch('nuke_dev.snapshot.adb_su')
     def test_recursive_inventory_handles_whitespace(self, adb):
         # Build the NUL records explicitly so octal escapes cannot consume the first digit of a UID.
