@@ -128,6 +128,11 @@ android {
         buildConfigField("String[]", "NATIVE_ABIS", nativeAbis.joinToString(prefix = "{", postfix = "}") { "\"$it\"" })
     }
     buildFeatures { buildConfig = true; compose = true }
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+        }
+    }
     // Module resources run inside host processes, whose own IDs use package 0x7f; a separate package ID keeps a module
     // ID from ever resolving to a host resource if the two tables meet.
     androidResources {
@@ -201,6 +206,7 @@ dependencies {
     implementation(libs.markdown.renderer.m3)
     implementation(libs.markdown.renderer.code)
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
     testImplementation(testFixtures(project(":core:runtime")))
 }
 
@@ -219,4 +225,6 @@ tasks.withType<Test>().configureEach {
     // ScriptApiContractTest compares the sessions' modules with the SDK's declarations.
     inputs.file(rootProject.file("sdk/script-sdk/types/index.d.ts"))
     systemProperty("java.library.path", rootProject.file("build/rust/target/debug"))
+    // Needed by Robolectric sandboxes on JDK 21 for newer Android SDK levels.
+    jvmArgs("--add-opens=java.base/jdk.internal.access=ALL-UNNAMED")
 }

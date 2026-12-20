@@ -3,6 +3,7 @@ agp = "9.1.1"
 kotlin = "2.4.21"
 ksp = "2.3.14"
 junit = "4.13.2"
+robolectric = "4.18.1"
 xposed = "82"
 libxposed = "102.0.0"
 compose-bom = "2026.09.00"
@@ -30,6 +31,7 @@ ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 
 [libraries]
 junit = { module = "junit:junit", version.ref = "junit" }
+robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 ksp-api = { module = "com.google.devtools.ksp:symbol-processing-api", version.ref = "ksp" }
 xposed-api = { module = "de.robv.android.xposed:api", version.ref = "xposed" }
 libxposed-api = { module = "io.github.libxposed:api", version.ref = "libxposed" }
