@@ -25,6 +25,7 @@ import com.highcapable.kavaref.KavaRef.Companion.resolve
 import com.highcapable.kavaref.extension.toClass
 import io.github.nuke.oss.R
 import io.github.nuke.oss.app.shared.activity.onMainForCleanup
+import io.github.nuke.oss.app.shared.dex.withDexMaker
 import io.github.nuke.oss.app.shared.settings.HostContactsUnavailable
 import io.github.nuke.oss.app.tiktok.feature.sharing.FriendPrefixes
 import io.github.nuke.oss.app.tiktok.feature.sharing.PrefixGroup
@@ -33,6 +34,8 @@ import io.github.nuke.oss.app.tiktok.feature.sharing.ShareGroupBounds
 import io.github.nuke.oss.app.tiktok.feature.sharing.ShareGroupPrefixLayout
 import io.github.nuke.oss.app.tiktok.feature.sharing.ShareGroupTapTracker
 import io.github.nuke.oss.app.tiktok.sdk.ModuleStrings
+import io.github.nuke.oss.common.fixedWorkerPool
+import io.github.nuke.oss.common.releaseThreadFactory
 import io.github.nuke.oss.core.Logger
 import io.github.nuke.oss.hook.api.CallOutcome
 import io.github.nuke.oss.hook.api.HookCapability
@@ -46,7 +49,6 @@ import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
 import java.util.Collections
-import java.util.concurrent.Executors
 import java.util.concurrent.ExecutorService
 import java.util.WeakHashMap
 import kotlin.math.roundToInt
@@ -83,7 +85,7 @@ internal class AndroidFriendPrefixes(
         val viewMembers = View::class.resolve()
         val describe = viewMembers.firstMethod { name = "onInitializeAccessibilityNodeInfo"; parameters(AccessibilityNodeInfo::class) }.self
         val perform = viewMembers.firstMethod { name = "performAccessibilityAction"; parameters(Int::class, Bundle::class) }.self
-        val executor = Executors.newSingleThreadExecutor { task ->
+        val executor = fixedWorkerPool(1) { task ->
             scope.lifetime.track(Thread(task, "nuke-share-avatars").apply { isDaemon = true })
         }
         loader = executor
@@ -91,6 +93,7 @@ internal class AndroidFriendPrefixes(
         scope.own(AutoCloseable {
             active = false
             executor.shutdownNow()
+            executor.releaseThreadFactory()
             onMainForCleanup {
                 val all = synchronized(attached) { attached.values.toList().also { attached.clear() } }
                 all.forEach { it.remove() }
@@ -201,8 +204,10 @@ internal class AndroidFriendPrefixes(
                 override fun findClass(name: String): Class<*> = moduleLoader.loadClass(name)
             }
             check(cacheDirectory.isDirectory || cacheDirectory.mkdirs()) { "Cannot create the friend prefix code cache" }
-            decoration = ProxyBuilder.forClass(decorationType).parentClassLoader(bridge).dexCache(cacheDirectory)
-                .onlyMethods(overrides.toTypedArray()).buildProxyClass()
+            decoration = withDexMaker {
+                ProxyBuilder.forClass(decorationType).parentClassLoader(bridge).dexCache(cacheDirectory)
+                    .onlyMethods(overrides.toTypedArray()).buildProxyClass()
+            }
         }
 
         fun newDecoration(): Any = decoration.resolve().firstConstructor { emptyParameters() }.create()

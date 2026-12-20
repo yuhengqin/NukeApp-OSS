@@ -1,6 +1,6 @@
 # NukeApp-OSS 开发调试与热重载修复方案
 
-**核心实现已落地，审查基线为 `dev` 的 `633b895`。** 模块自动连播已通过热重载后的真机自然片尾验证。Debug 每轮新增的 DEX 占用已下降，旧 ClassLoader 仍会积累。Release 保持关闭自动热重载。真机验收记录见文末。
+**PJA110 连续热重载 10 次后，中间代加载器及其 DEX 已能自然回收。** 首代仍有外部强引用，ART 的 LinearAlloc 占用仍需跟踪。Release 保持关闭自动热重载。首次审查基线为 `dev` 的 `633b895`，自动连播、回收和恢复的真机验收记录见文末。
 
 本方案保留 Gradle 增量构建、Robolectric、[nuke-dev](../tools/dev_device/README.md) 和 libxposed102 热重载。先保证真机数据可恢复、业务验证结果可信，再缩短修改代码到取得反馈的时间。
 
@@ -195,7 +195,8 @@ nuke-dev report
 - [x] 正常业务已激活且适配完成后，连续热重载 10 次。每轮按实际配置比对预期与实际激活功能清单，记录进程 PID、代次、实际状态和可观察的新行为。
 - [ ] 按 B02 分类边界验证：立即恢复类（依赖 `ResumedActivity` 的前后台、透明度、弹窗与脚本 UI）在当轮当前页面验证；事件驱动类（自动连播、净屏、评论区）在对应播放、切换作品或重开面板事件后验证；构造触发类（右栏按钮等）在触发视图重建或新构造实例后验证（不得将复用视图未触发构造误判为已恢复）；有活跃下载任务时热重载在销毁旧代前被拒绝。缺少可观察行为证据的功能标为未验证，不计入通过。
 - [x] B02 自动连播专项。在新代收到新作品事件后观察普通视频自然片尾，核对模块调用、实际页码和作品变化，并做关闭对照。
-- [ ] 无重复 Hook、重复动作或未释放的旧任务。检查连续重载后的内存、线程存活状态和异常记录。已追踪的旧线程和回调未见残留，旧加载器及 DEX 回收仍未通过。
+- [x] 连续 10 轮核对 Hook 替换、设置页单次恢复、已追踪线程和旧代回调，未见重复动作或旧任务残留。第 2–10 代加载器和对应 DEX 自然回收。
+- [ ] 完全回收与长期内存稳定性。首代加载器仍被外部表持有，LinearAlloc 和总 PSS 仍需独立评估。
 - [x] 在连续重载中使用带定时器的受控脚本。每轮按代次确认旧代 watchdog、脚本执行线程和关闭线程均已退出，旧代回调不再触发，同一测试事件仅由新代处理一次。
 - [x] 验证初始化失败、配置不兼容、重载被拒绝（含 APK 已更新但 `versionName` 与旧代不一致时的降级报告）和冷启动恢复，确认工具不会误报成功。
 - [x] 原 APK 与配置（全递归路径）逐项核对 SHA-256，确认原功能恢复。无真实社交操作、无无关数据修改，本轮临时产物和授权均已清理。
@@ -261,6 +262,79 @@ nuke-dev report
 `verifyRelease` 通过。JVM/Android 单元测试 1,168 项通过，失败、错误、跳过均为 0，含 3 项 Robolectric、24 项播放事件测试。设备工具 19 项、拆包边界 6 项、脚本 SDK 9 项、Zygisk 安装器本地场景 8 项均通过。未变更的 Rust 检查复用了 Gradle 结果。两款应用的 Debug 和 R8 Release 签名及 APK 检查通过，模块三入口、框架桩隔离、Zygisk 载荷完整，Release 的 `autoHotReload=false`。本次真机仅验证 libxposed102，未切换 XP82、Zygisk 或运行改包目标。见 `verified.log`、`verifyRelease.log`、`tests.json`、`apk.json`、`debug.json` 和 `release.json`。
 
 本轮独立备份的原 APK（0.1.2，versionCode 6）与 5 个状态文件已恢复。原宿主启动前后均通过 APK 和递归目录核对，文件摘要、属主、权限与 SELinux 标签一致。原 33 项激活功能清单完全匹配，测试脚本和设备临时目录已清理，未留下 reverse 映射。见 `diff-initial.json` 和 `restore.jsonl`。
+
+### 2026-12-20 旧加载器引用链和 DEX 回收
+
+本轮从 `dev` 的 `90936c5` 开始。独立备份、构建、探针、脱敏路径及逐轮数据均在本机忽略目录 `artifacts/reload-roots/`。前两轮记录保留作对照。
+
+#### 真机版本与框架交接
+
+PJA110，Android 13（API 33，`T.13f1d55_1-22d2d`），抖音 40.7.0（400701），ART APEX 339990000。Zygisk 加载的是 [LSPosed 官方 v2.2.3](https://github.com/LSPosed/LSPosed/releases/tag/v2.2.3)（7982）。设备上的 `framework.dex`、`daemon.apk` 和 arm64 Zygisk 库与发行包三项 SHA-256 逐一相同。框架 DEX 为 `8841c7bf6ae4cc09d48774118ac91c59b909617b86f184171eb0327a7cf3b404`。见 `env.txt`、`release-hashes.txt` 和 `release-archive.sha256`。
+
+[LSPosed 的说明](https://github.com/LSPosed/LSPosed/blob/docs/NOTICE)确认 2.x 核心仓库未公开。公开的 [1.9.2 入口](https://github.com/LSPosed/LSPosed/blob/v1.9.2/core/src/main/java/org/lsposed/lspd/impl/LSPosedContext.java#L79-L117)用集合保存模块，无法解释 7982 的交接。以下结合 [libxposed 102.0.0 的回调契约](https://github.com/libxposed/api/blob/102.0.0/api/src/main/java/io/github/libxposed/api/XposedModuleInterface.java#L237-L299)、[句柄替换契约](https://github.com/libxposed/api/blob/102.0.0/api/src/main/java/io/github/libxposed/api/XposedInterface.java#L313-L328)和匹配的发行二进制。可用 `dexdump -d framework.dex` 按 `z0.d(Lx1;Lx0;)Ly0;` 方法内十六进制指令偏移复核成功路径。
+
+1. `x0.a` 暂持旧模块。框架在 `015a` 调用旧入口，接受后冻结旧代，`01a5` 读取 HookBridge 回调表，`01cd` 从 `z0.l` 按键和值移除旧注册。
+2. `02b6` 调用 `p1.b`，以系统加载器为父，通过 `BaseDexClassLoader` 的 ByteBuffer 数组构造新加载器。新 `z0` 在 `0363` 创建，`0381` 保存绑定到新代的旧 Hook 句柄。替换经 `a0.replaceHook → t0.d` 更新回调快照并清掉原句柄的回调引用。未复用项经 `a0.unhook → l.b` 移除。
+3. `03f2` 注册新入口，`03f7` 调用新代，`03fa` 清空 `x0.a`。成功路径在 `0543` 登记新代，随后旧 `z0.e()` 清空入口集合和附属表。堆中 `JNI_GLOBAL e1 → 框架加载器 → Class<z0>.l → z0.d / z0.e` 通向当前加载器和入口。未见这条表或 QuickJS 全局引用持有第 2–4 代。API 不承诺立即卸载，也不主动卸载原生库。
+
+#### 从根到具体旧代
+
+诊断组都保留整包 DEX，每组在独立进程交替覆盖安装 A/B 共 4 次。临时 `RootProbe.generation` 静态整数字段在堆中标识对应的加载器。先记录自然采样，再单独请求 3 次 GC 和终结、执行一次堆转储。表中“诊断后”取转储完成后的样本，包含转储自身引发的 GC。探针和主动 GC 只存在于诊断包。
+
+| 组别及证据文件前缀 | 初始 DEX (KiB) | 第 5 代自然采样 (KiB) | 诊断后 DEX (KiB) | 诊断后存活旧代 | 旧 APK 份数 |
+|---|---:|---:|---:|---|---:|
+| 最小 Java 入口 `java` | 46,084 | 182,188 | 91,452 | 1 | 0 |
+| Kotlin 入口跳过业务 `empty` | 46,116 | 91,516 | 91,516 | 1 | 0 |
+| 原完整业务 `full` | 46,116 | 227,716 | 227,716 | 1、2、3、4 | 4 |
+| 仅清理 dx `fixed` | 46,116 | 226,468 | 223,972 | 1 | 1 |
+| 再修正线程池 `pools` | 46,124 | 136,940 | 91,532 | 1 | 1 |
+
+本地解析器从 HPROF 的 GC 根正向搜索，保留首次进入各代的路径，补全实例到类、类到定义加载器的边。排除 `Reference.referent`，另查弱键身份、软引用和待终结对象。类表与类的内部环不单独算根。原始堆已从设备和本机清理，保留 `*.chains`、`*.jsonl`、`RootProbe.java`、`full.diff`、`Libxposed102Entry.java`、`analyse.rs` 和 `finals.rs`。对象编号仅在各自快照内有效。
+
+- **每代都有的业务强引用**。在 `full.chains` 中，第 2 代路径为 `THREAD Binder@13091820 → threadLocals@140225e8 → table → Entry@23505488.value → RegisterSpec$ForComparison@235ebf58 → Class@235ebf70 → p1@235ec368`。第 3 代同线程另一个槽位指向 `p1@23506a70`，第 4 代由另一条 Binder 线程持有 `p1@233f0ad8`。首代在主线程也有同类引用。各槽的弱键均与本代 `RegisterSpec.theInterningItem` 相同。[ThreadLocalMap.Entry](https://android.googlesource.com/platform/libcore/+/refs/tags/android-13.0.0_r1/ojluni/src/main/java/java/lang/ThreadLocal.java#308)的值是强引用，线程长驻就能留住整代类。
+- **与业务无关的首代引用**。上述五组均有另一条强路径。完整组为 `JNI_GLOBAL PathClassLoader@71b4cfd8 → runtimeInternalObjects → Class<android.app.ActivityThread$Griendth>.d → 二维数组 → 元素.c → 对象.b → p1@15802aa8`。最小组的类名后缀变为 `PorFairlm`，目标为首代 `p1@227770d0`。该类由模块外的加载器定义。堆不能确认创建该表的组件或发出 JNI 引用的一方，未改写外部表。最小组的第 2 代能自然释放，第 3、4 代在后续诊断 GC 中消失，早期采样包含回收时序差异。
+
+#### 为什么只清理线程变量还不够
+
+启用 `DownloadPost` 等功能时，安装分享面板入口就会调用 [DexMaker 2.28.6](https://github.com/linkedin/dexmaker/blob/2.28.6/dexmaker/src/main/java/com/android/dx/stock/ProxyBuilder.java#L269-L338) 生成代理。[dalvik-dx 9.0.0_r3](https://android.googlesource.com/platform/dalvik/+/refs/tags/android-9.0.0_r3/dx/src/com/android/dx/rop/code/RegisterSpec.java#40)的 `clearInternTable()` 只清共享表。Debug 在分享面板、好友装饰和协议代理三处用 [withDexMaker](../apps/module/src/main/kotlin/io/github/nuke/oss/app/shared/dex/DexMakerScope.kt) 在调用线程的 `finally` 移除该私有槽位。依赖升级需复查字段和回归测试。
+
+仅做这一步时，第 5 代诊断后旧加载器只剩首代，DEX 仍比空业务组多出 3 × 44,152 KiB。同 PID 继续到第 9 代，诊断后仍有 400,152 KiB，记录到自然 GC 和主动 GC 后各 4 条 `DexFile.finalize` 关闭失败。见 `fixed.chains`、`later.jsonl`、`extra.chains`、`finalizers.log`。异常条数不能逐条对应到模块 DEX。
+
+参考 Android 13 的 AOSP 路径，厂商 ART 的精确提交未知。
+
+1. [ClassLinker 注册](https://android.googlesource.com/platform/art/+/refs/tags/android-13.0.0_r1/runtime/class_linker.cc#5812)及 [JNI 共享库记录](https://android.googlesource.com/platform/art/+/refs/tags/android-13.0.0_r1/runtime/jni/java_vm_ext.cc#81)使用弱全局引用。[DexCache](https://android.googlesource.com/platform/art/+/refs/tags/android-13.0.0_r1/runtime/class_linker.cc#3851)由对应类表持有，[HPROF](https://android.googlesource.com/platform/art/+/refs/tags/android-13.0.0_r1/runtime/hprof/hprof.cc#1097)把这类边放在对象的 `runtimeInternalObjects` 下。
+2. [引用处理器](https://android.googlesource.com/platform/art/+/refs/tags/android-13.0.0_r1/runtime/gc/reference_processor.cc#231)先清 Java 弱引用，再从待终结对象标记。[并发复制收集器](https://android.googlesource.com/platform/art/+/refs/tags/android-13.0.0_r1/runtime/gc/collector/concurrent_copying.cc#1681)随后才清 JNI 弱引用并[回收类加载器](https://android.googlesource.com/platform/art/+/refs/tags/android-13.0.0_r1/runtime/class_linker.cc#10222)。因此脚本弱引用变空时，类表和 DEX 仍可能被保留。
+3. [native closeDexFile](https://android.googlesource.com/platform/art/+/refs/tags/android-13.0.0_r1/runtime/native/dalvik_system_DexFile.cc#352)遇到仍注册的 DEX 会保留该项并返回失败，[DexFile.finalize](https://android.googlesource.com/platform/libcore/+/refs/tags/android-13.0.0_r1/dalvik/src/main/java/dalvik/system/DexFile.java#350)会抛出真机记录到的断言错误。
+
+Android 13 的 [ThreadPoolExecutor](https://android.googlesource.com/platform/libcore/+/refs/tags/android-13.0.0_r1/ojluni/src/main/java/java/util/concurrent/ThreadPoolExecutor.java#1470)仍声明终结方法。`extra.chains` 的 `FINAL` 列出待终结对象的边，包括脚本线程池子类本身，以及脚本、watchdog、设置、诊断和 FastKV 线程池的模块工厂。它们能使加载器在终结标记阶段再次可达。这里记录的是候选边，未直接采到失败瞬间的 ART 注册表。对照实验支持这一时序解释。改为组合系统线程池，保留执行计时、退出等待和线程追踪，关闭后解除对模块工厂的引用。两项修复一起启用时，诊断组第 3–5 代 DEX 均为 136,940 KiB，`pools-gc.log` 未见关闭失败。
+
+#### 正常业务连续 10 轮
+
+同一 PID 9187 从第 1 代到第 11 代。使用无诊断插桩的 Debug 包 `readyA/B`（原签名，versionCode 6，DEX 均为 46,427,628 字节）。脚本通过当前执行线程的工厂取得改为组合后的脚本执行器，观察加载器、执行器和普通对象的弱引用。全程未请求 GC、堆转储或重启，未削减功能、限制次数或继续裁剪 DEX。
+
+每轮 39 项预期与激活清单完全相同，待适配 0 项，当前 Activity 可用。每轮复用 81 个 Hook，第 1 轮淘汰 0 个，其余每轮淘汰 1 个，替换失败 0 次。新代脚本 UI、定时器、单次设置页恢复和宿主设置入口均通过。旧执行线程、I/O、watchdog、FastKV、MCP 等已追踪线程无交集，未见旧代迟到事件。10 轮都有框架就绪记录，进入第 4、8 代时未取到对应的 HANDOFF 行。见 `series.jsonl`、`summary.json`、`lsposed.json`、`series-gc.log` 和 `final-probe/main.js`。
+
+| 观测点 | 总 PSS (KiB) | DEX (KiB) | LinearAlloc (KiB) | 旧 APK 份数 / PSS (KiB) | 存活旧代 | 线程 | 累计 GC |
+|---|---:|---:|---:|---:|---|---:|---:|
+| 第 1 代 | 1,289,163 | 46,116 | 50,400 | 0 / 0 | 无 | 381 | 4 |
+| 第 3 代 | 1,658,493 | 136,916 | 65,676 | 2 / 3,616 | 1、2 | 423 | 6 |
+| 第 11 代 | 1,643,722 | 136,916 | 95,788 | 3 / 5,035 | 1、10 | 411 | 14 |
+| 前台静置约 129 秒 | 1,731,585 | 136,916 | 95,844 | 3 / 5,035 | 1、10 | 408 | 14 |
+| 同进程回到桌面后 | 1,500,071 | 91,516 | 93,144 | 2 / 2,872 | 1 | 416 | 15 |
+
+第 3–11 代的 9 次逐轮采样，DEX PSS 都是 136,916 KiB。上一轮修复前从第 6 代到第 16 代增加了 453,320 KiB。前台静置期间 GC 计数未变，第 10 代脚本执行器和普通对照对象也都还在。回桌面后再观察，第 15 次 GC 后三者均消失，留下首代和当前代的 DEX。见 `post.jsonl`。GC 计数取 ART 运行时统计，过滤后的日志只包含部分事件。旧 APK 文件映射与旧加载器数量并非一一对应。总 PSS 还包括宿主的 Java 堆、原生堆等，前台静置时两者分别增加 69,333 和 17,988 KiB。
+
+#### 追加 4 轮及残留内存
+
+在上述进程重新进入宿主，再连续重载到第 15 代。4 轮各自复用 81 个 Hook、淘汰 1 个，39 项激活和相同业务断言均通过。各轮 DEX 均为 136,916 KiB，旧加载器为首代及刚退出的一代。再次回桌面后，GC 计数到 20，旧代只剩首代，DEX 再次为 91,516 KiB，旧 APK 映射仍有 2 份共 2,872 KiB。两次后台采样的总 PSS 为 1,500,071 和 1,520,188 KiB。详见 `more.jsonl`、`business.json`、`linear.jsonl` 和 `linear-gc.log`。
+
+两次后台采样的 LinearAlloc PSS 从 93,144 增至 106,756 KiB，净增 13,612 KiB，交换量均为 0。第 12、13、15 代交接采样与各自前一次采样比较，增长均来自地址区间未变的映射。整个追加窗口的虚拟映射总大小也从 278,784 增至 303,872 KiB。AOSP 在[删除加载器](https://android.googlesource.com/platform/art/+/refs/tags/android-13.0.0_r1/runtime/class_linker.cc#2356)时销毁其分配器，[分配器析构](https://android.googlesource.com/platform/art/+/refs/tags/android-13.0.0_r1/libartbase/base/arena_allocator.cc#267)将内存块交回[进程共享池](https://android.googlesource.com/platform/art/+/refs/tags/android-13.0.0_r1/runtime/base/mem_map_arena_pool.cc#104)，[回收空闲页](https://android.googlesource.com/platform/art/+/refs/tags/android-13.0.0_r1/runtime/gc/heap.cc#1539)另有时序。仅凭 `smaps` 无法区分池内空闲页、活跃分配和其他宿主加载器的开销。尚未确定这部分增长的归属或长期上限。
+
+#### 回归、产物和恢复
+
+覆盖真实 DexMaker 生成成功、失败和无关线程变量，脚本执行器与工厂对加载器的引用，以及诊断任务排空和线程退出。修复前复现见 `red.log`、`red-pools.log`，修复后见 `green.log`、`pools-tests.log` 和 `verifyRelease.log`。`verifyRelease` 通过，JVM/Android 单元测试 1,172 项通过，失败、错误和跳过均为 0，含 3 项 Robolectric。未变更的设备工具、脚本 SDK、安装器和拆包检查复用 Gradle 结果。两款应用的 Debug、R8 Release 均通过签名和产物检查，三入口完整，Release 的 `autoHotReload=false`。见 `tests.json`、`apk.json`、`debug.json`、`release.json`。真机只运行 libxposed102，未切换 XP82、模块自身的 Zygisk 入口或改包模式，未操作真实社交功能。
+
+设备独占期间先备份并核对原包和状态。恢复 0.1.2（versionCode 6）后，启动前后及回到原桌面时，APK 和 5 个状态文件的摘要、目录清单、属主、权限与 SELinux 标签均与备份匹配。原有 33 项激活清单一致。临时脚本及授权随状态恢复清除，设备临时目录已移除，未留下 reverse，原有 ADB Shell 的非交互式 root 授权仍可用。见 `diff-initial.json`、`restore.jsonl`、`diff-after.json`、`doctor-after.json` 及 `cleanup.log`。
 
 ### 性能参考目标
 

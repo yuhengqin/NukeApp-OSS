@@ -106,6 +106,7 @@ import io.github.nuke.oss.app.tiktok.injector.AndroidTabMenu
 import io.github.nuke.oss.app.tiktok.injector.AndroidModuleStrings
 import io.github.nuke.oss.app.tiktok.settings.SettingsEntry
 import io.github.nuke.oss.assembly.HostScope
+import io.github.nuke.oss.common.releaseThreadFactory
 import io.github.nuke.oss.core.BuildIdentity
 import io.github.nuke.oss.core.HostDescriptor
 import io.github.nuke.oss.core.Logger
@@ -113,6 +114,9 @@ import io.github.nuke.oss.runtime.*
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executor
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import io.github.nuke.oss.app.shared.environment.EnvironmentCollector
 import io.github.nuke.oss.app.shared.environment.ProcessFacts
 
@@ -477,13 +481,14 @@ private fun hostServices(paths: HostPaths, lifetime: RuntimeLifetime): TikTokSer
     val scope = buildScope(paths)
     val mirror = ProcessMirror(File(directory, TikTokHostAdapter.MIRROR_FILE))
     // FastKV's default cached executor keeps a thread in each old ClassLoader. The session owns its executor and files.
-    val storageWorker = java.util.concurrent.Executors.newCachedThreadPool { task ->
+    val storageWorker = ThreadPoolExecutor(0, Int.MAX_VALUE, 60L, TimeUnit.SECONDS, SynchronousQueue()) { task ->
         lifetime.track(Thread(task, "nuke-fastkv").apply { isDaemon = true })
     }
     io.fastkv.FastKVConfig.setExecutor(storageWorker)
     lifetime.own { deadline ->
         storageWorker.shutdown()
-        check(storageWorker.awaitTermination(deadline.remainingMillis(), java.util.concurrent.TimeUnit.MILLISECONDS)) { "FastKV worker is still running" }
+        check(storageWorker.awaitTermination(deadline.remainingMillis(), TimeUnit.MILLISECONDS)) { "FastKV worker is still running" }
+        storageWorker.releaseThreadFactory()
     }
     val dexCache = FastKvDexCache(directory, scope)
     lifetime.own { dexCache.close() }

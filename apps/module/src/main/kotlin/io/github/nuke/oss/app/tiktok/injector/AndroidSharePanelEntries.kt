@@ -12,6 +12,7 @@ import com.highcapable.kavaref.extension.toClass
 import io.github.nuke.oss.app.shared.activity.onMainForCleanup
 import io.github.nuke.oss.app.shared.dex.DexResolver
 import io.github.nuke.oss.app.shared.dex.methods
+import io.github.nuke.oss.app.shared.dex.withDexMaker
 import io.github.nuke.oss.app.tiktok.feature.sharing.SharePanel
 import io.github.nuke.oss.app.tiktok.feature.sharing.SharePanelEntries
 import io.github.nuke.oss.app.tiktok.feature.sharing.SharePanelEntry
@@ -96,8 +97,10 @@ internal class AndroidSharePanelEntries(
             check(it.returnType == Boolean::class.javaPrimitiveType && !Modifier.isFinal(it.modifiers) && it != click)
         } else null
         val overrides = if (autoDismiss == null) methods.overrides else methods.overrides + autoDismiss
-        val proxyClass = ProxyBuilder.forClass(functionClass).parentClassLoader(loader).dexCache(cacheDirectory)
-            .onlyMethods(overrides).buildProxyClass()
+        val proxyClass = withDexMaker {
+            ProxyBuilder.forClass(functionClass).parentClassLoader(loader).dexCache(cacheDirectory)
+                .onlyMethods(overrides).buildProxyClass()
+        }
         val constructor = proxyClass.resolve().firstConstructor { emptyParameters() }
         val active = AtomicBoolean(true)
         // Values never keep their weak keys, an Activity or the post.

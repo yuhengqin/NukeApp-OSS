@@ -16,7 +16,9 @@ LSPlant 要求初始化线程允许访问 ART 的私有 JNI 成员。这里在�
 
 仅 Debug 的 libxposed102 入口允许进程内热重载，使用默认 `src/debug/resources` 覆盖现代元数据中的 `autoHotReload`。Release 关闭该能力；XP82 和 Zygisk 更新后均需重启宿主，Zygisk 原有载荷及物理 Hook 保留到进程退出。
 
-在 PJA110 的 LSPosed 2.2.3 上，热重载每代都加载整包 DEX，旧加载器可能在交接后继续存活。Debug 在 DEX 编译前只打包项目使用的 Phosphor Regular 图标族，保留该族的完整目录。产物检查核对 Debug 图标引用、实际定义及样式，报告两种构建的原始 DEX 总字节数。Release 仍由 R8 裁剪。三种入口均使用各自 APK 的同一份完整 DEX 载荷。
+在 PJA110 的 LSPosed 2.2.3 上，热重载每代都加载整包 DEX。Debug 生成代理后清理调用线程上的 dx 暂存对象，模块关闭线程池时解除对本代线程工厂的引用。真机连续重载时中间代的 DEX 已随 ART 自然回收，首代仍有外部强引用。加载器弱引用清除与 DEX 映射释放要分别验证，详见[真机验收记录](../../../../../docs/dev-workflow-repair-plan.md)。交接不主动卸载原生库。
+
+Debug 在 DEX 编译前只打包项目使用的 Phosphor Regular 图标族，保留该族的完整目录。产物检查核对 Debug 图标引用、实际定义及样式，报告两种构建的原始 DEX 总字节数。Release 仍由 R8 裁剪。三种入口均使用各自 APK 的同一份完整 DEX 载荷。
 
 安装器只提取当前 ABI 的 `libnuke_zygisk.so` 与同一 APK 的全部 `classes*.dex`，不下载其他载荷。APK 原字节复制并改扩展名为 ZIP 后可交给 Magisk 模块安装器；应用内导出同样只复制原字节，不能在签名后改写归档。安装器的非 Root 临时目录测试由仓库根目录的 `tools/check_zygisk_installer.py` 执行，不代表已经在设备上安装。
 

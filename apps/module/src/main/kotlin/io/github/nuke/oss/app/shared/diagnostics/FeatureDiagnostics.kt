@@ -2,13 +2,14 @@ package io.github.nuke.oss.app.shared.diagnostics
 
 import io.github.nuke.oss.app.shared.data.MiniJson
 import io.github.nuke.oss.app.shared.dex.DexQueryUnavailable
+import io.github.nuke.oss.common.fixedWorkerPool
+import io.github.nuke.oss.common.releaseThreadFactory
 import io.github.nuke.oss.core.Logger
 import io.github.nuke.oss.runtime.FailurePhase
 import io.github.nuke.oss.script.ScriptException
 import io.github.nuke.oss.runtime.FeatureFailureSink
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
-import java.util.concurrent.Executors
 
 // The last failure recorded for one feature, the way NukeApp's HookerDebugRecord keeps it. A feature with a record is
 // locked: it is not installed at the next host start until the record is cleared on the debug page. Records stay in
@@ -81,10 +82,11 @@ internal interface FailureStore {
 // One daemon thread that writes records off the failing thread. It starts on the first failure and lives with the
 // process, like the runtime it serves.
 internal fun diagnosticsWorker(lifetime: io.github.nuke.oss.runtime.RuntimeLifetime): Executor {
-    val worker = Executors.newSingleThreadExecutor { task -> lifetime.track(Thread(task, "nuke-diagnostics").apply { isDaemon = true }) }
+    val worker = fixedWorkerPool(1) { task -> lifetime.track(Thread(task, "nuke-diagnostics").apply { isDaemon = true }) }
     lifetime.own { deadline ->
         worker.shutdown()
         check(worker.awaitTermination(deadline.remainingMillis(), java.util.concurrent.TimeUnit.MILLISECONDS)) { "Diagnostics worker is still running" }
+        worker.releaseThreadFactory()
     }
     return worker
 }

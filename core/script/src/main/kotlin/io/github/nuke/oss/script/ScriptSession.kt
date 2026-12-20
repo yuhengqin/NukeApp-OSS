@@ -8,6 +8,8 @@ import com.dokar.quickjs.binding.JsObject
 import com.dokar.quickjs.binding.asyncFunction
 import com.dokar.quickjs.binding.function
 import io.github.nuke.oss.common.closeAll
+import io.github.nuke.oss.common.fixedWorkerPool
+import io.github.nuke.oss.common.releaseThreadFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -26,8 +28,8 @@ import kotlinx.coroutines.runBlocking
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
-import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.Executor
+import java.util.concurrent.ThreadFactory
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicLong
@@ -234,11 +236,7 @@ class ScriptSession internal constructor(
             jobs.forEach { it.cancel() }
             attempt { runBlocking { jobs.joinAll(); scope.coroutineContext[Job]?.join() } }
             attempt { if (::quickJs.isInitialized) quickJs.close() }
-            executor.shutdown()
-            attempt {
-                check(executor.awaitTermination(Long.MAX_VALUE, TimeUnit.MILLISECONDS)) { "Script executor did not terminate" }
-                executor.awaitThreadExit()
-            }
+            attempt { executor.shutdownAndAwaitExit() }
             val error = cleanupError
             if (error == null) closeResult.complete(Unit)
             else closeResult.completeExceptionally(error)
@@ -474,25 +472,33 @@ class ScriptSession internal constructor(
 class JavaInvocationError(val javaClassName: String, message: String, cause: Throwable?) : RuntimeException(message, cause)
 
 // A single thread that records when its current task started, so the watchdog can tell a script that never yields.
-private class ScriptExecutor(name: String) : ThreadPoolExecutor(
-    1, 1, 0L, TimeUnit.MILLISECONDS, LinkedBlockingQueue(),
-    { runnable -> Thread(null, runnable, name, STACK_BYTES).apply { isDaemon = true } },
-) {
+private class ScriptExecutor(private val name: String) : Executor, ThreadFactory {
+    private val pool = fixedWorkerPool(1, this)
     private val runningSince = AtomicLong(0)
     @Volatile private var thread: Thread? = null
 
-    override fun beforeExecute(t: Thread, r: Runnable) {
-        thread = t
-        runningSince.set(System.nanoTime())
-    }
+    override fun newThread(task: Runnable): Thread =
+        Thread(null, task, name, STACK_BYTES).apply { isDaemon = true; thread = this }
 
-    override fun afterExecute(r: Runnable, t: Throwable?) {
-        runningSince.set(0)
+    override fun execute(command: Runnable) {
+        pool.execute {
+            runningSince.set(System.nanoTime())
+            try {
+                command.run()
+            } finally {
+                runningSince.set(0)
+            }
+        }
     }
 
     fun isScriptThread(): Boolean = Thread.currentThread() === thread
 
-    fun awaitThreadExit() { thread?.join() }
+    fun shutdownAndAwaitExit() {
+        pool.shutdown()
+        check(pool.awaitTermination(Long.MAX_VALUE, TimeUnit.MILLISECONDS)) { "Script executor did not terminate" }
+        pool.releaseThreadFactory()
+        thread?.join()
+    }
 
     fun busyMillis(now: Long): Long {
         val since = runningSince.get()

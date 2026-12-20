@@ -1,8 +1,10 @@
 package io.github.nuke.oss.script
 
+import io.github.nuke.oss.common.fixedWorkerPool
+import io.github.nuke.oss.common.releaseThreadFactory
 import kotlinx.coroutines.asCoroutineDispatcher
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
 // Owns the sessions, including ones whose stopped notifications preceded native teardown.
@@ -14,11 +16,11 @@ class ScriptEngine(private val limits: ScriptLimits = ScriptLimits()) : AutoClos
     private var accepting = true
     private var closed = false
     @Volatile private var watchdogThread: Thread? = null
-    private val watchdog = Executors.newSingleThreadScheduledExecutor { runnable ->
+    private val watchdog = ScheduledThreadPoolExecutor(1) { runnable ->
         Thread(runnable, "nuke-script-watchdog").apply { isDaemon = true; watchdogThread = this }
     }
     private val ioThreads = ConcurrentHashMap.newKeySet<Thread>()
-    private val ioExecutor = Executors.newFixedThreadPool(IO_PARALLELISM) { runnable ->
+    private val ioExecutor = fixedWorkerPool(IO_PARALLELISM) { runnable ->
         Thread(runnable, "nuke-script-io").apply { isDaemon = true; ioThreads += this }
     }
     private val ioDispatcher = ioExecutor.asCoroutineDispatcher()
@@ -99,6 +101,7 @@ class ScriptEngine(private val limits: ScriptLimits = ScriptLimits()) : AutoClos
         attempt {
             ioDispatcher.close()
             check(ioExecutor.awaitTermination(remaining(), TimeUnit.MILLISECONDS)) { "Script I/O pool did not terminate" }
+            ioExecutor.releaseThreadFactory()
             ioThreads.forEach { thread ->
                 val time = remaining()
                 if (thread.isAlive && time > 0) thread.join(time)
@@ -107,6 +110,7 @@ class ScriptEngine(private val limits: ScriptLimits = ScriptLimits()) : AutoClos
         }
         attempt {
             check(watchdog.awaitTermination(remaining(), TimeUnit.MILLISECONDS)) { "Script watchdog did not terminate" }
+            watchdog.releaseThreadFactory()
             watchdogThread?.let { thread ->
                 val time = remaining()
                 if (thread.isAlive && time > 0) thread.join(time)

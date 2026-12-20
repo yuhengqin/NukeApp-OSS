@@ -33,6 +33,8 @@ import io.github.nuke.oss.app.shared.settings.HostSettingsSession
 import io.github.nuke.oss.app.shared.settings.ModuleConfig
 import io.github.nuke.oss.app.shared.settings.UiConfigStore
 import io.github.nuke.oss.app.tiktok.query.SettingsQueries
+import io.github.nuke.oss.common.fixedWorkerPool
+import io.github.nuke.oss.common.releaseThreadFactory
 import io.github.nuke.oss.core.BuildIdentity
 import io.github.nuke.oss.core.Logger
 import io.github.nuke.oss.hook.api.CallOutcome
@@ -42,7 +44,6 @@ import io.github.nuke.oss.runtime.RuntimeFeature
 import io.github.nuke.oss.app.shared.environment.EnvironmentCollector
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.asCoroutineDispatcher
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 // Adds a NukeApp-OSS row to Douyin's settings screen. The row starts the host settings Activity again as a stub and
@@ -84,13 +85,14 @@ internal class SettingsEntry(
             try { name.toClass(hostClassLoader) } catch (_: ClassNotFoundException) { null }
         }
         check(activities.isNotEmpty()) { "No known Douyin settings Activity: ${SETTINGS_ACTIVITIES.joinToString()}" }
-        val settingsExecutor = Executors.newFixedThreadPool(4) { task ->
+        val settingsExecutor = fixedWorkerPool(4) { task ->
             scope.lifetime.track(Thread(task, "nuke-settings-io").apply { isDaemon = true })
         }
         val settingsWorker = settingsExecutor.asCoroutineDispatcher()
         scope.lifetime.own { deadline ->
             settingsWorker.close()
             check(settingsExecutor.awaitTermination(deadline.remainingMillis(), TimeUnit.MILLISECONDS)) { "Settings I/O workers did not terminate" }
+            settingsExecutor.releaseThreadFactory()
         }
         // Mira would rewire the module Activity's Resources to the host's AssetManager, so module IDs would resolve
         // against the host's table. Without this guard the screen cannot run, so a missing target fails the install.

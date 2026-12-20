@@ -3,6 +3,8 @@ package io.github.nuke.oss.app.shared.diagnostics
 import io.github.nuke.oss.app.shared.dex.DexQueryUnavailable
 import io.github.nuke.oss.core.Logger
 import io.github.nuke.oss.runtime.FailurePhase
+import io.github.nuke.oss.runtime.ReloadDeadline
+import io.github.nuke.oss.runtime.RuntimeLifetime
 import io.github.nuke.oss.script.ScriptException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -10,6 +12,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.Executor
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 class FeatureDiagnosticsTest {
     private val store = MemoryDiagnosticsStore()
@@ -19,6 +23,17 @@ class FeatureDiagnosticsTest {
     private val recorder = FailureRecorder(store, setOf("settings"), { disabled += it }, Logger { logs += it }, Executor { queued += it }) { 42L }
 
     private fun drain() = queued.toList().also { queued.clear() }.forEach(Runnable::run)
+
+    @Test fun `runtime close drains diagnostics and releases the generation thread factory`() {
+        val lifetime = RuntimeLifetime()
+        val worker = diagnosticsWorker(lifetime) as ThreadPoolExecutor
+        val thread = worker.submit<Thread> { Thread.currentThread() }.get(5, TimeUnit.SECONDS)
+        lifetime.close(ReloadDeadline(5_000))
+        assertEquals("nuke-diagnostics", thread.name)
+        assertFalse(thread.isAlive)
+        assertTrue(worker.isTerminated)
+        assertNull(worker.threadFactory.javaClass.classLoader)
+    }
 
     @Test fun `a record survives storage, with or without a message`() {
         val full = FailureRecord("f", FailurePhases.INSTALL, "java.lang.IllegalStateException", "line one\nline two", "at a\nat b", 7)

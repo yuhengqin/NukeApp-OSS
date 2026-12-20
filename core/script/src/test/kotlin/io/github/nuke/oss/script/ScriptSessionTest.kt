@@ -12,6 +12,7 @@ import org.junit.Assert.fail
 import org.junit.Test
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
@@ -420,6 +421,27 @@ class ScriptSessionTest {
         worker.join(5_000)
         assertFalse(worker.isAlive)
         engine.close()
+    }
+
+    @Test fun terminatedPoolsDoNotRetainTheModuleThroughAndroidFinalizers() {
+        val session = engine.run("")
+        session.awaitStart()
+        engine.close()
+        // Android finalizes ThreadPoolExecutor even after shutdown. Inspect the actual pools
+        // without depending on a particular GC or on finalizers being enabled in the test JVM.
+        fun pools(owner: Any) = owner.javaClass.declaredFields.mapNotNull {
+            it.isAccessible = true
+            it.get(owner) as? ThreadPoolExecutor
+        }
+        val executor = session.javaClass.getDeclaredField("executor").apply { isAccessible = true }.get(session)
+        val workers = pools(engine) + pools(executor)
+        assertFalse(executor is ThreadPoolExecutor)
+        assertEquals(3, workers.size)
+        for (pool in workers) {
+            assertTrue(pool.isTerminated)
+            assertNull(pool.javaClass.classLoader)
+            assertNull(pool.threadFactory.javaClass.classLoader)
+        }
     }
 
     @Test fun anEmptyEngineClosesItsWatchdogAndCannotStartAgain() {

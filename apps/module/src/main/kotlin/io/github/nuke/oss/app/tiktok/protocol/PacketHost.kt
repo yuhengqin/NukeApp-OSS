@@ -7,6 +7,7 @@ import com.highcapable.kavaref.extension.toClass
 import io.github.nuke.oss.app.shared.dex.DexResolver
 import io.github.nuke.oss.app.shared.dex.fields
 import io.github.nuke.oss.app.shared.dex.methods
+import io.github.nuke.oss.app.shared.dex.withDexMaker
 import java.io.File
 import java.lang.reflect.Field
 import java.lang.reflect.InvocationHandler
@@ -69,14 +70,16 @@ internal class PacketHost(
         val delivery = AtomicReference<((ProtocolResult<PacketResponse>) -> Unit)?>(callback)
         val deliver: (ProtocolResult<PacketResponse>) -> Unit = { delivery.getAndSet(null)?.invoke(it) }
         val listenerType = LISTENER_CLASS.toClass(hostClassLoader)
-        val handler = ProxyBuilder.forClass(found.dispatch.declaringClass)
-            .parentClassLoader(proxyClassLoader)
-            .dexCache(proxyCacheDir.apply { check(isDirectory || mkdirs()) { "Cannot create proxy Dex cache" } })
-            .onlyMethods(arrayOf(found.handle, found.checkResponse))
-            .constructorArgTypes(Int::class.javaPrimitiveType!!, SDK_CONTEXT_CLASS.toClass(hostClassLoader), listenerType)
-            .constructorArgValues(endpoint.cmd, sdkContext, failureListener(listenerType, deliver))
-            .handler(InvocationHandler { proxy, method, args -> handle(found, endpoint, deliver, delivery, proxy, method, args) })
-            .build()
+        val handler = withDexMaker {
+            ProxyBuilder.forClass(found.dispatch.declaringClass)
+                .parentClassLoader(proxyClassLoader)
+                .dexCache(proxyCacheDir.apply { check(isDirectory || mkdirs()) { "Cannot create proxy Dex cache" } })
+                .onlyMethods(arrayOf(found.handle, found.checkResponse))
+                .constructorArgTypes(Int::class.javaPrimitiveType!!, SDK_CONTEXT_CLASS.toClass(hostClassLoader), listenerType)
+                .constructorArgValues(endpoint.cmd, sdkContext, failureListener(listenerType, deliver))
+                .handler(InvocationHandler { proxy, method, args -> handle(found, endpoint, deliver, delivery, proxy, method, args) })
+                .build()
+        }
         try {
             found.dispatch.invoke(handler, endpoint.inboxType, body, emptyArray<Any>())
         } catch (error: Exception) {
