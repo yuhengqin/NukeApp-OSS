@@ -13,6 +13,8 @@ import io.github.nuke.oss.app.shared.init.HostInit
 import io.github.nuke.oss.app.shared.init.InitPresenter
 import io.github.nuke.oss.app.shared.init.InitStage
 import io.github.nuke.oss.app.shared.init.SetupStore
+import io.github.nuke.oss.app.shared.process.MirrorStatus
+import io.github.nuke.oss.app.shared.settings.ActivationTiming
 import io.github.nuke.oss.app.shared.settings.FeatureDisplay
 import io.github.nuke.oss.app.shared.settings.FeatureSwitches
 import io.github.nuke.oss.app.shared.settings.HostAccount
@@ -33,6 +35,7 @@ import io.github.nuke.oss.ui.hostsettings.HostSettingsViewModel
 import io.github.nuke.oss.ui.hostsettings.featureLabels
 import org.junit.Assert.*
 import org.junit.Test
+import org.luckypray.dexkit.wrap.DexField
 import org.luckypray.dexkit.wrap.DexMethod
 import java.util.concurrent.Executor
 
@@ -57,13 +60,15 @@ class TikTokHostAdapterTest {
 
     private val method = FakePanel::class.java.getDeclaredMethod("onDoubleTap", String::class.java)
     private val backend = FakeHookBackend()
-    private val paths = HostPaths("/data/user/0/host", "/data/app/host/base.apk")
+    private val dataDir = java.nio.file.Files.createTempDirectory("nuke-host").toFile()
+    private val paths = HostPaths(dataDir.path, dataDir.resolve("base.apk").path)
+    private val scope = buildScope(paths)
     private val event = LoadEvent(
         ProcessIdentity(1, 10001, HostScope.TIKTOK, HostScope.TIKTOK),
         BuildIdentity("io.github.nuke.oss", "build", "g"), "xposed82", LoadStage.HOST_CLASSLOADER_READY,
         FakePanel::class.java.classLoader, paths,
     )
-    private val mirrorFile = java.io.File(java.nio.file.Files.createTempDirectory("nuke-mirror").toFile(), "process-mirror.json")
+    private val mirrorFile = dataDir.resolve("no_backup/nuke/${TikTokHostAdapter.MIRROR_FILE}")
     private var searches = 0
     private val presented = ArrayList<HostInit>()
     private val presenter = { _: BuildIdentity, _: Logger -> InitPresenter { _, init -> presented += init } }
@@ -98,10 +103,10 @@ class TikTokHostAdapterTest {
         val answer = DexSearch { queries, _, onEach -> queries.keys.forEach { onEach(it, lookup(it)) } }
         if (entries.isEmpty()) {
             val analysed = generatedDexQueries.filterValues { query -> pending.none { it === query } }
-            DexResolver(cache, "scope", answer, analysed).analyze { _, _, _ -> }
+            DexResolver(cache, scope, answer, analysed).analyze { _, _, _ -> }
         }
         val search = DexSearch { queries, onStep, onEach -> searches++; answer.search(queries, onStep, onEach) }
-        TikTokServices(DexResolver(cache, "scope", search, generatedDexQueries), object : FeatureSwitches {
+        TikTokServices(DexResolver(cache, scope, search, generatedDexQueries), object : FeatureSwitches {
             override fun read(featureId: String, default: Boolean) = written?.get(featureId) ?: enabled(featureId, default)
             override fun write(featureId: String, enabled: Boolean) {
                 checkNotNull(written) { "Registration never writes switches" }[featureId] = enabled
@@ -115,7 +120,7 @@ class TikTokHostAdapterTest {
             override fun setBugReports(enabled: Boolean) { bugReports = enabled }
         }, diagnostics, io.github.nuke.oss.app.shared.settings.ModuleConfig(
             "scope", io.github.nuke.oss.app.shared.settings.MemoryConfigValues(), { null }, forgetDex = {},
-        ) {}, java.io.File("unused-streak"), io.github.nuke.oss.app.shared.process.ProcessMirror(mirrorFile), "scope",
+        ) {}, java.io.File("unused-streak"), io.github.nuke.oss.app.shared.process.ProcessMirror(mirrorFile), scope,
             kotlin.io.path.createTempDirectory("scripts").toFile(),
             HashMap<String, String>().let { values ->
                 io.github.nuke.oss.app.shared.script.KeyedScriptStates(values::get) { key, value ->
@@ -154,6 +159,194 @@ class TikTokHostAdapterTest {
         "TikTokQueries.VIDEO_EVENT" -> panelClass.getDeclaredMethod("handleVideoEvent", TikTokFeaturesTest.VideoEvent::class.java)
         else -> method
     }).serialize())
+
+    @Test fun `plugin changes apply to future loads and flag earlier decisions that cannot be undone`() {
+        val id = "BlockPluginUpdates"
+        val loader = PlaybackFeaturesTest.PluginLoader()
+        val load = loader.javaClass.getDeclaredMethod("load", String::class.java, Int::class.javaPrimitiveType)
+        val model = settings(services(
+            lookup = { Result.success(DexMethod(if (it == "OptionQueries.PLUGIN_LOAD") load else method).serialize()) },
+            enabled = { key, _ -> key == id }, written = stored,
+        ))
+        fun block(vararg names: String) {
+            assertTrue(model.setOptions(id, mapOf("blocked" to names.toList())))
+            assertEquals(names.toList(), model.state.value.features.single { it.id == id }.options.single().running)
+        }
+        block("a")
+        assertFalse(model.state.value.restartNeeded)
+        assertEquals(false, backend.call(load, loader, "a", 0))
+        assertEquals(true, backend.call(load, loader, "b", 0))
+        block("a", "b")
+        assertEquals(listOf(id), model.state.value.restartChanges.map { it.id })
+        block("a")
+        assertFalse(model.state.value.restartNeeded)
+        block("b")
+        assertEquals(false, backend.call(load, loader, "b", 0))
+        assertEquals(true, backend.call(load, loader, "a", 0))
+        model.switch(id, false)
+        assertTrue(model.state.value.restartNeeded)
+        assertEquals(true, backend.call(load, loader, "b", 0))
+        assertTrue(model.setOptions(id, mapOf("blocked" to listOf("later"))))
+        model.switch(id, true)
+        assertEquals(false, backend.call(load, loader, "later", 0))
+        assertEquals(0, searches)
+    }
+
+    @Test fun `late plugin enable accounts for unobserved loads but empty rules need no restart`() {
+        val id = "BlockPluginUpdates"
+        val load = PlaybackFeaturesTest.PluginLoader::class.java.getDeclaredMethod("load", String::class.java, Int::class.javaPrimitiveType)
+        val model = settings(services(
+            lookup = { Result.success(DexMethod(if (it == "OptionQueries.PLUGIN_LOAD") load else method).serialize()) },
+            enabled = { _, _ -> false }, written = stored,
+        ))
+        assertTrue(model.setOptions(id, mapOf("blocked" to listOf("late"))))
+        assertFalse(model.state.value.restartNeeded)
+        assertEquals(FeatureDisplay.PARTIAL_RESTART, model.switch(id, true))
+        assertTrue(model.state.value.restartNeeded)
+        assertTrue(model.setOptions(id, mapOf("blocked" to emptyList<String>())))
+        assertFalse(model.state.value.restartNeeded)
+        assertEquals(FeatureDisplay.OFF, model.switch(id, false))
+    }
+
+    @Test fun `every restart only switch leaves existing main subscriptions and expected features unchanged`() {
+        val model = settings(services(enabled = { _, _ -> false }, written = stored))
+        val expected = lifetime.expectedFeatures().toSet()
+        val before = manager.snapshot()
+        val shared = setOf("SkipMinorCheck", "SkipMiniAppRealName", "SkipMiniAppRewardAds", "SkipMiniAppInterstitialAds", "DisableHotUpdates")
+        val local = setOf("HideHomeBottomTabs", "HideHomeTopTabs", "CustomDpi", "TransparentBottomBar")
+        for (id in shared + local) {
+            assertEquals(FeatureDisplay.ON_AFTER_RESTART, model.switch(id, true))
+            assertEquals(id, model.state.value.restartChanges.single().id)
+            val snapshot = checkNotNull(host.mirror.read(scope))
+            assertEquals(shared, snapshot.switches.keys)
+            assertEquals(setOf(id).intersect(shared), snapshot.switches.filterValues { it }.keys)
+            assertEquals(before, manager.snapshot())
+            assertEquals(expected, lifetime.expectedFeatures())
+            assertEquals(FeatureDisplay.OFF, model.switch(id, false))
+            assertFalse(model.state.value.restartNeeded)
+        }
+    }
+
+    @Test fun `shared switches publish a full snapshot while main and old children keep their own hooks`() {
+        // Keep Android-only shortcut cleanup out of this JVM process replay.
+        diagnostics.write(FailureRecord("SettingsVideoEntry", FailurePhases.INSTALL, "E", null, "trace", 1))
+        val mini = "SkipMiniAppRealName"
+        val patch = "DisableHotUpdates"
+        val dialog = MiniAppFeaturesTest.VerifyDialog::class.java
+        val reparo = ProcessScopeTest.Reparo::class.java
+        val adapter = services(enabled = { _, _ -> false }, written = stored, lookup = { name ->
+            Result.success(when (name) {
+                "MiniAppQueries.REAL_NAME_STARTED" -> DexMethod(dialog.getDeclaredMethod("onStart")).serialize()
+                "MiniAppQueries.REAL_NAME_STATE" -> DexField(dialog.getDeclaredField("state")).serialize()
+                "MiniAppQueries.REPARO_INIT" -> DexMethod(reparo.getDeclaredMethod("init", com.bytedance.reparo.IReparoConfig::class.java)).serialize()
+                "MiniAppQueries.REPARO_FETCH" -> DexMethod(reparo.getDeclaredMethod("fetch")).serialize()
+                else -> DexMethod(method).serialize()
+            })
+        })
+        val model = settings(adapter)
+        fun launch(pid: Int, suffix: String = ""): FeatureManager {
+            val hooks = DefaultHookService(FakeHookBackend(), HookFailureSink {})
+            val instance = FeatureManager("generation-$pid", hooks, Logger {})
+            val process = event.process.copy(pid = pid, processName = HostScope.TIKTOK + suffix)
+            adapter.register(HostEnvironment(event.copy(process = process), backend.id, Logger {}), instance)
+            return instance
+        }
+        fun FeatureManager.active() = snapshot().filter { it.state == FeatureState.ACTIVE }.map { it.id }.toSet()
+        val old = launch(2, ":miniapp1")
+        val initial = checkNotNull(host.mirror.read(scope))
+        host.mirror.delete()
+        launch(3, ":miniapp2").use { assertTrue(it.snapshot().isEmpty()) }
+        assertEquals(FeatureDisplay.ON_AFTER_RESTART, model.switch(mini, true))
+        assertEquals(FeatureDisplay.ON_AFTER_RESTART, model.switch(patch, true))
+        assertEquals(initial.copy(switches = initial.switches + mapOf(mini to true, patch to true)), host.mirror.read(scope))
+        assertEquals(setOf(ActivationTiming.NEW_PROCESS, ActivationTiming.FORCE_STOP), model.state.value.restartChanges.map { it.timing }.toSet())
+        assertTrue(manager.active().intersect(setOf(mini, patch)).isEmpty())
+        assertTrue(old.active().isEmpty())
+        val fresh = launch(4, ":miniapp2")
+        val other = launch(5, ":push")
+        assertEquals(setOf(mini, patch), fresh.active())
+        assertEquals(setOf(patch), other.active())
+        model.switch(mini, false)
+        model.switch(patch, false)
+        assertFalse(model.state.value.restartNeeded)
+        assertEquals(setOf(mini, patch), fresh.active())
+        assertEquals(initial, host.mirror.read(scope))
+        model.switch(mini, true)
+        model.switch(patch, true)
+        manager.close()
+        launch(6).use { main ->
+            assertEquals(setOf(mini, patch), main.active().intersect(setOf(mini, patch)))
+            assertTrue(old.active().isEmpty())
+        }
+        listOf(old, fresh, other).forEach { it.close() }
+        launch(7).use { assertEquals(setOf(mini, patch), it.active().intersect(setOf(mini, patch))) }
+        launch(8, ":miniapp1").use { assertEquals(setOf(mini, patch), it.active()) }
+        launch(9, ":push").use { assertEquals(setOf(patch), it.active()) }
+    }
+
+    @Test fun `a failed child update keeps the old file and the next shared edit repairs every switch`() {
+        val first = "SkipMiniAppRewardAds"
+        val second = "SkipMinorCheck"
+        val model = settings(services(enabled = { _, _ -> false }, written = stored))
+        val before = checkNotNull(host.mirror.read(scope))
+        val obstacle = mirrorFile.resolveSibling("${mirrorFile.name}.tmp")
+        assertTrue(obstacle.mkdir())
+        model.switch(first, true)
+        val row = model.state.value.restartChanges.single()
+        assertEquals(MirrorStatus.FAILED, row.mirror)
+        assertTrue(row.configured)
+        assertEquals(FeatureState.DISABLED, row.state)
+        assertEquals(before, host.mirror.read(scope))
+        assertTrue(obstacle.delete())
+        model.switch("CustomDpi", true)
+        assertEquals(before, host.mirror.read(scope))
+        assertNull(model.state.value.features.single { it.id == "CustomDpi" }.mirror)
+        model.switch(second, true)
+        assertEquals(before.copy(switches = before.switches + mapOf(first to true, second to true)), host.mirror.read(scope))
+        assertEquals(MirrorStatus.WRITTEN, model.state.value.features.single { it.id == first }.mirror)
+    }
+
+    @Test fun `startup mirror errors are visible and a delayed failure cannot revive a cleaned mirror`() {
+        val queued = mutableListOf<Runnable>()
+        val obstacle = mirrorFile.resolveSibling("${mirrorFile.name}.tmp")
+        assertTrue(obstacle.mkdirs())
+        val model = settings(services(enabled = { _, _ -> false }, written = stored, worker = Executor { queued += it }))
+        val id = "SkipMiniAppInterstitialAds"
+        fun row() = model.state.value.features.single { it.id == id }
+        assertEquals(MirrorStatus.FAILED, row().mirror)
+        assertNull(host.mirror.read(scope))
+        assertTrue(obstacle.delete())
+        model.switch(id, true)
+        assertEquals(MirrorStatus.WRITTEN, row().mirror)
+        assertEquals(true, host.mirror.read(scope)?.switches?.get(id))
+        manager.reportFailure(id, FailurePhase.INSTALL, IllegalStateException("simulated"))
+        assertTrue(model.cleanConfig())
+        queued.forEach(Runnable::run)
+        assertNull(host.mirror.read(scope))
+    }
+
+    @Test fun `a recorded failure reaches the child mirror before another settings edit`() {
+        val id = "SkipMiniAppRewardAds"
+        val model = settings(services(enabled = { _, _ -> false }, written = stored))
+        model.switch(id, true)
+        manager.reportFailure(id, FailurePhase.INSTALL, IllegalStateException("simulated"))
+        assertTrue(id in checkNotNull(host.mirror.read(scope)).locked)
+    }
+
+    @Test fun `safe mode and manual unlock publish the latest protection without starting features`() {
+        val id = "DisableHotUpdates"
+        diagnostics.write(FailureRecord(id, FailurePhases.INSTALL, "E", null, "trace", 1))
+        val model = settings(services(enabled = { key, _ -> key == id }, written = stored))
+        fun snapshot() = checkNotNull(host.mirror.read(scope))
+        assertTrue(id in snapshot().locked)
+        model.unlock(id)
+        assertFalse(id in snapshot().locked)
+        model.setSafeMode(true)
+        assertTrue(snapshot().safeMode)
+        model.setSafeMode(false)
+        assertFalse(snapshot().safeMode)
+        assertEquals(FeatureDisplay.ON_AFTER_RESTART, model.state.value.features.single { it.id == id }.display())
+    }
 
     @Test fun `a failed bind is visible in settings and the same MCP service can recover`() {
         val id = "McpServer"

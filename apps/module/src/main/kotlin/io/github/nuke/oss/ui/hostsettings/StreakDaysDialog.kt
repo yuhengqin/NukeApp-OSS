@@ -79,7 +79,7 @@ internal fun streakFriends(friends: List<HostFriend>, draft: StreakDaysDraft, qu
 
 // Custom streak days, laid out like NukeApp's: one box for every chat, then the friends with their avatars and real
 // streak, each with a box for the number to show. Nothing is typed by hand as an ID. Edits stay on a draft until Save,
-// and the badge changes after Douyin restarts.
+// and the badge changes on the next binding.
 @Composable
 internal fun StreakDaysDialog(
     feature: HostFeature,

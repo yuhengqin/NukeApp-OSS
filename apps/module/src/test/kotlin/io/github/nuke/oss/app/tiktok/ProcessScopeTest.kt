@@ -3,6 +3,7 @@ package io.github.nuke.oss.app.tiktok
 import io.github.nuke.oss.app.shared.activity.HostPromptsFactory
 import io.github.nuke.oss.app.tiktok.query.MiniAppQueries
 import com.bytedance.reparo.IReparoConfig
+import io.github.nuke.oss.app.shared.process.ChildSettings
 import io.github.nuke.oss.app.shared.process.MirrorState
 import io.github.nuke.oss.app.shared.process.ProcessMirror
 import io.github.nuke.oss.app.shared.registry.HostProcess
@@ -25,6 +26,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.luckypray.dexkit.wrap.DexMethod
@@ -61,10 +63,27 @@ class ProcessScopeTest {
         mirror.write(state)
         assertEquals(state, mirror.read("s1"))
         assertNull(mirror.read("s2"))
-        mirror.updateSwitch("s1", "b", true)
-        assertEquals(mapOf("a" to true, "b" to true), mirror.read("s1")?.switches)
-        mirror.updateSwitch("s2", "b", false)
-        assertEquals(true, mirror.read("s1")?.switches?.getValue("b"))
+    }
+
+    @Test fun `a shared switch edit follows the last successful rescan even after a write failure`() {
+        val file = directory.resolve("child.json")
+        val mirror = ProcessMirror(file)
+        val publisher = ChildSettings(mirror, Logger {})
+        var enabled = false
+        val old = mapOf("target" to "original")
+        val fresh = mapOf("target" to "replacement")
+        publisher.start(old) { MirrorState("s", mapOf("shared" to enabled), false, emptySet(), it) }
+        val obstacle = file.resolveSibling("child.json.tmp")
+        assertTrue(obstacle.mkdir())
+        assertThrows(java.io.IOException::class.java) { publisher.publish(fresh) }
+        assertTrue(obstacle.delete())
+        enabled = true
+        publisher.sync()
+        assertEquals(old, mirror.read("s")?.dex)
+        publisher.publish(fresh)
+        enabled = false
+        publisher.sync()
+        assertEquals(MirrorState("s", mapOf("shared" to false), false, emptySet(), fresh), mirror.read("s"))
     }
 
     @Test fun `deleting the mirror leaves children with nothing to read until the main process writes a new one`() {
@@ -79,6 +98,10 @@ class ProcessScopeTest {
 
     @Test fun `a damaged mirror reads as absent`() {
         val file = File(directory, "broken.json").apply { writeText("{\"scope\":\"s\",\"switches\":[1]}") }
+        assertNull(ProcessMirror(file).read("s"))
+        file.writeText("""{"scope":"s","switches":{"a":true},"dex":{},"safe":"false","locked":[]}""")
+        assertNull(ProcessMirror(file).read("s"))
+        file.writeText("""{"scope":"s","switches":{"a":true},"dex":{},"safe":false,"locked":[123]}""")
         assertNull(ProcessMirror(file).read("s"))
         file.writeText("not json")
         assertNull(ProcessMirror(file).read("s"))

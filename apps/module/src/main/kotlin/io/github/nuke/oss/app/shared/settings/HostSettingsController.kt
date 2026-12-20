@@ -3,6 +3,7 @@ package io.github.nuke.oss.app.shared.settings
 import io.github.nuke.oss.app.shared.diagnostics.DiagnosticsStore
 import io.github.nuke.oss.app.shared.diagnostics.FailurePhases
 import io.github.nuke.oss.app.shared.diagnostics.FailureRecord
+import io.github.nuke.oss.app.shared.process.ChildSettings
 import io.github.nuke.oss.core.FeatureStatus
 
 interface FeatureSwitches {
@@ -40,6 +41,7 @@ internal class HostSettingsController(
     private val optionStore: OptionStore? = null,
     private val coordinator: FeatureActivationCoordinator = FeatureActivationCoordinator(),
     private val validate: (String, OptionValues) -> Unit = { _, _ -> },
+    private val children: ChildSettings? = null,
     private val snapshot: () -> List<FeatureStatus>,
 ) {
     private val defaults = features.associateBy { it.id }
@@ -71,6 +73,7 @@ internal class HostSettingsController(
         return coordinator.describe(
             feature, switches.group(feature.id), switches.read(feature.id, feature.default), options,
             options?.let { checkNotNull(optionStore).load(feature.id, it.options) }, status, protection.hold(feature.id),
+            if (feature.policy.timing.crossProcess) children?.status else null,
         )
     }
 
@@ -91,6 +94,7 @@ internal class HostSettingsController(
             } catch (failure: Exception) {
                 throw SettingsWriteException(failure, restored = switches.read(featureId, feature.default) == before.configured)
             }
+            if (feature.policy.timing.crossProcess) children?.sync()
             coordinator.saved(feature, before, enabled, values, groups.getValue(before.group))
         }
 
@@ -125,5 +129,23 @@ internal class HostSettingsController(
         return entries(protection)
     }
 
-    fun imported() = coordinator.invalidate()
+    // A concurrent rescan or fault must never publish the intermediate removals of a whole-file import.
+    fun importConfig(config: ModuleConfig, text: String): Int = synchronized(children ?: this) {
+        config.import(text).also { imported() }
+    }
+
+    fun imported() {
+        coordinator.invalidate()
+        children?.sync()
+    }
+
+    fun protectionChanged(id: String? = null) {
+        if (id == null || defaults[id]?.policy?.timing?.crossProcess == true) children?.sync()
+    }
+
+    fun prepareClean(): Boolean {
+        if (children?.clear() == false) return false
+        coordinator.invalidate()
+        return true
+    }
 }

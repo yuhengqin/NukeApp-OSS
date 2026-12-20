@@ -1,12 +1,16 @@
 package io.github.nuke.oss.app.shared.settings
 
+import io.github.nuke.oss.app.shared.process.MirrorStatus
 import io.github.nuke.oss.core.FeatureState
 import io.github.nuke.oss.core.FeatureStatus
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 
 enum class ActivationTiming(val needsRestart: Boolean) {
-    RESTART(true), NEW_PROCESS(true), FORCE_STOP(true), NEXT_EVENT(false), REBIND(false), REFRESH(false), PRESET(false), HANDOFF(false), IMMEDIATE(false),
+    RESTART(true), HOST_START(true), NEW_PROCESS(true), FORCE_STOP(true),
+    NEXT_EVENT(false), REBIND(false), REFRESH(false), PRESET(false), HANDOFF(false), IMMEDIATE(false);
+
+    val crossProcess: Boolean get() = this == NEW_PROCESS || this == FORCE_STOP
 }
 
 internal class ActivationTarget(val enabled: Boolean, val options: OptionValues?)
@@ -14,6 +18,7 @@ internal class ActivationTarget(val enabled: Boolean, val options: OptionValues?
 internal class ActivationPolicy(
     val timing: ActivationTiming,
     private val options: Map<String, ActivationTiming> = emptyMap(),
+    val earlierEventsPending: (() -> Boolean)? = null,
     val project: ((Boolean, OptionValues?, OptionValues) -> ActivationTarget?)? = null,
 ) {
     // Until a feature explicitly separates independent groups, never publish half a draft.
@@ -72,7 +77,7 @@ internal class FeatureActivationCoordinator(
     @Synchronized
     fun describe(
         feature: FeatureDefault, group: String, enabled: Boolean, options: FeatureOptions?,
-        saved: OptionValues?, status: FeatureStatus?, hold: FeatureHold?,
+        saved: OptionValues?, status: FeatureStatus?, hold: FeatureHold?, mirror: MirrorStatus?,
     ): HostFeature {
         val current = revisions[group]
         val running = if (status?.state == FeatureState.ACTIVE) accepted[feature.id] ?: options?.initial else null
@@ -81,6 +86,7 @@ internal class FeatureActivationCoordinator(
         return HostFeature(
             feature.id, enabled, status?.state, status?.reason, rows, group,
             timing, hold ?: pendingHold(feature.id) ?: current?.failure?.takeIf { enabled || group == feature.id }, current?.number ?: 0,
+            mirror, feature.policy.earlierEventsPending?.invoke() == true,
         )
     }
 

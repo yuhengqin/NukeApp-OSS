@@ -60,7 +60,24 @@ internal class HostSettingsSession(
     fun entries(protection: SettingsProtection = SettingsProtection(diagnostics)) = controller.entries(protection)
     fun set(featureId: String, enabled: Boolean) = update { controller.set(featureId, enabled, it) }
     fun setOptions(featureId: String, values: Map<String, Any>) = update { controller.setOptions(featureId, values, it) }
-    fun importConfig(text: String) = config.import(text).also { controller.imported() }
+    fun importConfig(text: String) = controller.importConfig(config, text)
+
+    fun setSafeMode(enabled: Boolean) {
+        diagnostics.setSafeMode(enabled)
+        controller.protectionChanged()
+    }
+
+    fun unlock(id: String) {
+        diagnostics.clear(id)
+        controller.protectionChanged(id)
+    }
+
+    fun cleanConfig(): Boolean {
+        rescan?.cancel()
+        if (!controller.prepareClean()) return false
+        config.clean()
+        return true
+    }
 
     // Failure recording may finish during an edit. Use the same holds for the rows and the debug report.
     private inline fun update(write: (SettingsProtection) -> List<HostFeature>): SettingsUpdate {

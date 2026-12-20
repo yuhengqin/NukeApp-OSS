@@ -38,12 +38,16 @@
     <string name="host_category_other">Other</string>
     <string name="host_debug_actions">Actions</string>
     <string name="host_debug_restart">Restart host</string>
-    <string name="host_debug_restart_description">Start the host app again.</string>
+    <string name="host_debug_restart_description">Restarts the main process only. Other Douyin processes may keep running.</string>
     <string name="host_debug_clean">Clean configuration files</string>
     <string name="host_debug_clean_description">Reset every NukeApp-OSS switch, option, appearance setting and failure record in this app, and clear compatibility results so Nuke checks them again.</string>
+    <string name="host_debug_clean_failed">Could not remove the child process settings. No settings were cleared. Check storage and try again.</string>
     <string name="host_debug_clean_title">Clean configuration files?</string>
     <string name="host_debug_clean_message">Every NukeApp-OSS switch, option, appearance setting, failure record, background image and compatibility result in this app is deleted, and the app restarts with the defaults. Nuke will check feature compatibility again at the next launch. Export the configuration first to keep your settings.</string>
     <string name="host_debug_clean_confirm">Clean and restart</string>
+    <string name="host_restart_prompt_processes">Some changes need new processes</string>
+    <string name="host_restart_prompt_main">Restart main process only</string>
+    <string name="host_restart_prompt_plugins">The new rules already apply to future plugin loads. Restart to cover earlier initialization.</string>
     <string name="host_restart_prompt_title">Restart host app?</string>
     <string name="host_restart_prompt_message">These changes from this visit need a restart.</string>
     <string name="host_restart_prompt_confirm">Restart</string>
@@ -65,7 +69,7 @@
     <string name="host_debug_config_title">Configuration</string>
     <string name="host_debug_config_exported">Configuration exported.</string>
     <string name="host_debug_config_export_failed">Could not write the file. Check the destination and free space, then try again.</string>
-    <string name="host_debug_config_imported">Imported %1$d settings. Restart the app to apply them. Custom folders stay on this device. Reselect any missing folders in Save folders.</string>
+    <string name="host_debug_config_imported">Imported %1$d settings. Restart Douyin to apply them. Force stop and reopen Douyin for changes to mini apps or code patches. Reselect missing custom folders in Save folders.</string>
     <string name="host_debug_config_read_failed">Could not read the file.</string>
     <string name="host_debug_config_not_config">This file is not a NukeApp-OSS configuration. Nothing was changed.</string>
     <string name="host_debug_config_other_host">This configuration was exported from %1$s, not this app. Nothing was changed.</string>
@@ -96,7 +100,7 @@
     <string name="host_safe_mode">Safe mode</string>
     <string name="host_safe_mode_description">Load only the settings entry and no other feature, to find what makes the host crash.</string>
     <string name="host_safe_mode_enable_title">Turn on safe mode?</string>
-    <string name="host_safe_mode_enable_message">The host restarts at once. After that no feature is loaded except the settings entry; features stay listed here, and turning safe mode off and restarting the host brings them back.</string>
+    <string name="host_safe_mode_enable_message">The main process restarts with only the settings entry. To stop existing child processes too, force stop Douyin and reopen it. Turn off safe mode and restart to restore features.</string>
     <string name="host_safe_mode_enable">Turn on</string>
     <string name="host_debug_title">Module settings and debugging</string>
     <string name="home_language">Language</string>

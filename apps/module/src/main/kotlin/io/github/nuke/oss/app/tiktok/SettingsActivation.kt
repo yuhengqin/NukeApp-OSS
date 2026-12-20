@@ -30,6 +30,7 @@ import io.github.nuke.oss.app.tiktok.feature.feed.FeedFilter
 import io.github.nuke.oss.app.tiktok.feature.feed.FilterFeedVideos
 import io.github.nuke.oss.app.tiktok.feature.feed.HideFeedComponents
 import io.github.nuke.oss.app.tiktok.feature.feed.VideoBottomInfo
+import io.github.nuke.oss.app.tiktok.feature.general.BlockPluginUpdates
 import io.github.nuke.oss.app.tiktok.feature.navigation.HideHomeTabs
 import io.github.nuke.oss.app.tiktok.feature.playback.KeepAutoPlayOn
 import io.github.nuke.oss.app.tiktok.feature.playback.PauseOnPlaybackCompleted
@@ -37,16 +38,19 @@ import io.github.nuke.oss.app.tiktok.feature.screen.CustomDpi
 import io.github.nuke.oss.app.tiktok.feature.sharing.ShareFriendGroups
 import io.github.nuke.oss.app.tiktok.feature.sharing.parseShareAvatars
 import io.github.nuke.oss.app.tiktok.feature.sharing.parseShareGroups
+import io.github.nuke.oss.runtime.RuntimeFeature
 import java.text.SimpleDateFormat
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 // Only features with a safe live path opt in. A key can wait for a different event than the switch.
-internal fun activationPolicy(id: String, processes: Set<HostProcess>): ActivationPolicy = when (processes) {
+internal fun activationPolicy(feature: RuntimeFeature, processes: Set<HostProcess>): ActivationPolicy = when (processes) {
     HostProcess.ALL -> ActivationPolicy(ActivationTiming.FORCE_STOP)
     HostProcess.MAIN_AND_MINI_APP -> ActivationPolicy(ActivationTiming.NEW_PROCESS)
-    HostProcess.MAIN_ONLY -> when (id) {
+    HostProcess.MAIN_ONLY -> when (val id = feature.id) {
+        BlockPluginUpdates.ID -> ActivationPolicy(NEXT_EVENT, earlierEventsPending = (feature as BlockPluginUpdates)::restartNeeded)
+        CustomDpi.ID -> ActivationPolicy(ActivationTiming.HOST_START)
         "TimedClose" -> ActivationPolicy(REFRESH, mapOf("scheme" to RESTART)) { enabled, running, saved ->
             when {
                 running?.choice("scheme") == "host" -> null
@@ -90,7 +94,7 @@ internal fun activationPolicy(id: String, processes: Set<HostProcess>): Activati
         "ShowPreciseCounts" -> ActivationPolicy(ActivationTiming.NEXT_EVENT, mapOf("live" to ActivationTiming.REBIND))
         else -> ActivationPolicy(mainTiming(id))
     }
-    else -> error("Missing activation policy for $id")
+    else -> error("Missing activation policy for ${feature.id}")
 }
 
 private val componentKeys = setOf("components", "like", "favorite", "music")
@@ -147,7 +151,8 @@ private fun mainTiming(id: String): ActivationTiming = when (id) {
     "CommentOriginalImage", "BypassListenFilter", "HideTeenModeDialog" -> ActivationTiming.NEXT_EVENT
     "HideFeedAvatarFollow", "HideMessageTopFriends", "HideRelatedRecommendations",
     "AllowAnyForward", "HideCommentSearch", "AutoOriginalMedia" -> ActivationTiming.REBIND
-    else -> ActivationTiming.RESTART
+    HideHomeTabs.TOP_ID, HideHomeTabs.BOTTOM_ID, "TransparentBottomBar" -> RESTART
+    else -> error("Missing activation policy for $id")
 }
 
 // Check the entire proposed configuration at the settings boundary. Existing imported strings

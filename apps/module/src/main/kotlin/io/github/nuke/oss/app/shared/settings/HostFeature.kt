@@ -1,5 +1,6 @@
 package io.github.nuke.oss.app.shared.settings
 
+import io.github.nuke.oss.app.shared.process.MirrorStatus
 import io.github.nuke.oss.core.FeatureState
 
 // The switch and saved options describe intent. Only an active instance has running option values.
@@ -13,13 +14,15 @@ data class HostFeature(
     val timing: ActivationTiming = ActivationTiming.RESTART,
     val hold: FeatureHold? = null,
     val revision: Long = 0,
+    val mirror: MirrorStatus? = null,
+    val earlierEventsPending: Boolean = false,
 )
 
 enum class FeatureHold { APPLYING, TIMEOUT, LISTEN_FAILED, WAITING_NETWORK, LOCKED, MISSING_ADAPTATION, OPTIONS_UNAVAILABLE, SAFE_MODE, APPLY_FAILED, SAVE_FAILED, WAITING_SHORTCUT, FALLBACK }
 
 enum class FeatureDisplay {
     WAITING_NETWORK, ACTIVE, OFF, PRESET, OPTION_PRESET, APPLYING, NEXT_EVENT, REBIND, REFRESH, WAITING_SHORTCUT, FALLBACK,
-    ON_AFTER_RESTART, OFF_AFTER_RESTART, OPTIONS_AFTER_RESTART,
+    ON_AFTER_RESTART, OFF_AFTER_RESTART, OPTIONS_AFTER_RESTART, PARTIAL_RESTART,
     LOCKED, MISSING_ADAPTATION, SAFE_MODE, FAILED, UNAVAILABLE,
 }
 
@@ -46,8 +49,9 @@ fun HostFeature.display(): FeatureDisplay {
         state == FeatureState.INSTALLING -> FeatureDisplay.APPLYING
         configured && state != FeatureState.ACTIVE -> FeatureDisplay.ON_AFTER_RESTART
         !configured && state == FeatureState.ACTIVE -> FeatureDisplay.OFF_AFTER_RESTART
+        configured && options.any { it.pending } -> FeatureDisplay.OPTIONS_AFTER_RESTART
+        earlierEventsPending -> FeatureDisplay.PARTIAL_RESTART
         !configured -> if (options.any { it.saved != it.option.defaultValue() }) FeatureDisplay.PRESET else FeatureDisplay.OFF
-        options.any { it.pending } -> FeatureDisplay.OPTIONS_AFTER_RESTART
         timing == ActivationTiming.PRESET -> FeatureDisplay.OPTION_PRESET
         timing == ActivationTiming.NEXT_EVENT -> FeatureDisplay.NEXT_EVENT
         timing == ActivationTiming.REFRESH -> FeatureDisplay.REFRESH

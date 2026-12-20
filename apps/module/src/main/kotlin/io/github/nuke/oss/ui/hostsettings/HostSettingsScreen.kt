@@ -55,6 +55,7 @@ import io.github.nuke.oss.BuildConfig
 import io.github.nuke.oss.app.shared.init.ManualRescan
 import io.github.nuke.oss.app.shared.settings.ActivityRecord
 import io.github.nuke.oss.app.shared.settings.ActivationTiming
+import io.github.nuke.oss.app.shared.process.MirrorStatus
 import io.github.nuke.oss.app.shared.settings.FeatureDisplay
 import io.github.nuke.oss.app.shared.settings.editable
 import io.github.nuke.oss.app.shared.settings.display
@@ -204,13 +205,14 @@ internal fun HostSettingsScreen(
         )
         if (confirmRestart && restartNeeded) {
             val leave = { confirmRestart = false; onClose() }
+            val shared = changes.any { it.timing.crossProcess }
             NukeDialog(
                 visible = true,
                 onDismissRequest = leave,
-                title = stringResource(R.string.host_restart_prompt_title),
+                title = stringResource(if (shared) R.string.host_restart_prompt_processes else R.string.host_restart_prompt_title),
                 actions = {
                     NukeDialogTextButton(stringResource(R.string.host_restart_prompt_leave), leave, Modifier.weight(1f))
-                    NukeDialogAccentButton(stringResource(R.string.host_restart_prompt_confirm), {
+                    NukeDialogAccentButton(stringResource(if (shared) R.string.host_restart_prompt_main else R.string.host_restart_prompt_confirm), {
                         confirmRestart = false
                         onRestartHost()
                     }, Modifier.weight(1f))
@@ -220,8 +222,10 @@ internal fun HostSettingsScreen(
                 val message = stringResource(R.string.host_restart_prompt_message) + "\n" + names.joinToString("\n")
                 val forceStop = if (changes.any { it.timing == ActivationTiming.FORCE_STOP }) stringResource(R.string.host_feature_force_stop) else null
                 val miniApp = if (changes.any { it.timing == ActivationTiming.NEW_PROCESS }) stringResource(R.string.host_feature_new_process) else null
+                val sync = if (changes.any { it.mirror == MirrorStatus.FAILED }) stringResource(R.string.host_feature_mirror_failed) else null
+                val plugins = if (changes.any { it.display() == FeatureDisplay.PARTIAL_RESTART }) stringResource(R.string.host_restart_prompt_plugins) else null
                 OptionsBodyText(
-                    listOfNotNull(message, forceStop, miniApp).joinToString("\n\n"),
+                    listOfNotNull(message, sync, forceStop, miniApp, plugins).joinToString("\n\n"),
                     Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
                 )
             }
@@ -549,8 +553,8 @@ private fun ShortcutGroup(state: HostSettingsUiState, onToggle: (String, Boolean
 
 @Composable
 private fun FeatureStatusText(feature: HostFeature) {
-    if (feature.display() != FeatureDisplay.OFF || feature.timing == ActivationTiming.REBIND) {
-        val warning = debugStatus(feature, null) == DebugStatus.LOCKED
+    if (feature.display() != FeatureDisplay.OFF || feature.timing == ActivationTiming.REBIND || feature.mirror != null) {
+        val warning = feature.mirror == MirrorStatus.FAILED || debugStatus(feature, null) == DebugStatus.LOCKED
         OptionsBodyText(activationText(feature), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, warning = warning)
     }
 }

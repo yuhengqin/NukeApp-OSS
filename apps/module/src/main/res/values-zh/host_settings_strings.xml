@@ -37,8 +37,14 @@
     <string name="host_feature_rebind">加载新内容或重新打开页面后生效</string>
     <string name="host_feature_off_rebind">已关闭，刷新内容或重新打开页面后恢复默认行为</string>
     <string name="host_feature_unavailable">无法获取运行状态，请重新打开设置</string>
+    <string name="host_feature_main_on">主进程已开启。</string>
+    <string name="host_feature_main_off">主进程已关闭。</string>
+    <string name="host_feature_mirror_written">已写入新子进程使用的设置，存活的子进程可能仍用旧值。</string>
+    <string name="host_feature_mirror_failed">子进程设置同步失败。新进程可能沿用旧设置或不加载相关功能。请检查存储空间，重启抖音后再核对。</string>
+    <string name="host_feature_plugin_partial">后续加载已使用新名单。已加载或错过初始化的插件需重启抖音才能按新名单处理。</string>
+    <string name="host_feature_plugin_stopped">已停止拦截。重启抖音后，之前被拦截的插件才能重新初始化。</string>
     <string name="host_feature_force_stop">请在系统设置中强行停止抖音后再打开，普通重启可能保留旧进程。</string>
-    <string name="host_feature_new_process">重启抖音和相关小程序进程后生效，重新进入小程序可能复用旧进程。</string>
+    <string name="host_feature_new_process">重启抖音和相关小程序或小游戏进程后生效。重新进入可能复用旧进程。</string>
     <string name="host_feature_kept">新设置已保存，应用失败，仍在使用原设置</string>
     <string name="host_feature_stopped">新设置已保存，应用失败，功能未运行</string>
     <string name="host_options_preset_hint">功能已关闭。保存的参数将在下次开启时使用。</string>
@@ -136,9 +142,9 @@
     <string name="host_feature_recall">阻止消息撤回</string>
     <string name="host_feature_recall_description">被撤回的消息保持可读，默认也包括你自己撤回的；可以在聊天里标出被保留的消息。</string>
     <string name="host_feature_bottom_tabs">隐藏底部菜单项</string>
-    <string name="host_feature_bottom_tabs_description">从底部栏移除所选项。只勾选你的抖音里实际存在的项。</string>
+    <string name="host_feature_bottom_tabs_description">重启抖音后隐藏所选底部菜单项。请至少保留一个实际显示的菜单项。</string>
     <string name="host_feature_top_tabs">隐藏顶部菜单项</string>
-    <string name="host_feature_top_tabs_description">从视频上方的标签栏移除所选项。只勾选你的抖音里实际存在的项。</string>
+    <string name="host_feature_top_tabs_description">重启抖音后隐藏所选顶部菜单项。请至少保留一个实际显示的菜单项。</string>
     <string name="host_feature_play_speed">自定义播放倍速</string>
     <string name="host_feature_play_speed_description">每个视频都以你选择的倍速开始播放。</string>
     <string name="host_feature_cache_count">离线缓存数量</string>
@@ -156,7 +162,7 @@
     <string name="host_option_danmaku_words">屏蔽词</string>
     <string name="host_option_danmaku_words_description">每行一个词，会加到抖音自己的列表里。</string>
     <string name="host_option_dpi">DPI</string>
-    <string name="host_option_dpi_description">0 表示保持抖音默认。1 到 169 的值会被拒绝。</string>
+    <string name="host_option_dpi_description">可填 170–1000，填 0 恢复默认。更改和恢复默认都需重启抖音。</string>
     <string name="host_choice_speed_host">跟随抖音</string>
     <string name="host_choice_bottom_home">首页</string>
     <string name="host_choice_bottom_familiar">朋友</string>
@@ -347,7 +353,7 @@
     <string name="host_choice_video_size_fit">适应宽度</string>
     <string name="host_choice_video_size_fill">铺满屏幕</string>
     <string name="host_feature_bottom_bar">底栏透明</string>
-    <string name="host_feature_bottom_bar_description">去掉底栏背景，让视频透过底栏显示。</string>
+    <string name="host_feature_bottom_bar_description">重启抖音后去掉底栏背景，让视频透过底栏显示。恢复背景也需重启。</string>
     <string name="host_feature_share_panel">隐藏分享页面菜单</string>
     <string name="host_feature_share_panel_description">从分享面板里去掉所选的操作。</string>
     <string name="host_option_share_actions">隐藏的操作</string>
@@ -389,7 +395,7 @@
     <string name="host_option_quality_skip_large">文件大于此大小不设置（MB）</string>
     <string name="host_option_quality_skip_large_description">0 表示不限文件大小。</string>
     <string name="host_feature_plugin_updates">阻止抖音热更新</string>
-    <string name="host_feature_plugin_updates_description">阻止抖音加载列出的热更新插件。</string>
+    <string name="host_feature_plugin_updates_description">在后续加载时拦截名单内的热更新插件，无法卸载已经加载的插件。</string>
     <string name="host_option_blocked_plugins">阻止的插件</string>
     <string name="host_option_blocked_plugins_description">每行一个插件包名。抖音加载的每个插件第一次出现时会写入模块日志。</string>
     <string name="host_feature_status_bar">隐藏状态栏</string>
@@ -753,7 +759,7 @@
     <string name="host_feature_auto_original_media">自动勾选原图</string>
     <string name="host_feature_auto_original_media_description">进入聊天相册或电商新版选图页时默认勾选原图，仍可手动取消。开启后重新进入选图页生效。</string>
     <string name="host_feature_disable_hot_updates">禁用热更新（代码补丁）</string>
-    <string name="host_feature_disable_hot_updates_description">阻止 Reparo 代码补丁初始化和检查，在抖音的每个进程里生效。已加载补丁不能实时还原；不阻止 Gecko 动态页面、插件或服务端配置更新。更改开关后，请强行停止抖音再打开。</string>
+    <string name="host_feature_disable_hot_updates_description">在支持的抖音进程中阻止 Reparo 初始化和检查。模块启动前加载的补丁仍可能执行。不影响 Gecko 页面、插件或服务端配置。更改后请强行停止抖音再打开。</string>
     <string name="host_feature_hide_teen_mode_dialog">隐藏青少年模式弹窗</string>
     <string name="host_feature_hide_teen_mode_dialog_description">下次出现青少年模式提示时隐藏弹窗，已打开的弹窗不受影响。</string>
     <string name="host_feature_skip_mini_app_real_name">跳过小程序实名弹窗</string>

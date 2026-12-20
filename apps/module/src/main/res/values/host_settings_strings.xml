@@ -39,8 +39,14 @@
     <string name="host_feature_rebind">Applies when new content loads or you reopen the page</string>
     <string name="host_feature_off_rebind">Off. Refresh the content or reopen the page to restore the default behavior.</string>
     <string name="host_feature_unavailable">Runtime state unavailable. Reopen settings.</string>
+    <string name="host_feature_main_on">Active in the main process.</string>
+    <string name="host_feature_main_off">Off in the main process.</string>
+    <string name="host_feature_mirror_written">Settings saved for new child processes. Existing ones may still use earlier settings.</string>
+    <string name="host_feature_mirror_failed">Child settings failed to sync. New processes may use old settings or skip these features. Check storage and restart Douyin to retry.</string>
+    <string name="host_feature_plugin_partial">New rules apply to future plugin loads. Restart Douyin to cover earlier initialization.</string>
+    <string name="host_feature_plugin_stopped">Blocking is off. Restart Douyin to let previously blocked plugins initialize.</string>
     <string name="host_feature_force_stop">Force stop Douyin in system settings, then reopen it. A normal restart may leave old processes running.</string>
-    <string name="host_feature_new_process">Restart Douyin and the mini app processes. Reopening a mini app may reuse its old process.</string>
+    <string name="host_feature_new_process">Restart Douyin and the affected mini app or game processes. Reopening a mini app may reuse its old process.</string>
     <string name="host_feature_kept">Saved but could not apply. Previous settings remain in use.</string>
     <string name="host_feature_stopped">Saved but could not apply. The feature is not running.</string>
     <string name="host_options_preset_hint">This feature is off. Saved options will be used the next time it starts.</string>
@@ -138,9 +144,9 @@
     <string name="host_feature_recall">Keep recalled messages</string>
     <string name="host_feature_recall_description">Recalled messages stay readable, including ones you recall yourself unless you turn that off. Kept messages can be marked in the chat.</string>
     <string name="host_feature_bottom_tabs">Hide bottom bar tabs</string>
-    <string name="host_feature_bottom_tabs_description">Removes the chosen tabs from the bottom bar. Only tick tabs your app actually shows.</string>
+    <string name="host_feature_bottom_tabs_description">Hides the selected bottom tabs after restarting Douyin. Leave at least one visible tab.</string>
     <string name="host_feature_top_tabs">Hide top strip tabs</string>
-    <string name="host_feature_top_tabs_description">Removes the chosen tabs from the strip above the feed. Only tick tabs your app actually shows.</string>
+    <string name="host_feature_top_tabs_description">Hides the selected top tabs after restarting Douyin. Leave at least one visible tab.</string>
     <string name="host_feature_play_speed">Custom playback speed</string>
     <string name="host_feature_play_speed_description">Starts every video at the speed you choose.</string>
     <string name="host_feature_cache_count">Offline cache count</string>
@@ -158,7 +164,7 @@
     <string name="host_option_danmaku_words">Words</string>
     <string name="host_option_danmaku_words_description">One word per line. Added to the host\'s own list.</string>
     <string name="host_option_dpi">DPI</string>
-    <string name="host_option_dpi_description">0 keeps the host density. Values from 1 to 169 are rejected.</string>
+    <string name="host_option_dpi_description">Use 170–1000 or 0 for the default density. Restart Douyin after changing or resetting it.</string>
     <string name="host_choice_speed_host">Host default</string>
     <string name="host_choice_bottom_home">Home</string>
     <string name="host_choice_bottom_familiar">Friends</string>
@@ -349,7 +355,7 @@
     <string name="host_choice_video_size_fit">Fit to width</string>
     <string name="host_choice_video_size_fill">Fill the screen</string>
     <string name="host_feature_bottom_bar">Transparent bottom bar</string>
-    <string name="host_feature_bottom_bar_description">Removes the bottom bar background so the video shows behind it.</string>
+    <string name="host_feature_bottom_bar_description">Removes the bottom bar background after restarting Douyin. Restart again to restore it.</string>
     <string name="host_feature_share_panel">Trim the share panel</string>
     <string name="host_feature_share_panel_description">Removes the chosen actions from the share panel.</string>
     <string name="host_option_share_actions">Hidden actions</string>
@@ -391,7 +397,7 @@
     <string name="host_option_quality_skip_large">Skip files larger than (MB)</string>
     <string name="host_option_quality_skip_large_description">0 applies the quality whatever the file size.</string>
     <string name="host_feature_plugin_updates">Block hot-update plugins</string>
-    <string name="host_feature_plugin_updates_description">Stops Douyin from loading the listed hot-update plugins.</string>
+    <string name="host_feature_plugin_updates_description">Blocks listed plugins on future loads. Already loaded plugins cannot be unloaded.</string>
     <string name="host_option_blocked_plugins">Blocked plugins</string>
     <string name="host_option_blocked_plugins_description">One plugin package per line. Each plugin Douyin loads is written to the module log the first time.</string>
     <string name="host_feature_status_bar">Hide the status bar</string>
@@ -755,7 +761,7 @@
     <string name="host_feature_auto_original_media">Tick original images by default</string>
     <string name="host_feature_auto_original_media_description">Ticks the original-image option when the chat album or the e-commerce picker opens. You can still untick it. Takes effect the next time the picker opens.</string>
     <string name="host_feature_disable_hot_updates">Disable code hot updates</string>
-    <string name="host_feature_disable_hot_updates_description">Stops the code patch loader (Reparo) from initializing and from checking for patches, in every Douyin process. Patches already applied are not undone, and Gecko pages, plugins and server settings are not blocked. After switching it, force-stop Douyin and open it again.</string>
+    <string name="host_feature_disable_hot_updates_description">Blocks Reparo initialization and checks in supported Douyin processes. Patches loaded before Nuke starts may still run. This does not affect Gecko pages, plugins or server settings. Force stop Douyin and reopen it after changes.</string>
     <string name="host_feature_hide_teen_mode_dialog">Hide the teen mode dialog</string>
     <string name="host_feature_hide_teen_mode_dialog_description">Hides the next teen mode prompt. A dialog already on screen stays open.</string>
     <string name="host_feature_skip_mini_app_real_name">Skip the mini app real-name prompt</string>

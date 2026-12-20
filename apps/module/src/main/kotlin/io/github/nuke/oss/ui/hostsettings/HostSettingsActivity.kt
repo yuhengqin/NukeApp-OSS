@@ -109,8 +109,7 @@ class HostSettingsActivity : ComponentActivity() {
                     onRemoveBackground = settings::removeBackground,
                     onUnlock = settings::unlock,
                     onCleanConfig = {
-                        settings.cleanConfig()
-                        restartHost(this)
+                        if (settings.cleanConfig()) restartHost(this)
                     },
                     onExportConfig = { exportConfig.launch(configFileName()) },
                     // With nothing to report the picker is not opened; the screen says so instead of writing an empty file.

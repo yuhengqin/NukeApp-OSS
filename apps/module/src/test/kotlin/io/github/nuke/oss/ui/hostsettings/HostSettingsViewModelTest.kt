@@ -4,6 +4,11 @@ import io.github.nuke.oss.app.shared.diagnostics.FailurePhases
 import io.github.nuke.oss.app.shared.diagnostics.FailureRecord
 import io.github.nuke.oss.app.shared.diagnostics.MemoryDiagnosticsStore
 import io.github.nuke.oss.app.shared.init.SetupStore
+import io.github.nuke.oss.app.shared.process.ChildSettings
+import io.github.nuke.oss.app.shared.process.MirrorState
+import io.github.nuke.oss.app.shared.process.MirrorStatus
+import io.github.nuke.oss.app.shared.process.ProcessMirror
+import io.github.nuke.oss.app.shared.settings.ActivationPolicy
 import io.github.nuke.oss.app.shared.settings.ConfigKind
 import io.github.nuke.oss.app.shared.settings.ConversationsOption
 import io.github.nuke.oss.app.shared.settings.ActivationTiming
@@ -258,6 +263,47 @@ class HostSettingsViewModelTest {
         fresh.unlock("a")
         assertEquals(setOf("b"), fresh.state.value.failures.keys)
         assertEquals(setOf("b"), diagnostics.stored.keys)
+    }
+
+    @Test fun `a whole file import publishes shared defaults and a failed cleanup preserves preferences`() {
+        val directory = kotlin.io.path.createTempDirectory("settings-import").toFile()
+        val file = directory.resolve("mirror")
+        val mirror = ProcessMirror(file)
+        val children = ChildSettings(mirror) {}
+        val switches = object : FeatureSwitches {
+            override fun read(featureId: String, default: Boolean) = configValues.all()["enabled.$featureId"] as? Boolean ?: default
+            override fun write(featureId: String, enabled: Boolean) = configValues.put("enabled.$featureId", enabled)
+        }
+        val feature = FeatureDefault("a", false, ActivationPolicy(ActivationTiming.NEW_PROCESS))
+        val settings = HostSettingsController(listOf(feature), switches, children = children) {
+            listOf(FeatureStatus("a", FeatureState.DISABLED))
+        }
+        children.start(mapOf("key" to "value")) { outcomes ->
+            MirrorState("build", mapOf("a" to switches.read("a", false)), false, emptySet(), outcomes)
+        }
+        val session = HostSettingsSession("host", settings, ui, setup, { account }, noContacts, diagnostics, config, noEnvironment)
+        val model = HostSettingsViewModel(session)
+        val defaults = config.export()
+        model.setEnabled("a", true)
+        val enabled = config.export()
+        assertEquals(0, session.importConfig(defaults))
+        assertEquals(false, mirror.read("build")?.switches?.get("a"))
+        assertEquals(1, session.importConfig(enabled))
+        model.refresh()
+        assertEquals(FeatureDisplay.ON_AFTER_RESTART, model.state.value.features.single().display())
+        assertEquals(MirrorStatus.WRITTEN, model.state.value.features.single().mirror)
+        assertEquals(true, mirror.read("build")?.switches?.get("a"))
+        assertTrue(file.delete())
+        assertTrue(file.mkdir())
+        val blocker = file.resolve("blocker").apply { writeText("test") }
+        assertFalse(model.cleanConfig())
+        assertEquals(ConfigNotice.CleanFailed, model.state.value.configNotice)
+        assertEquals(enabled, config.export())
+        assertTrue(blocker.delete())
+        assertTrue(model.cleanConfig())
+        assertFalse(file.exists())
+        assertEquals(defaults, config.export())
+        directory.delete()
     }
 
     @Test fun `cleaning the configuration empties the store`() {

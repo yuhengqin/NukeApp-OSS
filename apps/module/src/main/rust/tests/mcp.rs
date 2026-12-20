@@ -184,11 +184,9 @@ impl Fixture {
     }
 
     fn with(config: Value, bearer: String) -> Fixture {
-        Self::reaching(Reach::Loopback, config, bearer)
-    }
-
-    fn reaching(reach: Reach, config: Value, bearer: String) -> Fixture {
-        let server = Arc::new(Server::open(0, reach, Config::parse(&config.to_string())).unwrap());
+        // The server unit tests check LAN admission without exposing a test listener.
+        let config = Config::parse(&config.to_string());
+        let server = Arc::new(Server::open(0, Reach::Loopback, config).unwrap());
         let app = Arc::new(Mutex::new(App {
             account: Ok(ACCOUNT.to_owned()),
             contacts: Ok(vec![
@@ -1017,9 +1015,8 @@ fn marking_everything_read_needs_its_permission_and_a_token_that_reaches_every_c
 }
 
 #[test]
-fn a_server_for_the_local_network_still_answers_this_device() {
-    let (stored, bearer) = token(7, json!({}));
-    let fixture = Fixture::reaching(Reach::Lan, json!({ "tokens": [stored] }), bearer);
+fn a_local_ping_still_requires_authentication() {
+    let fixture = Fixture::start(json!({}));
     assert_eq!(fixture.rpc("ping", json!({}))["result"], json!({}));
     assert_eq!(
         fixture

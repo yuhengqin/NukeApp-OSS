@@ -22,6 +22,7 @@ import io.github.nuke.oss.app.shared.dex.UsesDexQueries
 import io.github.nuke.oss.app.shared.dex.DexResolver
 import io.github.nuke.oss.app.shared.dex.DexSearch
 import io.github.nuke.oss.app.shared.dex.DexQueryUnavailable
+import io.github.nuke.oss.app.shared.process.ChildSettings
 import io.github.nuke.oss.app.shared.process.MirrorState
 import io.github.nuke.oss.app.shared.process.ProcessMirror
 import io.github.nuke.oss.app.shared.registry.HostProcess
@@ -152,7 +153,7 @@ internal class TikTokServices(
     val directories: MediaDirectories? = null,
 )
 
-// Hooks only the Douyin main process. Features install lazily through FeatureManager, so a failed Dex lookup
+// Only the main process owns the settings store. Features install lazily through FeatureManager, so a failed Dex lookup
 // leaves that feature FAILED without blocking the others.
 class TikTokHostAdapter internal constructor(
     private val services: (HostPaths, RuntimeLifetime) -> TikTokServices,
@@ -181,17 +182,7 @@ class TikTokHostAdapter internal constructor(
     internal fun registerMain(environment: HostEnvironment, manager: FeatureManager, paths: HostPaths): HostSettingsController? {
         val host = services(paths, environment.lifetime)
         val worker = diagnosticsWorker ?: diagnosticsWorker(environment.lifetime)
-        (host.switches as? MirroredSwitches)?.onFailure = { environment.logger.log("process_mirror_failed ${it.javaClass.simpleName}") }
         val loader = environment.event.hostClassLoader
-        // Failures are recorded from here on. A feature with a record stays off until it is unlocked on the debug
-        // page, and safe mode keeps every feature off; both still register, so the settings list and status show them.
-        val recorder = FailureRecorder(
-            host.diagnostics, setOf(SettingsEntry.ID, INIT_ID, HotReloadDexCacheGuard.ID), manager, environment.logger, worker,
-        )
-        manager.failureSink = recorder
-        val locked = recorder.locked()
-        val safeMode = host.diagnostics.safeMode()
-        if (safeMode || locked.isNotEmpty()) environment.logger.log("features_held safe_mode=$safeMode locked=${locked.size}")
         // Register the initial options once. Live candidates receive the entire validated draft instead.
         val switches = ShortcutSwitches(host.switches, host.options)
         val optionRegistry = OptionRegistry(host.options)
@@ -204,6 +195,18 @@ class TikTokHostAdapter internal constructor(
         val services = servicesFor(optionRegistry::values)
         val features = generatedHookEntries.filter { HostProcess.MAIN in it.processes }
             .flatMap { entry -> entry.create(services).map { Built(it, entry.enabledByDefault, entry) } }
+        val shared = features.filter { it.entry.processes != HostProcess.MAIN_ONLY }.associate { it.feature.id to it.default }
+        val children = ChildSettings(host.mirror, environment.logger)
+        // Failures are recorded from here on. A feature with a record stays off until it is unlocked on the debug
+        // page, and safe mode keeps every feature off; both still register, so the settings list and status show them.
+        val recorder = FailureRecorder(
+            host.diagnostics, setOf(SettingsEntry.ID, INIT_ID, HotReloadDexCacheGuard.ID), manager, environment.logger, worker,
+            onFailureProcessed = { if (it in shared) children.sync() },
+        )
+        manager.failureSink = recorder
+        val locked = recorder.locked()
+        val safeMode = host.diagnostics.safeMode()
+        if (safeMode || locked.isNotEmpty()) environment.logger.log("features_held safe_mode=$safeMode locked=${locked.size}")
         val pending = host.resolver.pending()
         environment.lifetime.pendingAdaptation = pending.size
         if (pending.isNotEmpty()) {
@@ -334,7 +337,13 @@ class TikTokHostAdapter internal constructor(
                 services.settings.select(features.single { it.feature.id == SettingsProfileEntry.ID }.feature, manager, { true })
             }
         }
-        writeMirror(environment, host, features, safeMode, held)
+        children.start(host.resolver.outcomes()) { outcomes ->
+            val locks = shared.keys.filterTo(mutableSetOf()) { recorder.pendingPhase(it) != null } + recorder.locked()
+            MirrorState(
+                host.scope, shared.mapValues { (id, default) -> host.switches.read(id, default) },
+                host.diagnostics.safeMode(), locks, outcomes,
+            )
+        }
         val scripts = registerScripts(environment, manager, host, loader, paths, safeMode, locked, worker)
         val collector = EnvironmentCollector(
             environment.event.loaderId, environment.event.framework,
@@ -343,8 +352,9 @@ class TikTokHostAdapter internal constructor(
         ) { host.resolver.status() }
         // The entry is how switches get changed, so it is always on and not itself switchable.
         val controller = HostSettingsController(
-            features.map { (feature, default, entry) -> FeatureDefault(feature.id, default, activationPolicy(feature.id, entry.processes)) },
-            switches, optionRegistry.features(), host.options, coordinator, validate = ::validateSettings, snapshot = manager::snapshot,
+            features.map { (feature, default, entry) -> FeatureDefault(feature.id, default, activationPolicy(feature, entry.processes)) },
+            switches, optionRegistry.features(), host.options, coordinator, validate = ::validateSettings,
+            children = children, snapshot = manager::snapshot,
         )
         // The streak journal is the only activity record a feature keeps so far.
         val streakAccount = CustomCommentStyle.accountUserId(loader)
@@ -359,8 +369,12 @@ class TikTokHostAdapter internal constructor(
                 .flatMap { it.create(saved) }.mapNotNull { feature ->
                     (feature as? UsesDexQueries)?.let { feature.id to it }
                 }.toMap()
-        }, publish = { entries, locks ->
-            publishMirror(host, features, host.diagnostics.safeMode(), locks, entries)
+        }, publish = { entries, _ ->
+            try {
+                children.publish(entries)
+            } finally {
+                coordinator.changed()
+            }
         }, lifetime = environment.lifetime)
         manager.register(SettingsEntry(
             services.settings, controller, host.ui, host.setup, host.diagnostics, host.config, host.resolver, loader, environment.event.build, collector,
@@ -448,24 +462,6 @@ class TikTokHostAdapter internal constructor(
         return held
     }
 
-    // What the child processes read: the switches of the features that run in them, the held-off features, safe mode and
-    // the complete Dex results. Only after the Dex analysis, so a child never sees a half-analysed build.
-    private fun writeMirror(environment: HostEnvironment, host: TikTokServices, features: List<Built>, safeMode: Boolean, locked: Set<String>) {
-        try {
-            publishMirror(host, features, safeMode, locked, host.resolver.outcomes())
-        } catch (error: java.io.IOException) {
-            environment.logger.log("process_mirror_failed ${error.javaClass.simpleName}")
-        }
-    }
-
-    private fun publishMirror(
-        host: TikTokServices, features: List<Built>, safeMode: Boolean, locked: Set<String>, outcomes: Map<String, String>,
-    ) = synchronized(host.mirror) {
-        val shared = features.filter { it.entry.processes != HostProcess.MAIN_ONLY }
-        val switches = shared.associate { it.feature.id to host.switches.read(it.feature.id, it.default) }
-        host.mirror.write(MirrorState(host.scope, switches, safeMode, locked, outcomes))
-    }
-
     // A child process of the host: no settings screen, no init and no store of its own. It installs the features that
     // are declared for its kind of process and switched on, from the main process's mirror, and searches no Dex.
     private fun registerChild(environment: HostEnvironment, manager: FeatureManager, paths: HostPaths, process: HostProcess) {
@@ -520,16 +516,6 @@ class TikTokHostAdapter internal constructor(
         const val INIT_ID = "Init"
         const val MIRROR_FILE = "process-mirror.json"
         const val FEATURE_FILES = "no_backup/nuke/feature-files"
-    }
-}
-
-// The switches the settings screen writes, with the shared state for child processes kept in step with them.
-internal class MirroredSwitches(private val inner: FeatureSwitches, private val mirror: ProcessMirror, private val scope: String) : FeatureSwitches {
-    var onFailure: (java.io.IOException) -> Unit = {}
-    override fun read(featureId: String, default: Boolean) = inner.read(featureId, default)
-    override fun write(featureId: String, enabled: Boolean) {
-        inner.write(featureId, enabled)
-        try { mirror.updateSwitch(scope, featureId, enabled) } catch (error: java.io.IOException) { onFailure(error) }
     }
 }
 
@@ -630,7 +616,7 @@ private fun hostServices(paths: HostPaths, lifetime: RuntimeLifetime): TikTokSer
     lifetime.own { store.close() }
     val background = File(directory, "home-background")
     // An absent switch takes the feature's default; the settings entry writes explicit values.
-    val switches = MirroredSwitches(object : FeatureSwitches {
+    val switches = object : FeatureSwitches {
         override fun read(featureId: String, default: Boolean) = store.getBoolean("enabled.$featureId", default)
         override fun write(featureId: String, enabled: Boolean) {
             val key = "enabled.$featureId"
@@ -651,7 +637,7 @@ private fun hostServices(paths: HostPaths, lifetime: RuntimeLifetime): TikTokSer
                 }
             }
         }
-    }, mirror, scope)
+    }
     val ui = ValuesUiConfigStore(object : UiConfigValues {
         override fun getInt(key: String, default: Int) = store.getInt(key, default)
         override fun getLong(key: String, default: Long) = store.getLong(key, default)
@@ -713,7 +699,7 @@ private fun hostServices(paths: HostPaths, lifetime: RuntimeLifetime): TikTokSer
         override fun setSafeMode(enabled: Boolean) { store.putBoolean(SAFE_MODE_KEY, enabled) }
     }
     // Only feature-state is handed over as values: the DexKit cache is a store of its own and never reaches a config file,
-    // but cleaning forgets it, and removes the mirror the child processes read, so the next start analyses again.
+    // but cleaning forgets it after the session has removed the child mirror, so the next start analyses again.
     val values = object : ConfigValues {
         override fun boolean(key: String) = store.getBoolean(key, false)
         override fun string(key: String): String? = store.getString(key, null)
@@ -736,7 +722,6 @@ private fun hostServices(paths: HostPaths, lifetime: RuntimeLifetime): TikTokSer
         normalize = ShortcutSwitches::normalizeConfig,
     ) {
         background.delete()
-        mirror.delete()
     }
     // One JSON value per script beside the switches; not a preference, so a config export leaves scripts out.
     val scriptStates = KeyedScriptStates(

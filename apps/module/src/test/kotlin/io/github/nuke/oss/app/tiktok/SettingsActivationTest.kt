@@ -26,7 +26,7 @@ class SettingsActivationTest : HookHarness() {
     private val registry = OptionRegistry(store)
     private val services = testServices(resolver(), loader, registry = registry)
     private val defaults = generatedHookEntries.filter { HostProcess.MAIN in it.processes }.flatMap { entry ->
-        entry.create(services).map { FeatureDefault(it.id, entry.enabledByDefault, activationPolicy(it.id, entry.processes)) }
+        entry.create(services).map { FeatureDefault(it.id, entry.enabledByDefault, activationPolicy(it, entry.processes)) }
     }
     private val controller = HostSettingsController(
         defaults, object : FeatureSwitches {
@@ -51,6 +51,31 @@ class SettingsActivationTest : HookHarness() {
                 if (it.onlyPresets()) ActivationResult.PRESET else ActivationResult.APPLIED
             },
         ) { listOf(FeatureStatus(id, if (running) FeatureState.ACTIVE else FeatureState.DISABLED)) }
+    }
+
+    @Test fun `resetting density and changing either navigation list wait for a new host`() {
+        val dpi = runtime("CustomDpi", true, mapOf("dpi" to 320))
+        val reset = dpi.setOptions("CustomDpi", mapOf("dpi" to 0)).single()
+        assertEquals(ActivationTiming.HOST_START, reset.timing)
+        assertEquals(FeatureDisplay.OPTIONS_AFTER_RESTART, reset.display())
+        assertEquals(320L, reset.options.single().running)
+        assertEquals(FeatureDisplay.ACTIVE, dpi.setOptions("CustomDpi", mapOf("dpi" to 320)).single().display())
+        assertEquals(FeatureDisplay.OFF_AFTER_RESTART, dpi.set("CustomDpi", false).single().display())
+
+        val bottom = runtime(HideHomeTabs.BOTTOM_ID, true)
+        val top = runtime(HideHomeTabs.TOP_ID, true)
+        for ((entry, id, tab) in listOf(
+            Triple(bottom, HideHomeTabs.BOTTOM_ID, "homepage_profile"),
+            Triple(top, HideHomeTabs.TOP_ID, "homepage_tablive"),
+        )) {
+            val pending = entry.setOptions(id, mapOf("hidden" to setOf(tab))).single()
+            assertEquals(FeatureDisplay.OPTIONS_AFTER_RESTART, pending.display())
+            assertEquals(emptySet<String>(), pending.options.single().running)
+            assertEquals(setOf(tab), pending.options.single().saved)
+        }
+        bottom.setOptions(HideHomeTabs.BOTTOM_ID, mapOf("hidden" to emptySet<String>()))
+        assertEquals(FeatureDisplay.ACTIVE, bottom.entries().single().display())
+        assertEquals(FeatureDisplay.OPTIONS_AFTER_RESTART, top.entries().single().display())
     }
 
     @Test fun `the automatic comment delay is a preset until automatic checks resume`() {
@@ -139,7 +164,7 @@ class SettingsActivationTest : HookHarness() {
         val rows = controller.entries()
         assertEquals(featureLabels.keys, rows.map { it.id }.toSet())
         val nextEvent = setOf(
-            "DisableDoubleTapDigg", "DoubleTapOpenComment", "PauseOnPlaybackCompleted",
+            "BlockPluginUpdates", "DisableDoubleTapDigg", "DoubleTapOpenComment", "PauseOnPlaybackCompleted",
             "BlockForegroundPlaybackResume", "DisableUpdateChecks", "KeepFeedOnReturn",
             "KeepUnavailableVideo", "AllowUncopyrightedBackgroundPlay", "SkipSplashAd",
             "HideProfileVisits", "LiftForwardLimit", "BlockTypingStatusUpload",
@@ -187,10 +212,17 @@ class SettingsActivationTest : HookHarness() {
                 in rebind -> ActivationTiming.REBIND
                 "DisableHotUpdates" -> ActivationTiming.FORCE_STOP
                 "SkipMinorCheck", "SkipMiniAppRealName", "SkipMiniAppRewardAds", "SkipMiniAppInterstitialAds" -> ActivationTiming.NEW_PROCESS
-                else -> ActivationTiming.RESTART
+                "CustomDpi" -> ActivationTiming.HOST_START
+                "HideHomeBottomTabs", "HideHomeTopTabs", "TransparentBottomBar" -> ActivationTiming.RESTART
+                else -> error("Unexpected feature ${feature.id}")
             }
             val policy = defaults.single { it.id == feature.id }.policy
             assertEquals(feature.id, expected, policy.timing)
+            assertEquals(feature.id, feature.id in setOf("KeepAutoplayOn", "HideFeedComponents", "TimedClose"), policy.project != null)
+            assertEquals(feature.id, feature.id == "BlockPluginUpdates", policy.earlierEventsPending != null)
+            val projection = policy.project != null
+            val history = policy.earlierEventsPending != null
+            println("policy|${feature.id}|${policy.timing}|$projection|$history")
             for (entry in feature.options) {
                 val timing = when ("${feature.id}/${entry.option.key}") {
                     "HideAvatarRings/daily" -> ActivationTiming.NEXT_EVENT
@@ -202,7 +234,10 @@ class SettingsActivationTest : HookHarness() {
                     "ShowPreciseCounts/live" -> ActivationTiming.REBIND
                     else -> expected
                 }
-                assertEquals(feature.id, timing, policy.resolve(false, setOf(entry.option.key)))
+                val actual = policy.resolve(false, setOf(entry.option.key))
+                val path = "${feature.id}/${entry.option.key}"
+                assertEquals(path, timing, actual)
+                println("policy|$path|$actual|$projection|$history")
             }
             if (!expected.needsRestart && feature.options.isNotEmpty()) {
                 val all = feature.options.map { it.option.key }.toSet()
@@ -211,8 +246,6 @@ class SettingsActivationTest : HookHarness() {
             assertEquals(feature.id, if (expected.needsRestart) expected else ActivationTiming.IMMEDIATE, feature.timing)
             for (entry in feature.options) assertNotNull(optionLabel(feature.id, entry.option.key))
         }
-        val live = rows.filter { it.id in nextEvent || it.id in rebind || it.id in refresh || it.id in tasks }
-        println("Live coverage: ${live.size} features, ${live.sumOf { it.options.size }} keys")
         println("Settings coverage: ${rows.size} features, ${registry.features().size} configurable, ${rows.sumOf { it.options.size }} keys")
     }
 

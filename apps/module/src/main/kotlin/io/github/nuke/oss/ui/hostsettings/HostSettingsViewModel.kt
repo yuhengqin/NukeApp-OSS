@@ -77,6 +77,10 @@ internal class PendingRestart(val id: String, val switch: Boolean?, val options:
 internal fun restartPending(features: List<HostFeature>): Map<String, PendingRestart> = buildMap {
     for (feature in features) {
         val pending = when (feature.display()) {
+            FeatureDisplay.PARTIAL_RESTART -> PendingRestart(
+                feature.id, feature.configured,
+                if (feature.configured) feature.options.associate { it.option.key to it.saved } else emptyMap(),
+            )
             FeatureDisplay.ON_AFTER_RESTART -> PendingRestart(feature.id, true, feature.options.associate { it.option.key to it.saved })
             FeatureDisplay.OFF_AFTER_RESTART -> {
                 // For a single-choice group the selected row represents both sides of the switch.
@@ -93,6 +97,7 @@ internal fun restartPending(features: List<HostFeature>): Map<String, PendingRes
 }
 
 internal sealed interface ConfigNotice {
+    data object CleanFailed : ConfigNotice
     data object InvalidOptions : ConfigNotice
     data object Blocked : ConfigNotice
     data class WriteFailed(val restored: Boolean) : ConfigNotice
@@ -142,15 +147,17 @@ internal class HostSettingsViewModel(private val session: HostSettingsSession?) 
     // Clearing a record unlocks the feature: from the next host start it loads again by its own switch.
     fun unlock(featureId: String) {
         val target = session ?: return
-        target.diagnostics.clear(featureId)
+        target.unlock(featureId)
         refresh()
     }
 
     // Resets every preference and record of the module in this host; the caller restarts the host, since running
     // features and this screen still hold the old values.
-    fun cleanConfig() {
-        session?.rescan?.cancel()
-        session?.config?.clean()
+    fun cleanConfig(): Boolean {
+        val target = session ?: return false
+        if (target.cleanConfig()) return true
+        mutableState.update { it.copy(configNotice = ConfigNotice.CleanFailed) }
+        return false
     }
 
     suspend fun exportConfig(resolver: ContentResolver, uri: Uri) {
@@ -227,7 +234,7 @@ internal class HostSettingsViewModel(private val session: HostSettingsSession?) 
     // Takes effect at the next host start; turning it on restarts the host from the screen.
     fun setSafeMode(enabled: Boolean) {
         val target = session ?: return
-        target.diagnostics.setSafeMode(enabled)
+        target.setSafeMode(enabled)
         refresh()
     }
 

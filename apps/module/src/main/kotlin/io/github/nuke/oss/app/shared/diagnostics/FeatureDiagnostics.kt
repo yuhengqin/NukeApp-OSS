@@ -114,6 +114,7 @@ internal class FailureRecorder(
     private val manager: FeatureManager,
     private val logger: Logger,
     private val worker: Executor,
+    private val onFailureProcessed: (String) -> Unit = {},
     private val clock: () -> Long = System::currentTimeMillis,
 ) : FeatureFailureSink {
     private val reported = ConcurrentHashMap.newKeySet<String>()
@@ -171,6 +172,8 @@ internal class FailureRecorder(
         } catch (storeError: RuntimeException) {
             logger.log("feature=${record.featureId} diagnostics_write_failed ${storeError.javaClass.name}")
         }
+        // Even if persistence failed, the pending hold still protects newly started children.
+        onFailureProcessed(record.featureId)
     }
 
     // Cover the interval before the worker has persisted the lock, including a failed write.
