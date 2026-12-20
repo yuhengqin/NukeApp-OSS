@@ -165,7 +165,7 @@
 | F047 | 分享与转发 · 快捷复制直链 | `CopyMediaLinks` | 新数据或重绑 | 下一次分享面板绑定。注销旧点击回调，已复制的地址不改。 | [CopyMediaLinks.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/feed/CopyMediaLinks.kt) L24 |
 | F049 | 推荐流 · 自动连播 | `KeepAutoplayOn` | 依条件生效 | 模块方案等新的播放上下文。宿主方案依赖 ViewModel 构造，涉及它的切换先重启。页面按钮仍可即时切换。 | [KeepAutoPlayOn.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/playback/KeepAutoPlayOn.kt) L89 |
 | F054 | 布局与显示 · 隐藏状态栏 | `HideStatusBar` | 刷新当前界面 | 确认播放状态及窗口后重算。撤销旧延迟显示任务，和净屏各自释放自己的隐藏请求。 | [HideStatusBar.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/screen/HideStatusBar.kt) L31 |
-| F057 | 播放控制 · 进度条添加时间 | `ProgressTime` | 刷新当前界面 | 现有进度条下一次进度更新，未找到则等绑定。停用取消排队任务并删除注入文字。 | [ProgressTime.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/playback/ProgressTime.kt) L34 |
+| F057 | 播放控制 · 进度条添加时间 | `ProgressTime` | 刷新当前界面 | 已有进度条等有效播放进度，找不到则等绑定。暂停时重新开启不显示虚假的零时长，停用移除文字并取消排队任务。 | [ProgressTime.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/playback/ProgressTime.kt) L34 |
 | F059 | 广告 · 视频章节广告跳过 | `SkipChapterAds` | 下次事件 | 下次有效进度事件。先确认前台、作品和播放器，保留该作品已处理章节，避免重复跳转。 | [SkipChapterAds.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/ads/SkipChapterAds.kt) L66 |
 | F061 | 布局与显示 · 沉浸小白条 | `TransparentNavigationBar` | 刷新当前界面 | 当前可验证窗口立即更新，失焦等恢复。撤销本功能请求时保留其他窗口效果。 | [TransparentNavigationBar.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/screen/TransparentNavigationBar.kt) L22 |
 | F062 | 视频页面 · 视频底部添加信息 | `VideoBottomInfo` | 新数据或重绑 | 底部信息行等布局绑定。先移除旧行和延迟任务；模板可按当前作品、进度重绘。 | [VideoBottomInfo.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/feed/VideoBottomInfo.kt) L87 |
@@ -180,7 +180,7 @@
 | F076 | 消息 · 左滑回复消息 | `ReplyBySwipe` | 新数据或重绑 | 下次聊天页面建立手势关联。关闭先禁用旧手势，再移除触控代理，未完成手势不得触发回复。 | [ReplyBySwipe.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/chat/ReplyBySwipe.kt) L74 |
 | F077 | 消息 · 长按消息导航栏 | `MessageTabMenu` | 刷新当前界面 | 恢复消息标签视图后接管长按，找不到时等重新绑定。关闭菜单并还原原监听，既有操作不重复执行。 | [MessageTabMenu.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/chat/MessageTabMenu.kt) L75 |
 | F078 | 个人主页 · 作者主页复制按钮 | `AddAuthorInfoRow` | 新数据或重绑 | 下一次作者页绑定。增删复制按钮，清理延迟任务与监听，防止不同用户复用上一页数据。 | [AuthorInfoRow.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/feed/AuthorInfoRow.kt) L90 |
-| F082 | 评论 · 隐藏评论点赞/踩 | `HideCommentButtons` | 新数据或重绑 | 新版等状态对象建立，旧版等评论行绑定。分别恢复模型、可见性，保留单路可用的适配语义。 | [HideCommentButtons.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/comment/HideCommentButtons.kt) L57 |
+| F082 | 评论 · 隐藏评论点赞/踩 | `HideCommentButtons` | 新数据或重绑 | 按状态字段赋值或评论行绑定生效，支持继承的绑定方法。返回时重新检查保留的评论列表，停用恢复原标志与可见性。 | [HideCommentButtons.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/comment/HideCommentButtons.kt) L61 |
 | F083 | 评论 · 评论区外观 | `CommentPanelLook` | 刷新当前界面 | 当前评论页可定位则重套样式，否则等创建或重置。关闭恢复原文字、背景及分享入口。 | [CommentPanelLook.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/comment/CommentPanelLook.kt) L64 |
 | F086 | 评论 · 打开评论区暂停视频 | `PauseOnCommentOpen` | 下次事件 | 下一次评论打开且已识别播放器。关闭仅恢复由本功能暂停且仍属同一作品的播放。 | [PauseOnCommentOpen.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/comment/PauseOnCommentOpen.kt) L42 |
 | F087 | 评论 · 评论详情 | `CommentDetails` | 新数据或重绑 | 下次长按评论或打开分享面板。清理旧行、重试和失效点击，保留已有收藏文件。 | [CommentDetails.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/comment/CommentDetails.kt) L88 |
@@ -244,8 +244,8 @@
 | O109 | 右侧不喜欢按钮 · 点击后需要二次确认 | `AddDislikeButton/confirm` | 下次事件 | 下一次点击采用新确认策略。旧弹窗只处理一次，作品切换后旧确认不得执行。 | [AddDislikeButton.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/feed/AddDislikeButton.kt) L182 |
 | O110 | 消息下方发送时间 · 时间格式 | `MessageSendTime/pattern` | 新数据或重绑 | 校验格式，已有聊天行重新绑定时刷新文字。缺少适配器上下文时重开聊天页。 | [MessageSendTime.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/chat/MessageSendTime.kt) L60 |
 | O111 | 消息下方发送时间 · 文字颜色 | `MessageSendTime/color` | 新数据或重绑 | 已挂载标签也要重设颜色。清空时恢复默认颜色，不能依赖只在创建时运行的代码。 | [MessageSendTime.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/chat/MessageSendTime.kt) L60 |
-| O113 | 隐藏评论点赞/踩 · 隐藏点赞 | `HideCommentButtons/like` | 新数据或重绑 | 下次评论行绑定或状态重建隐藏赞。关闭恢复原值，与踩按钮独立，支持仅一条适配路径。 | [HideCommentButtons.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/comment/HideCommentButtons.kt) L121 |
-| O114 | 隐藏评论点赞/踩 · 隐藏踩 | `HideCommentButtons/dislike` | 新数据或重绑 | 下次评论行绑定或状态重建隐藏踩。两项都关时撤掉无用订阅并恢复原状。 | [HideCommentButtons.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/comment/HideCommentButtons.kt) L121 |
+| O113 | 隐藏评论点赞/踩 · 隐藏点赞 | `HideCommentButtons/like` | 新数据或重绑 | 下次评论行绑定或状态重建隐藏赞。切换时重新检查已有列表，关闭恢复原值，踩按钮独立。 | [HideCommentButtons.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/comment/HideCommentButtons.kt) L136 |
+| O114 | 隐藏评论点赞/踩 · 隐藏踩 | `HideCommentButtons/dislike` | 新数据或重绑 | 下次评论行绑定或状态重建隐藏踩。切换时重新检查已有列表，两项都关时撤掉订阅并恢复原状。 | [HideCommentButtons.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/comment/HideCommentButtons.kt) L135 |
 | O118 | 长按复制文本 · 长按复制 | `LongPressCopy/targets` | 新数据或重绑 | 评论等下次菜单、文案等下次长按、签名等重绑。按集合增减监听，恢复原长按属性。 | [ViewFeatures.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/feed/ViewFeatures.kt) L121 |
 
 <a id="batch-5"></a>
