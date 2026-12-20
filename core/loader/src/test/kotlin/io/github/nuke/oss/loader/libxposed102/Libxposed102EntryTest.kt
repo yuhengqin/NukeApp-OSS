@@ -3,6 +3,7 @@ package io.github.nuke.oss.loader.libxposed102
 import android.app.AppComponentFactory
 import android.content.pm.ApplicationInfo
 import io.github.libxposed.api.XposedModuleInterface.*
+import io.github.libxposed.api.XposedInterface
 import org.junit.Assert.*
 import org.junit.Test
 import io.github.nuke.oss.backend.libxposed102.testing.TestModernFramework
@@ -10,6 +11,9 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage
 import io.github.nuke.oss.common.ProcessEntryGate
 import io.github.nuke.oss.loader.LoaderProfile
 import io.github.nuke.oss.core.Logger
+import io.github.nuke.oss.core.FeatureState
+import io.github.nuke.oss.core.FeatureStatus
+import io.github.nuke.oss.core.RuntimeSnapshot
 import io.github.nuke.oss.hook.testing.FakeHookBackend
 import io.github.nuke.oss.loader.xposed82.Xposed82Entry
 import java.util.Properties
@@ -525,6 +529,87 @@ class Libxposed102EntryTest {
         })
         assertEquals(1, detachedCount)
         assertEquals(1, frameworkForTest.unhooks.get())
+    }
+
+    @Test fun `incoming generation distinguishes adaptation, partial restoration and business verification`() {
+        val cases = listOf(
+            Triple(ReloadState(3, setOf("Init"), true), setOf("Init"), "PENDING_ADAPTATION"),
+            Triple(ReloadState(0, setOf("first", "second"), true), setOf("first"), "PARTIAL"),
+            Triple(ReloadState(0, setOf("first"), false), setOf("first"), "PARTIAL"),
+            Triple(ReloadState(0, setOf("first"), true), setOf("first"), "READY_FOR_VERIFICATION"),
+        )
+        for ((state, active, expectedStatus) in cases) {
+            val (observed, framework) = incomingReload(state, active)
+            assertEquals(expectedStatus, observed.status)
+            assertEquals(state, observed.state)
+            assertEquals(active, observed.active)
+            assertTrue(framework.logs.any { "status=$expectedStatus phase=initialized" in it })
+        }
+    }
+
+    @Test fun `a rejected physical hook replacement cannot report readiness or attach a duplicate`() {
+        var retired = 0
+        val target = javaClass.getDeclaredMethod("keepTarget")
+        val old = object : XposedInterface.HookHandle {
+            override fun getExecutable() = target
+            override fun getId() = "old-hook"
+            override fun unhook() { retired++ }
+            override fun replaceHook(hooker: XposedInterface.Hooker): XposedInterface.HookHandle = error("replacement failed")
+        }
+        val (observation, framework) = incomingReload(ReloadState(0, setOf("first"), true), setOf("first"), listOf(old)) { services ->
+            val callbacks = object : io.github.nuke.oss.hook.api.BackendCallbacks {
+                override fun enter(frame: io.github.nuke.oss.hook.api.BackendFrame): io.github.nuke.oss.hook.api.InvocationToken = error("unexpected call")
+                override fun exit(frame: io.github.nuke.oss.hook.api.BackendFrame, token: io.github.nuke.oss.hook.api.InvocationToken) = Unit
+            }
+            assertThrows(IllegalStateException::class.java) { services.backend.attach(target, callbacks) }
+        }
+        assertEquals("PARTIAL", observation.status)
+        assertEquals(1, observation.replacementFailures)
+        assertEquals(1, observation.retired)
+        assertEquals(1, retired)
+        assertEquals(0, framework.attaches.get())
+    }
+
+    private fun incomingReload(
+        state: ReloadState,
+        active: Set<String>,
+        handles: List<XposedInterface.HookHandle> = emptyList(),
+        install: (BootstrapServices) -> Unit = {},
+    ): Pair<ReloadObservation, TestModernFramework> {
+        val framework = TestModernFramework()
+        val observations = ArrayList<ReloadObservation>()
+        val incoming = Libxposed102Entry(TestProfile, { 42 to 10001 }, {
+            object : RuntimeBootstrap {
+                override fun accept(event: LoadEvent, services: BootstrapServices): BootstrapResult {
+                    install(services)
+                    return BootstrapResult.Started(object : RuntimeSessionView {
+                        override fun snapshot() = RuntimeSnapshot(event.build, event.process, "test", services.backend.id,
+                            active.map { FeatureStatus(it, FeatureState.ACTIVE) })
+                        override fun reloadState() = state
+                        override fun recordReload(observation: ReloadObservation) { observations += observation }
+                        override fun close() = Unit
+                    })
+                }
+            }
+        }, { true }, { it == "owner" }, { "new-owner" }, { javaClass.classLoader })
+        incoming.attachFramework(framework, Runnable {})
+        val param = object : HotReloadedParam {
+            override fun getProcessName() = "com.ss.android.ugc.aweme"
+            override fun isSystemServer() = false
+            override fun getExtras(): android.os.Bundle? = null
+            override fun getSavedInstanceState() = mapOf(
+                Libxposed102Entry.STATE_OWNER_TOKEN to "owner",
+                Libxposed102Entry.STATE_GENERATION to "2",
+                Libxposed102Entry.STATE_PROCESS_NAME to getProcessName(),
+                Libxposed102Entry.STATE_PACKAGE_NAME to getProcessName(),
+                Libxposed102Entry.STATE_DATA_DIR to "/data/user/0/host",
+                Libxposed102Entry.STATE_APK_PATH to "/data/app/host/base.apk",
+            )
+            override fun getOldHookHandles() = handles
+        }
+        incoming.onHotReloaded(param)
+        incoming.onHotReloaded(param)
+        return observations.single() to framework
     }
 
     private fun oldHandleFor(framework: TestModernFramework, target: java.lang.reflect.Method): io.github.libxposed.api.XposedInterface.HookHandle {

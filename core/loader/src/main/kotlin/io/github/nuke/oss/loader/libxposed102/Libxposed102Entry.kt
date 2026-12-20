@@ -23,7 +23,7 @@ import java.util.UUID
 class Libxposed102Entry internal constructor(
     private val profile: LoaderProfile,
     private val processIds: () -> Pair<Int, Int>,
-    bootstrapFactory: () -> RuntimeBootstrap,
+    private val bootstrapFactory: () -> RuntimeBootstrap,
     private val claim: () -> Boolean,
     private val handoff: (String) -> Boolean,
     private val ownerToken: () -> String,
@@ -47,7 +47,7 @@ class Libxposed102Entry internal constructor(
         { gate.token },
     )
 
-    private val bootstrap by lazy(bootstrapFactory)
+    private var runtimeBootstrap: RuntimeBootstrap? = null
     private var processName: String? = null
     private var packageName: String? = null
     private var hostPaths: HostPaths? = null
@@ -59,6 +59,8 @@ class Libxposed102Entry internal constructor(
     private var moduleAttempted = false
     private var packageAttempted = false
     private var reloadingOut = false
+
+    private fun bootstrap(): RuntimeBootstrap = runtimeBootstrap ?: bootstrapFactory().also { runtimeBootstrap = it }
 
     @Synchronized override fun onModuleLoaded(param: ModuleLoadedParam) {
         if (param.isSystemServer || !profile.isTargetProcess(param.processName.substringBefore(':'), param.processName)) {
@@ -91,7 +93,7 @@ class Libxposed102Entry internal constructor(
         val paths = HostPaths(param.applicationInfo.dataDir, param.applicationInfo.sourceDir)
         hostPaths = paths
         val (pid, uid) = processIds()
-        val result = bootstrap.accept(
+        val result = bootstrap().accept(
             LoadEvent(
                 ProcessIdentity(pid, uid, name, param.packageName), requireNotNull(identity),
                 "libxposed102", LoadStage.HOST_CLASSLOADER_READY, param.classLoader,
@@ -162,6 +164,12 @@ class Libxposed102Entry internal constructor(
             return false
         } finally {
             session = null
+            // A framework may keep the outgoing entry alive while it replaces old physical handles.
+            // Release the closed runtime graph even if that entry is still reachable.
+            runtimeBootstrap = null
+            services = null
+            backend = null
+            identity = null
         }
         reloadLog("HANDOFF", "closed", "next=${generation + 1L} closeMillis=${(System.nanoTime() - closingAt) / 1_000_000} previousActive=${active.joinToString(",")}")
         return true
@@ -229,7 +237,7 @@ class Libxposed102Entry internal constructor(
         }
         try {
             val (pid, uid) = processIds()
-            val result = bootstrap.accept(
+            val result = bootstrap().accept(
                 LoadEvent(
                     ProcessIdentity(pid, uid, param.processName, pkg),
                     createdIdentity,

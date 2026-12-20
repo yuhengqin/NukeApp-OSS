@@ -112,7 +112,11 @@ class RuntimeLifetime(val hostPackage: String? = null) {
             if (closing) return
             closing = true
             accepting = false
-            resources.asReversed().toList()
+            resources.asReversed().toList().also {
+                resources.clear()
+                participants.clear()
+                recovery.clear()
+            }
         }
         var failure: Throwable? = null
         fun attempt(action: () -> Unit) {
@@ -123,6 +127,10 @@ class RuntimeLifetime(val hostPackage: String? = null) {
         owned.forEach { close -> attempt { close(deadline) } }
         val workers = synchronized(lock) { threads.toList() }
         workers.forEach { thread -> attempt { deadline.await(thread) } }
+        synchronized(lock) {
+            threads.clear()
+            tasks.clear()
+        }
         failure?.let { throw it }
     }
 }
