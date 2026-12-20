@@ -128,6 +128,27 @@ class LiveBindingsRobolectricTest {
         assertEquals(View.INVISIBLE, parent.visibility)
     }
 
+    @Test fun reattachingToAPausedBarWaitsForTheFirstPlaybackSample() {
+        val root = FrameLayout(activity)
+        val bar = SeekBar(activity).apply { x = 10f }
+        root.addView(bar)
+        val before = AndroidProgressLabel()
+        before.attach(bar)
+        before.show("0:17/0:19")
+        main.idle()
+        before.close()
+        val after = AndroidProgressLabel()
+        after.attach(bar)
+        main.idle()
+        assertEquals(2, root.childCount)
+        val text = root.getChildAt(1) as TextView
+        assertTrue(text.text.isEmpty())
+        after.show("0:18/0:19")
+        main.idle()
+        assertEquals("0:18/0:19", text.text.toString())
+        after.close()
+    }
+
     @Test fun progressUpdatesCannotRecreateTheLabelAfterClosure() {
         val root = FrameLayout(activity)
         val bar = SeekBar(activity).apply { x = 10f }

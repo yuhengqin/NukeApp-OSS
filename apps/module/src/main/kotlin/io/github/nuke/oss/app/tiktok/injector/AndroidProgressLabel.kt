@@ -37,9 +37,9 @@ internal class AndroidProgressLabel : ProgressLabel {
             if (closed || view.x + view.y == 0f) return@post
             val parent = view.parent as? ViewGroup ?: return@post
             val existing = parent.findViewWithTag<TextView>(TAG)
+            // Leave the label empty until playback supplies the first sample.
             val added = existing ?: TextView(view.context).apply {
                 tag = TAG
-                text = "0:00/0:00"
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
                 setSingleLine(true)
                 setTextColor(Color.parseColor("#CBCBCB"))
