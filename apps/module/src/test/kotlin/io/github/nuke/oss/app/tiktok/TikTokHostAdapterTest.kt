@@ -37,6 +37,13 @@ class TikTokHostAdapterTest {
         fun onDoubleTap(tag: String) { taps++ }
     }
 
+    object FakeDexCacheExpandOpt {
+        var oneArgCalls = 0
+        var fourArgCalls = 0
+        @JvmStatic fun expand(size: Int): Boolean { oneArgCalls++; return size > 1024 }
+        @JvmStatic fun expand(a: Int, b: Int, c: Int, d: Int): Boolean { fourArgCalls++; return a > 1024 }
+    }
+
     private val method = FakePanel::class.java.getDeclaredMethod("onDoubleTap", String::class.java)
     private val backend = FakeHookBackend()
     private val paths = HostPaths("/data/user/0/host", "/data/app/host/base.apk")
@@ -66,6 +73,7 @@ class TikTokHostAdapterTest {
         entries: MutableMap<String, String> = HashMap(),
         written: MutableMap<String, Boolean>? = null,
         hotReloadEnabled: Boolean = false,
+        dexCacheGuardTarget: String = HotReloadDexCacheGuard.TARGET_CLASS,
     ) = TikTokHostAdapter({ _, _ ->
         val cache = object : DexCache {
             override fun get(key: String) = entries[key]
@@ -98,7 +106,7 @@ class TikTokHostAdapterTest {
                     if (value == null) values.remove(key) else values[key] = value
                 }
             })
-    }, presenter, prompts, Executor { it.run() }, hotReloadEnabled = hotReloadEnabled)
+    }, presenter, prompts, Executor { it.run() }, hotReloadEnabled = hotReloadEnabled, dexCacheGuardTarget = dexCacheGuardTarget)
 
     private fun register(adapter: TikTokHostAdapter, e: LoadEvent = event) =
         adapter.register(HostEnvironment(e, backend.id, Logger {}), manager)
@@ -318,9 +326,27 @@ class TikTokHostAdapterTest {
     @Test fun `hot reload dex cache guard registers only for debug libxposed102 main process`() {
         val envLifetime = RuntimeLifetime(HostScope.TIKTOK)
         val modernEvent = event.copy(loaderId = "libxposed102")
-        services(hotReloadEnabled = true).register(HostEnvironment(modernEvent, backend.id, Logger {}, envLifetime), manager)
+        FakeDexCacheExpandOpt.oneArgCalls = 0
+        FakeDexCacheExpandOpt.fourArgCalls = 0
+        services(
+            hotReloadEnabled = true,
+            dexCacheGuardTarget = FakeDexCacheExpandOpt::class.java.name,
+        ).register(HostEnvironment(modernEvent, backend.id, Logger {}, envLifetime), manager)
         assertEquals(FeatureState.ACTIVE, manager.snapshot().single { it.id == HotReloadDexCacheGuard.ID }.state)
         assertTrue(HotReloadDexCacheGuard.ID in envLifetime.expectedFeatures())
+
+        val oneArg = FakeDexCacheExpandOpt::class.java.getDeclaredMethod("expand", Int::class.javaPrimitiveType)
+        val fourArg = FakeDexCacheExpandOpt::class.java.getDeclaredMethod(
+            "expand",
+            Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType,
+        )
+        assertEquals(false, backend.call(oneArg, null, 4096))
+        assertEquals(false, backend.call(fourArg, null, 4096, 4096, 4096, 4096))
+        assertEquals(0, FakeDexCacheExpandOpt.oneArgCalls)
+        assertEquals(0, FakeDexCacheExpandOpt.fourArgCalls)
 
         val releaseManager = FeatureManager("g-rel", DefaultHookService(FakeHookBackend(), HookFailureSink {}), Logger {})
         services(hotReloadEnabled = false).register(HostEnvironment(modernEvent, backend.id, Logger {}), releaseManager)
@@ -338,5 +364,50 @@ class TikTokHostAdapterTest {
         val childEvent = modernEvent.copy(process = modernEvent.process.copy(processName = "${HostScope.TIKTOK}:push"))
         services(hotReloadEnabled = true).register(HostEnvironment(childEvent, backend.id, Logger {}), childManager)
         assertFalse(childManager.snapshot().any { it.id == HotReloadDexCacheGuard.ID })
+    }
+
+    @Test fun `safe mode does not enable or install hot reload dex cache guard`() {
+        diagnostics.setSafeMode(true)
+        FakeDexCacheExpandOpt.oneArgCalls = 0
+        FakeDexCacheExpandOpt.fourArgCalls = 0
+        val envLifetime = RuntimeLifetime(HostScope.TIKTOK)
+        val modernEvent = event.copy(loaderId = "libxposed102")
+        services(
+            hotReloadEnabled = true,
+            dexCacheGuardTarget = FakeDexCacheExpandOpt::class.java.name,
+        ).register(HostEnvironment(modernEvent, backend.id, Logger {}, envLifetime), manager)
+
+        val guardStatus = manager.snapshot().single { it.id == HotReloadDexCacheGuard.ID }
+        assertEquals(FeatureState.DISABLED, guardStatus.state)
+        assertFalse(HotReloadDexCacheGuard.ID in envLifetime.expectedFeatures())
+        assertTrue(manager.snapshot().none { it.id != SettingsEntry.ID && it.state == FeatureState.ACTIVE })
+
+        val oneArg = FakeDexCacheExpandOpt::class.java.getDeclaredMethod("expand", Int::class.javaPrimitiveType)
+        val fourArg = FakeDexCacheExpandOpt::class.java.getDeclaredMethod(
+            "expand",
+            Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType,
+        )
+        assertEquals(true, backend.call(oneArg, null, 4096))
+        assertEquals(true, backend.call(fourArg, null, 4096, 4096, 4096, 4096))
+        assertEquals(1, FakeDexCacheExpandOpt.oneArgCalls)
+        assertEquals(1, FakeDexCacheExpandOpt.fourArgCalls)
+    }
+
+    @Test fun `missing dex cache expand opt reports guard as FAILED and keeps other features active`() {
+        val envLifetime = RuntimeLifetime(HostScope.TIKTOK)
+        val modernEvent = event.copy(loaderId = "libxposed102")
+        services(
+            hotReloadEnabled = true,
+            dexCacheGuardTarget = "com.example.missing.DexCacheExpandOpt",
+        ).register(HostEnvironment(modernEvent, backend.id, Logger {}, envLifetime), manager)
+
+        val guardStatus = manager.snapshot().single { it.id == HotReloadDexCacheGuard.ID }
+        assertEquals(FeatureState.FAILED, guardStatus.state)
+        assertTrue(guardStatus.reason.orEmpty().contains("class_not_found"))
+        assertTrue(HotReloadDexCacheGuard.ID in envLifetime.expectedFeatures())
+        assertEquals(FeatureState.ACTIVE, state().state)
     }
 }

@@ -19,38 +19,59 @@ internal class HotReloadDexCacheGuard(
 ) : RuntimeFeature {
     override val id = ID
 
+    sealed interface State {
+        data object Idle : State
+        data class Unavailable(val reason: String) : State
+        data class InstallFailed(val reason: String) : State
+        data class Active(val hookedMethods: Int) : State
+        data object Closed : State
+    }
+
+    @Volatile var state: State = State.Idle
+        private set
+
     override fun install(scope: FeatureScope) {
         val target = try {
             Class.forName(targetClassName, false, hostClassLoader)
-        } catch (_: ClassNotFoundException) {
-            logger.log("feature=$id dex_cache_expand_opt_unavailable reason=class_not_found")
-            return
+        } catch (error: ClassNotFoundException) {
+            failUnavailable("class_not_found", error)
         } catch (error: LinkageError) {
-            logger.log("feature=$id dex_cache_expand_opt_unavailable reason=${error.javaClass.simpleName}")
-            return
+            failUnavailable(error.javaClass.simpleName, error)
         } catch (error: SecurityException) {
-            logger.log("feature=$id dex_cache_expand_opt_unavailable reason=${error.javaClass.simpleName}")
-            return
+            failUnavailable(error.javaClass.simpleName, error)
         }
 
         val methods = OVERLOADS.mapNotNull { parameters -> findGuardTarget(target, parameters) }
         if (methods.isEmpty()) {
-            logger.log("feature=$id dex_cache_expand_opt_unavailable reason=no_matching_methods")
-            return
+            failUnavailable("no_matching_methods", null)
         }
 
-        methods.forEachIndexed { index, method ->
-            method.isAccessible = true
-            scope.hooks.install(
-                method,
-                HookSpec(
-                    id = "SkipExpand$index",
-                    requiredCapabilities = setOf(HookCapability.EARLY_RETURN),
-                    before = { it.returnEarly(false) },
-                ),
-            )
+        try {
+            methods.forEachIndexed { index, method ->
+                method.isAccessible = true
+                scope.hooks.install(
+                    method,
+                    HookSpec(
+                        id = "SkipExpand$index",
+                        requiredCapabilities = setOf(HookCapability.EARLY_RETURN),
+                        before = { it.returnEarly(false) },
+                    ),
+                )
+            }
+        } catch (error: Throwable) {
+            state = State.InstallFailed(error.message ?: error.javaClass.simpleName)
+            logger.log("feature=$id dex_cache_expand_guard_install_failed reason=${error.javaClass.simpleName}")
+            throw error
         }
+        scope.own(AutoCloseable { state = State.Closed })
+        state = State.Active(methods.size)
         logger.log("feature=$id dex_cache_expand_guard_installed methods=${methods.size}")
+    }
+
+    private fun failUnavailable(reason: String, cause: Throwable?): Nothing {
+        state = State.Unavailable(reason)
+        logger.log("feature=$id dex_cache_expand_opt_unavailable reason=$reason")
+        throw DexCacheExpandUnavailableException(reason, "DexCacheExpandOpt unavailable ($reason): $targetClassName", cause)
     }
 
     private fun findGuardTarget(target: Class<*>, parameters: Array<Class<*>>): Method? {
@@ -78,3 +99,8 @@ internal class HotReloadDexCacheGuard(
         )
     }
 }
+
+// Thrown when the host does not expose DexCacheExpandOpt or its expected static boolean expand overloads,
+// so FeatureManager marks the guard FAILED rather than reporting a false-positive ACTIVE state.
+internal class DexCacheExpandUnavailableException(val reason: String, message: String, cause: Throwable? = null) :
+    IllegalStateException(message, cause)

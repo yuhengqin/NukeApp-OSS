@@ -147,6 +147,7 @@ class TikTokHostAdapter internal constructor(
     private val prompts: HostPromptsFactory,
     private val diagnosticsWorker: Executor? = null,
     private val hotReloadEnabled: Boolean = false,
+    private val dexCacheGuardTarget: String = HotReloadDexCacheGuard.TARGET_CLASS,
 ) : HostAdapter {
     internal constructor(presenter: (BuildIdentity, Logger) -> InitPresenter, prompts: HostPromptsFactory) : this(
         ::hostServices,
@@ -213,10 +214,12 @@ class TikTokHostAdapter internal constructor(
         }
         val held = locked + holdUnlocated(features, host.resolver, recorder, locked, environment.logger)
         if (hotReloadEnabled && environment.event.loaderId == "libxposed102") {
-            val guard = HotReloadDexCacheGuard(loader, environment.logger)
+            val guard = HotReloadDexCacheGuard(loader, environment.logger, dexCacheGuardTarget)
             manager.register(guard)
-            manager.setEnabled(guard.id, true)
-            environment.lifetime.expect(guard.id)
+            if (!safeMode) {
+                environment.lifetime.expect(guard.id)
+                manager.setEnabled(guard.id, true)
+            }
         }
         for ((feature, default) in features) {
             manager.register(feature)
