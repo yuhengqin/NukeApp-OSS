@@ -336,6 +336,44 @@ Android 13 的 [ThreadPoolExecutor](https://android.googlesource.com/platform/li
 
 设备独占期间先备份并核对原包和状态。恢复 0.1.2（versionCode 6）后，启动前后及回到原桌面时，APK 和 5 个状态文件的摘要、目录清单、属主、权限与 SELinux 标签均与备份匹配。原有 33 项激活清单一致。临时脚本及授权随状态恢复清除，设备临时目录已移除，未留下 reverse，原有 ADB Shell 的非交互式 root 授权仍可用。见 `diff-initial.json`、`restore.jsonl`、`diff-after.json`、`doctor-after.json` 及 `cleanup.log`。
 
+### 2026-12-20 LinearAlloc 持续增长与首代加载器滞留深挖
+
+本轮从 `dev` 的 `2ffeffa` 开始。独立备份、脱敏实验数据、只读 ART 检查器及日志均保存在本机忽略目录 `artifacts/reload-memory-deep/`。原始堆转储、临时 worktree 和临时诊断 APK 已在分析完成后清理。
+
+#### ART LinearAlloc 持续增长的根因与修复
+
+结合真机（PJA110，Android 13，ART APEX `339990000`）拉取的 `libart.so`（SHA-256 `8ee6de4a42e576226deb97ae69f610b2fcd3f3f0ae58926e6b3fa860087212da`）、`libartbase.so`（SHA-256 `5f49aa8aa62f45f1cbe04f4f6dacddb496cfa089516cc7975be18ec4dfd11338`）及自研只读检查器 `art_linear_inspect.c` 直接对账 `/proc/<pid>/mem` 与 `/proc/<pid>/smaps`（虚拟大小偏差 0 KiB，常驻页偏差 0–72 KiB）：
+
+- **正常回收路径（排除项）**：`Runtime::arena_pool_`（`+0x210`，`low_4gb=false`）承载全部 `dalvik-LinearAlloc` 映射。`ClassLinker::DeleteClassLoader`（`0x2a059c`）在类加载器卸载时销毁其 `ArenaAllocator` 并通过 `MemMapArenaPool::FreeArenaChain` 归还链表；后台 `Heap::Trim()` 调用 `TrimMaps()` 对空闲链表逐块执行 `madvise(MADV_DONTNEED)`。20 轮实测中每次 `trim` 后 `freeArenas` 常驻页均归零且可被后续代际复用（如 `384 → 0`、`558 → 11`）。非 boot `ClassLoader` 汇总在干净 `trim` 点保持有界（`28.5–29.9 MiB`），`unaccounted`（含 `DexCachePair<Class>`）稳定在 `13.1–14.1 MiB`。
+- **已证实的主泄漏根因（宿主 `libjato.so`）**：抖音的 `libjato.so`（`com.bytedance.common.jato.boost.DexCacheExpandOpt.expandInner`）在启动后约 20–50 秒通过 `ShadowHook` 挂钩 `art::ClassLinker::RegisterDexFileLocked`（`0x99df0..0x9a050`）。其初始全量扫描（`0x994b8..0x994c4`）与注册钩子（`0x99e80..0x99e8c`）在调用 `ClassLinker::GetOrCreateAllocatorForClassLoader(class_linker, loader)` 时均硬编码 `mov x1, xzr`（`loader = nullptr`），将每个新注册 DEX 的扩容 `resolvedMethods`（`4096 × 16 = 64 KiB`）和 `resolvedFields`（`4096 × 16 = 64 KiB`）强制分配进进程级永不销毁的 `Runtime::linear_alloc_`（`bootLinearAlloc`），并立即 `memset` 清零触发缺页（每加载 1 个 DEX 永久常驻 `+128 KiB`）。扫描抖音 `base.apk` 全部 55 个 DEX 确认，`expandInner` 仅出现在 `classes53.dex`，且无 `DexCacheExpandOpt.expand(...)` 以外的直接调用者。
+- **已证实的放大器（Android 13 ART）**：`libart.so` `LinearAlloc::AllocAlign16`（`0x52241c`）与 `libartbase.so` `ArenaAllocator::AllocWithMemoryToolAlign16`（`0x1ba3c`）计算对齐填充的指令序列为 `sub w9, w8, #1; and x9, x9, #0xf; sub x9, x9, x8`，即 `((ptr_ - 1) & 0xf) - ptr_`，在无符号比较下恒下溢并跳转 `AllocFromNewArena`。叠加 `AllocFromNewArena(65536)`（`libartbase.so` `0x1baac`），每次 `64 KiB` 分配都会新开一个 `128 KiB` 虚拟 arena 并插到 `arena[0]` 之后，造成 50% 永久闲置虚拟空洞（`full` 每轮虚拟增长 `+5,888 KiB`）。
+- **单变量对照与 20 轮前后对比**：
+
+| 实验（数据文件） | 已加载 DEX / 轮 | `bootLinearAlloc` 每轮增量 | `bootLinearAlloc` 起止 (KiB) | `smaps` LinearAlloc PSS (KiB) | `smaps` 虚拟上限 (KiB) | 说明 |
+|---|---:|---:|---:|---:|---:|---|
+| `exp1-java`（6 轮） | 1 | +128 KiB | 3,172 → 16,960 | 29,108 → 51,528 | 139,264 | 无 Kotlin/Hook/业务；首轮后台前一次性跳升 `+12,364 KiB` |
+| `exp2-empty`（6 轮） | 7 | +896 KiB | 3,152 → 21,936 | 28,752 → 57,420 | 153,856 | Kotlin 入口跳过业务；首轮重载跳升 `+13,836 KiB` |
+| `exp3-noreload`（0 轮，3 分钟） | 0 | 0 | 3,164 → 17,820 | 31,928 → 48,180 | 197,120 | 0 重载；25s 内一次性跳升 `+14,236 KiB` 后趋平 |
+| `exp4-full20`（20 轮，修复前） | 23 | +2,944 KiB | 3,184 → 76,556（+73,372） | 35,856 → 76,776 → 88,404 → 103,244 → 116,552 | 352,512（持续爬升） | `g1_trim` / `g6_trim` / `g11_trim` / `g16_trim` / `g21_trim` |
+| `exp5-fix20`（20 轮，修复后） | 23 | 0 KiB（0 新 arena） | 3,180 → 3,200（+20） | 34,392 → 43,732 → 44,044 → 44,336 → 47,776 | 239,616（`g11_trim` 起锁平） | `g21_trim` 有 2 个未 GC 代际（`oldApk=3`）；`freeArenas` 常驻始终为 0 |
+| `exp5b-script`（5 轮，带受控脚本） | 23 | 0 KiB（0 新 arena） | 3,184 → 3,240 | 26,856 → 46,356（`g6_trim`） | 194,176 | 35/35 激活、`lateOldEvents=0`、`workerOverlapCount=0` |
+
+- **项目内修复**：新增 [HotReloadDexCacheGuard.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/HotReloadDexCacheGuard.kt) 并在 [TikTokHostAdapter.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/TikTokHostAdapter.kt) 仅于 Debug（`BuildConfig.DEBUG`）且 `libxposed102` 主进程直接注册（同时加入 `FailureRecorder` 保护集，不走 `@HookEntry`，不出现在设置 UI，Release / XP82 / Zygisk / 子进程均不启用）。它以 `Class.forName(..., false, hostClassLoader)` 解析 `DexCacheExpandOpt`，不触发 `<clinit>`，不调用原生 `expandInner`/`disableExpandInner`，仅对两个静态 boolean `expand` 重载返回 `false`（复用宿主自身 AOSP/安全模式跳过路径）。剩余约 `+55 KiB/轮` 漂移位于宿主自身 `PathClassLoader`（`0x77672d9c90`，`g6_trim → g21_trim`: `24,984 → 25,676 KiB`），已证明与模块 `bootLinearAlloc` 泄漏无关。
+
+#### 首代 ClassLoader 无法回收的根因与责任归属
+
+沿上一轮引用链在 `javaA/B` 零业务探针（`TableProbe.java` + Rust 解析器 `inspect_table.rs`）上完成第 1→2→3 代运行时快照比对（见 `java-gen1-nonnull.table`、`java-table-checkpoints.log`、`java-gen3-nonnull.table`）：
+
+- **真实引用链**：`JNI_GLOBAL → PathClassLoader（系统加载器） → android.app.ActivityThread$<随机类名> → static volatile [][] d → 槽位 51（a = 0x34_00000033） → p1（io.github.nuke.oss 首代加载器）`。
+- **创建方与机制**：动态类由 LSPosed v2.2.3（7982，`lsposed_arm64.so` / `framework.dex`）创建，用作 Java 侧 GlobalRef 替代表（含 `block()`、`read(long)`、`write(long, Object)`、`reset()`，16 桶、第 0 桶 256 槽）。冷启动 `ActivityThread.attach → b.intercept() → z0.loadModule(x1Var, 0L, null)` 期间，LSPosed 按顺序写入槽位 0–49（框架类加载器、JDK/LSPlant 类及 7 个引导 Hook 三元组）、槽位 50（设备上另一 XP82 模块）、槽位 51（本模块首代 `p1`）与槽位 52（`Class<java.lang.Thread>`）。热重载代际（`z0.loadModule(x1Var, j2 != 0, bundle)`）从不写入该表：第 1、2、3 代各检查点及 Gen 3 堆转储中 `d` 均冻结在完全相同的 53 个非空节点。
+- **责任与处置**：100% 归属 LSPosed v2.2.3（非 ART、非模块业务或 Hook 框架实现问题）。代价严格为 O(1) 常数（20 轮后仍仅 1 个首代加载器、`~744–808 KiB` `LinearAlloc`、1 份 DEX 映射）。从模块内篡改 LSPosed 随机混淆的内部句柄表既违背边界也存在破坏原生句柄读写的风险，故不作项目内 hack。
+
+#### 验证与恢复
+
+- **真机验收**：`exp5-fix20` 连续 20 轮无主动 GC、无 HPROF，`dev-reload.json` 全部 `34/34`、`pending=0`、`reused=73`、`retired=0`、`replacementFailures=0`；LSPosed 日志确认每代均输出 `dex_cache_expand_guard_installed methods=2`。`exp5b-script`（`Workflow Probe` 通过真实授权弹窗启用）连续 5 轮全部 `35/35`、`ticks=9..10`、`uiOk=true`、`settingsResumes=1`、`lateOldEvents=0`、`workerOverlapCount=0`；第 6 代弱引用自然回收仅剩 `[1, 5]` 加载器、`[5]` 执行器与哨兵，第 2–4 代均已自然回收。真实设置页未出现 `HotReloadDexCacheGuard`。
+- **构建与自动化测试**：新增 `HotReloadDexCacheGuardTest`，扩展 `TikTokHostAdapterTest` 覆盖 Debug/Release 与多入口边界，并更新 `HookEntriesTest` 排除直接注册的守护类。`verifyRelease` 通过（日志 `verifyRelease.log`），JUnit 合计 1,177 项通过、0 失败/错误/跳过，`tools/check_boundaries.py` 通过，Debug 与 R8 Release APK 产物检查均通过（Release `autoHotReload=false`）。
+- **清理与恢复**：已清理设备临时文件（`/data/local/tmp/nuke-*`、`/sdcard/NukeDev-*`、临时脚本及状态文件）与本地临时 `wt-diag` / 诊断 APK。重装原 `0.1.2`（versionCode 6）并恢复 6 个状态文件，启动前后 `snapshot diff` 均为 `matches=true`、`apkMatches=true`、`missing=[]`、`extra=[]`、`changed=[]`；LSPosed 日志确认原 33 项功能全部 `ACTIVE`；`nuke-dev --json doctor` 确认 `reverse=[]` 且 ADB root 授权完好。
+
 ### 性能参考目标
 
 以下为经验参考基线而非硬性门禁（例如真机单次 `adb install -r` 本身即需数秒）。使用相同设备、构建缓存条件和业务场景复测，报告样本量、中位数和范围，并记录首次构建、增量构建和无改动构建的差异。

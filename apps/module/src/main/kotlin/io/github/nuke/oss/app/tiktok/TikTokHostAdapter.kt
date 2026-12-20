@@ -146,8 +146,14 @@ class TikTokHostAdapter internal constructor(
     private val presenter: (BuildIdentity, Logger) -> InitPresenter,
     private val prompts: HostPromptsFactory,
     private val diagnosticsWorker: Executor? = null,
+    private val hotReloadEnabled: Boolean = false,
 ) : HostAdapter {
-    internal constructor(presenter: (BuildIdentity, Logger) -> InitPresenter, prompts: HostPromptsFactory) : this(::hostServices, presenter, prompts)
+    internal constructor(presenter: (BuildIdentity, Logger) -> InitPresenter, prompts: HostPromptsFactory) : this(
+        ::hostServices,
+        presenter,
+        prompts,
+        hotReloadEnabled = io.github.nuke.oss.BuildConfig.DEBUG,
+    )
 
     override val descriptor = HostDescriptor("tiktok", HostScope.TIKTOK, implemented = true)
 
@@ -162,7 +168,7 @@ class TikTokHostAdapter internal constructor(
         // Failures are recorded from here on. A feature with a record stays off until it is unlocked on the debug
         // page, and safe mode keeps every feature off; both still register, so the settings list and status show them.
         val recorder = FailureRecorder(
-            host.diagnostics, setOf(SettingsEntry.ID, INIT_ID), { id -> manager.setEnabled(id, false) }, environment.logger, worker,
+            host.diagnostics, setOf(SettingsEntry.ID, INIT_ID, HotReloadDexCacheGuard.ID), { id -> manager.setEnabled(id, false) }, environment.logger, worker,
         )
         manager.failureSink = recorder
         val locked = recorder.locked()
@@ -206,6 +212,12 @@ class TikTokHostAdapter internal constructor(
             return
         }
         val held = locked + holdUnlocated(features, host.resolver, recorder, locked, environment.logger)
+        if (hotReloadEnabled && environment.event.loaderId == "libxposed102") {
+            val guard = HotReloadDexCacheGuard(loader, environment.logger)
+            manager.register(guard)
+            manager.setEnabled(guard.id, true)
+            environment.lifetime.expect(guard.id)
+        }
         for ((feature, default) in features) {
             manager.register(feature)
             val enabled = !safeMode && host.switches.read(feature.id, default)

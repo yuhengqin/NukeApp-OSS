@@ -65,6 +65,7 @@ class TikTokHostAdapterTest {
         pending: List<DexQuery> = emptyList(),
         entries: MutableMap<String, String> = HashMap(),
         written: MutableMap<String, Boolean>? = null,
+        hotReloadEnabled: Boolean = false,
     ) = TikTokHostAdapter({ _, _ ->
         val cache = object : DexCache {
             override fun get(key: String) = entries[key]
@@ -97,7 +98,7 @@ class TikTokHostAdapterTest {
                     if (value == null) values.remove(key) else values[key] = value
                 }
             })
-    }, presenter, prompts, Executor { it.run() })
+    }, presenter, prompts, Executor { it.run() }, hotReloadEnabled = hotReloadEnabled)
 
     private fun register(adapter: TikTokHostAdapter, e: LoadEvent = event) =
         adapter.register(HostEnvironment(e, backend.id, Logger {}), manager)
@@ -312,5 +313,30 @@ class TikTokHostAdapterTest {
         val error = assertThrows(IllegalStateException::class.java) { register(services(), event.copy(hostPaths = null)) }
         assertTrue(error.message!!.contains("paths"))
         assertTrue(manager.snapshot().isEmpty())
+    }
+
+    @Test fun `hot reload dex cache guard registers only for debug libxposed102 main process`() {
+        val envLifetime = RuntimeLifetime(HostScope.TIKTOK)
+        val modernEvent = event.copy(loaderId = "libxposed102")
+        services(hotReloadEnabled = true).register(HostEnvironment(modernEvent, backend.id, Logger {}, envLifetime), manager)
+        assertEquals(FeatureState.ACTIVE, manager.snapshot().single { it.id == HotReloadDexCacheGuard.ID }.state)
+        assertTrue(HotReloadDexCacheGuard.ID in envLifetime.expectedFeatures())
+
+        val releaseManager = FeatureManager("g-rel", DefaultHookService(FakeHookBackend(), HookFailureSink {}), Logger {})
+        services(hotReloadEnabled = false).register(HostEnvironment(modernEvent, backend.id, Logger {}), releaseManager)
+        assertFalse(releaseManager.snapshot().any { it.id == HotReloadDexCacheGuard.ID })
+
+        val xp82Manager = FeatureManager("g-xp82", DefaultHookService(FakeHookBackend(), HookFailureSink {}), Logger {})
+        services(hotReloadEnabled = true).register(HostEnvironment(event.copy(loaderId = "xposed82"), backend.id, Logger {}), xp82Manager)
+        assertFalse(xp82Manager.snapshot().any { it.id == HotReloadDexCacheGuard.ID })
+
+        val zygiskManager = FeatureManager("g-zygisk", DefaultHookService(FakeHookBackend(), HookFailureSink {}), Logger {})
+        services(hotReloadEnabled = true).register(HostEnvironment(event.copy(loaderId = "zygisk"), backend.id, Logger {}), zygiskManager)
+        assertFalse(zygiskManager.snapshot().any { it.id == HotReloadDexCacheGuard.ID })
+
+        val childManager = FeatureManager("g-child", DefaultHookService(FakeHookBackend(), HookFailureSink {}), Logger {})
+        val childEvent = modernEvent.copy(process = modernEvent.process.copy(processName = "${HostScope.TIKTOK}:push"))
+        services(hotReloadEnabled = true).register(HostEnvironment(childEvent, backend.id, Logger {}), childManager)
+        assertFalse(childManager.snapshot().any { it.id == HotReloadDexCacheGuard.ID })
     }
 }

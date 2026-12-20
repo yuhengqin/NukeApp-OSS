@@ -18,8 +18,8 @@ class HookEntriesTest : HookHarness() {
             Regex("""(?s)\bclass (\w+)(?:\([^{]*?\))?\s*:\s*RuntimeFeature\b""").findAll(file.readText()).map { it.groupValues[1] }
         }.toSet()
         val built = features.map { it.first.javaClass.simpleName }.toSet()
-        // The settings entry and the init are registered by the adapter itself, not through the registry.
-        assertEquals(emptySet<String>(), declared - built - SettingsEntry::class.java.simpleName)
+        // The settings entry, init and debug hot-reload guard are registered by the adapter itself, not through the registry.
+        assertEquals(emptySet<String>(), declared - built - setOf(SettingsEntry::class.java.simpleName, HotReloadDexCacheGuard::class.java.simpleName))
     }
 
     @Test fun `entries are ordered by qualified name and only the first migrated feature defaults to on`() {
