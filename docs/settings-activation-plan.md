@@ -1,12 +1,12 @@
 # Nuke 设置动态生效重构方案
 
-**目标是在不重启抖音的情况下应用 109 个功能开关和 117 项配置。** 对已有控件、正在运行的任务和其他进程，界面应说明何时能看见变化。逐项范围、条件和源码定位见 [250 项设置生效清单](settings-activation-inventory.md)。
+**109 个功能开关和 117 项配置已接入免重启路径。** 另外 4 个开关、2 项配置按条件决定，9 个开关、9 项配置保留宿主重启或新进程要求。具体生效时机见 [250 项设置生效清单](settings-activation-inventory.md)，验证范围见[本轮验收](#acceptance)。
 
 ## 基线与范围
 
-以 `dev` 的 `4670eb1` 为审查基线。113 个生成注册入口创建 122 个功能 ID，49 个功能声明 128 个配置键。三个快捷入口分别保有运行状态，用户从中单选。以下数量用于核对本次迁移范围，后续增删功能应从注册表重新核对。目标数量不代表已完成或已真机验证。
+以 `dev` 的 `4670eb1` 为审查基线。113 个生成注册入口创建 122 个功能 ID，49 个功能声明 128 个配置键。三个快捷入口分别保有运行状态，用户从中单选。下表统计本轮核对的生效策略，后续增删功能应从注册表重新核对。
 
-| 目标生效方式 | 功能 | 配置 | 用户何时能看到变化 |
+| 生效方式 | 功能 | 配置 | 用户何时能看到变化 |
 |---|---:|---:|---|
 | 下次事件 | 37 | 16 | 下次双击、复制、播放准备等 |
 | 新数据或重绑 | 50 | 58 | 加载新一批数据、重新绑定页面或重建菜单后 |
@@ -20,7 +20,46 @@
 
 主题、语言、震动、保存目录、评论背景文件、脚本、连播页面按钮、MCP 监听设置与凭据维持原有独立通道。提示框关键词只保存，不能把没有消费者的配置显示为运行中。导入整份配置、清理配置、安全模式、解锁和重新适配按原有恢复流程处理。保留已有的用户数据、默认值、配置格式和作用域。
 
-## 当前问题
+<a id="acceptance"></a>
+
+## 本轮验收
+
+**六批代码已在本地开发分支提交，策略和自动化验收通过，真机完成两轮抽查。** 以 `2d0d364` 的编译结果为准，主会话从生成注册入口创建功能，分别读取开关和每个配置键的策略，与清单按 ID、键、编号和生效时机比对。122 个功能、49 个带配置的功能、128 个配置键全部匹配。下表的测试数按每轮门禁统计，包含沿用的有效结果，各轮不可相加。
+
+| 批次 | 本地提交 | 复核的行为 | 构建门禁 | JVM 与 Robolectric 通过数 |
+|---|---|---|---|---:|
+| 1 | `4954bc7` | 预设参数、批量保存与失败回滚、重复进入、旧配置导入和故障锁定 | `verify` | 1,210 |
+| 2 | `9bcbacf` | 31 个独立开关。两种手势顺序、共享目标、在途配对、过期故障隔离 | `verifyRelease` | 1,226 |
+| 3 | `3610930` | 29 个开关、52 个键。规则整批切换、缺失依赖时保留旧值、复用列表与码率候选恢复 | `verifyRelease` | 1,241 |
+| 4 | `c4aa0ad` | 39 个开关、47 个键。快捷入口交接、旧点击失效、视图复用、播放与手势清理 | `verifyRelease` | 1,277 |
+| 5 | `05a2f8b` | 13 个开关、25 个键。任务超时、连续交接、防重记录、端口冲突与恢复 | `verify` | 1,309 |
+| 6 | `2d0d364` | 10 个开关、4 个键。插件加载历史、镜像写入失败和恢复、主进程与新旧子进程差异 | `verifyRelease` | 1,320 |
+
+[策略定义](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/SettingsActivation.kt)和[运行快照](../apps/module/src/main/kotlin/io/github/nuke/oss/app/shared/settings/FeatureActivation.kt)共同决定实际状态。对 4 个开关和 2 个键，额外核对了条件分支。F049、F056、O048 取决于计时或播放方案，F072 区分可恢复的视图与构造期组件，F051、O045 还需结合已有加载记录。批量保存涉及多种时机时，只有互相独立的部分能提前应用。后台功能的交接见 [TaskHandoff](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/TaskHandoff.kt)。
+
+### 最终构建和自动化
+
+- 最后一轮重新执行 1,061 项 JVM 测试，复用刚完成的 259 项结果。失败、错误、跳过均为 0。Rust 合约合计 144 项通过，另有 1 项需要外部 LSPatch 产物及原始 APK，按测试约定跳过。脚本 SDK 测试 9 项通过。
+- 模块和补丁器的 Debug、R8 Release 共 4 个 APK 通过签名和打包检查，校验值与记录一致。XP82、libxposed102、Zygisk 入口及 Debug 代际交接通过构建检查和模拟回归。
+- JVM 和 Rust 各有一个原有 MCP 测试曾短暂监听全部 IPv4 接口，模拟客户端只连接本机。两处测试均已改用回环监听并重新验证，产品的局域网开关保持原行为。
+- 复核入口包括 [SettingsActivationTest](../apps/module/src/test/kotlin/io/github/nuke/oss/app/tiktok/SettingsActivationTest.kt)、[TikTokHostAdapterTest](../apps/module/src/test/kotlin/io/github/nuke/oss/app/tiktok/TikTokHostAdapterTest.kt) 和 [TaskHandoffTest](../apps/module/src/test/kotlin/io/github/nuke/oss/app/tiktok/TaskHandoffTest.kt)。
+
+### 真机抽查与待验范围
+
+在 Android 13、抖音 40.7.0、LSPosed 2.2.3 上，从抖音设置页打开模块。每轮独立备份，使用相同版本号和签名的 Debug 包。每轮结束后恢复原 APK 和模块状态，`snapshot diff` 确认 APK 一致，6 项状态全部一致，无新增、缺失或修改。
+
+| 测试版本 | 进程与运行代 | 实际观察 |
+|---|---|---|
+| `9bcbacf` | PID 12124，运行代 1 | F004、F005 交替启停时显示下次操作生效。开启 F044 显示重启后开启，改回原值后退出未再提示。 |
+| `3610930` | PID 22465，运行代 1 | 关闭 F033 后将 O003 预设为 1.5 倍，显示开启后使用。开启后改回 1.75 倍，回读正确，退出未提示重启。 |
+
+两轮验证了真实设置入口、保存、运行状态和退出反馈。没有对真实作品触发点赞，也没有实测播放器输出速度。设备随后锁屏，第四至六批及最终组合包尚未完成真机验收。以下项目保留为验证边界。
+
+- 界面与播放仍需在真实作品、聊天行和分享面板验证重绑、撤销、快捷入口交接、播放器状态和旧手势失效。
+- 后台任务使用隔离状态和模拟传输。未向真实联系人发送消息，未发起真实领取或付费。图集跨异步阶段的关联、系统选取文件和语音转换仍需宿主样本。
+- 跨进程用独立运行实例模拟。主进程保留启动时的订阅，已存在的小程序进程沿用原值，新进程从成功写入的镜像读取新值。写入失败保留旧文件并显示失败，之后成功发布完整快照。真实子进程复用、全部进程退出后重启、实际 ART 热重载及不同加载方式仍待设备验证。
+
+## 基线问题
 
 1. [TikTokHostAdapter](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/TikTokHostAdapter.kt) 在注册时用 [OptionRegistry](../apps/module/src/main/kotlin/io/github/nuke/oss/app/shared/settings/Options.kt) 创建功能。构造时读取的字段不会因存储变动更新。[HostSettingsController](../apps/module/src/main/kotlin/io/github/nuke/oss/app/shared/settings/HostSettingsController.kt) 写入后只重新查询状态。
 2. [HostSettingsViewModel](../apps/module/src/main/kotlin/io/github/nuke/oss/ui/hostsettings/HostSettingsViewModel.kt) 逐键保存，以功能 ID 集合判断重启。关闭状态下预设参数也会提示重启，已待重启的功能再次修改时可能漏报。[调试页](../apps/module/src/main/kotlin/io/github/nuke/oss/ui/hostsettings/ModuleDebug.kt) 的开关状态不能证明新参数已应用。
@@ -78,49 +117,49 @@
 
 ## 实施与验收
 
-各批范围以清单中的 F、O 编号为准。每批先增加能复现旧行为的测试，再实施、验证和本地提交。逐批核对提交差异、业务断言、未覆盖项和恢复情况。第一批提供基础设施，后五批的功能和配置计数互不重叠。
+各批范围以清单中的 F、O 编号为准。勾选表示该项已完成代码和自动化检查，真机范围按[本轮验收](#acceptance)单列。第一批提供基础设施，后五批的功能和配置计数互不重叠。
 
 ### 第一批　配置与运行状态
 
-- [ ] 在共享设置包及 TikTokHostAdapter 接通生效策略、批量保存、实际运行快照和变更协调。先保留未迁移项的原重启行为。
-- [ ] 修改 HostSettingsSession、HostSettingsViewModel、设置行、选项弹窗与调试页。区分待应用、已应用、未启用、适配缺失、故障和等待重启。
-- [ ] 扩展 HostSettingsControllerTest、OptionsTest 和 HostSettingsViewModelTest。覆盖无效批量输入、部分写入失败、相同值、改回原值、未启用预设、重复进入、锁定及导入兼容。
+- [x] 在共享设置包及 TikTokHostAdapter 接通生效策略、批量保存、实际运行快照和变更协调。先保留未迁移项的原重启行为。
+- [x] 修改 HostSettingsSession、HostSettingsViewModel、设置行、选项弹窗与调试页。区分待应用、已应用、未启用、适配缺失、故障和等待重启。
+- [x] 扩展 HostSettingsControllerTest、OptionsTest 和 HostSettingsViewModelTest。覆盖无效批量输入、部分写入失败、相同值、改回原值、未启用预设、重复进入、锁定及导入兼容。
 
 验收时验证同一次保存只发布一次，开关已激活而参数待重启时能看出差异，旧配置导入后行为不变。
 
 ### 第二批　[独立功能开关](settings-activation-inventory.md#batch-2)
 
-- [ ] 迁移 31 个功能。接通按需启停，核对相互影响的手势、播放结束优先权、共享目标订阅与回调配对。
-- [ ] 通过 HookHarness、FeatureManagerTest、TikTokHostAdapterTest 和功能测试覆盖关闭、开启、再关闭、再开启、失败回收、旧故障回调迟到。
+- [x] 迁移 31 个功能。接通按需启停，核对相互影响的手势、播放结束优先权、共享目标订阅与回调配对。
+- [x] 通过 HookHarness、FeatureManagerTest、TikTokHostAdapterTest 和功能测试覆盖关闭、开启、再关闭、再开启、失败回收、旧故障回调迟到。
 
 验收时保持同一抖音 PID 和模块运行代。验证下一次操作反映开关变化，重复启停无重复回调，异常不影响同一目标的其他订阅。
 
 ### 第三批　[规则与数据](settings-activation-inventory.md#batch-3)
 
-- [ ] 迁移 29 个功能和 52 个配置键。覆盖视频过滤全部 26 项、播放倍速、画质、已读范围、评论、弹幕和菜单。
-- [ ] 用 FilterFeedVideosTest、FilterCommentsTest、OptionFeaturesTest、PlaybackFeaturesTest 等验证空规则切换、首次增加类型查询、多阈值一致性、名单切换、清空词表和连续升降档。
+- [x] 迁移 29 个功能和 52 个配置键。覆盖视频过滤全部 26 项、播放倍速、画质、已读范围、评论、弹幕和菜单。
+- [x] 用 FilterFeedVideosTest、FilterCommentsTest、OptionFeaturesTest、PlaybackFeaturesTest 等验证空规则切换、首次增加类型查询、多阈值一致性、名单切换、清空词表和连续升降档。
 
 验收时新数据使用新配置，旧列表和候选码率不被污染。隐藏项取消后，重新加载能拿回宿主原始数据。
 
 ### 第四批　[界面、手势和播放](settings-activation-inventory.md#batch-4)
 
-- [ ] 迁移 39 个功能和 47 个配置键。复用已有窗口和透明度管理，补齐普通运行期的页面恢复、当前作品识别、监听器移除和定时器撤销。
-- [ ] 快捷入口先验证新入口可用，再撤原入口。聊天行、评论、作者页和分享面板都要验证复用旧视图与新建视图。处理净屏与状态栏、连播与暂停优先权。
-- [ ] 通过 FeedEventFeaturesTest、CleanModeTest、ChatRowsTest、CommentPanelLookTest、SettingsShortcutsTest 和 Robolectric 回放页面重建、前后台切换、快速重配与关闭后点击。
+- [x] 迁移 39 个功能和 47 个配置键。复用已有窗口和透明度管理，补齐普通运行期的页面恢复、当前作品识别、监听器移除和定时器撤销。
+- [x] 快捷入口先验证新入口可用，再撤原入口。聊天行、评论、作者页和分享面板都要验证复用旧视图与新建视图。处理净屏与状态栏、连播与暂停优先权。
+- [x] 通过 FeedEventFeaturesTest、CleanModeTest、ChatRowsTest、CommentPanelLookTest、SettingsShortcutsTest 和 Robolectric 回放页面重建、前后台切换、快速重配与关闭后点击。
 
 验收时无重复按钮、残留样式、旧手势或旧点击引起的发送。不能可靠刷新当前页时准确显示等待条件。
 
 ### 第五批　[后台任务与服务](settings-activation-inventory.md#batch-5)
 
-- [ ] 迁移 13 个功能和 25 个配置键。覆盖调度交接、语音处理、领取、喂食、分组分享、MCP 监听和协议发送工具。
-- [ ] 扩展 StreakEngineTest、AutoPetFeedTest、AutoSparkClaimTest 及服务测试。模拟跨天、换号、移除好友、降价限额、收紧授权、回调乱序、监听失败、退出超时和重复启停。
+- [x] 迁移 13 个功能和 25 个配置键。覆盖调度交接、语音处理、领取、喂食、分组分享、MCP 监听和协议发送工具。
+- [x] 扩展 StreakEngineTest、AutoPetFeedTest、AutoSparkClaimTest 及服务测试。模拟跨天、换号、移除好友、降价限额、收紧授权、回调乱序、监听失败、退出超时和重复启停。
 
 验收用隔离存储、模拟时钟和模拟传输。不得向真实联系人发送消息或发起真实领取、付费。确认同一计划只有一个执行者，结果未知时保留防重记录，任务等待不阻塞主线程。
 
 ### 第六批　[重启与进程](settings-activation-inventory.md#batch-6)
 
-- [ ] 处理 10 个功能和 4 个配置键，核对镜像缺失、写入失败、旧进程复用、新进程启动与全进程退出，保留无法安全恢复项的重启提示。
-- [ ] 复查导入、清理、适配、解锁、安全模式和 Debug 热重载。用生成的功能与选项集合核对策略覆盖，检查中英文文案、README 和全部迁移结果。
+- [x] 处理 10 个功能和 4 个配置键，核对镜像缺失、写入失败、旧进程复用、新进程启动与全进程退出，保留无法安全恢复项的重启提示。
+- [x] 复查导入、清理、适配、解锁、安全模式和 Debug 热重载。用生成的功能与选项集合核对策略覆盖，检查中英文文案、README 和全部迁移结果。
 
 验收时分别记录主进程、旧子进程和新子进程观察结果。镜像文件写入与实际运行状态分别报告。
 
