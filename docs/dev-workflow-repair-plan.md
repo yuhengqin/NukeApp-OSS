@@ -6,7 +6,7 @@
 |---|---|---|---|
 | 一、基础设施 | P0 | A01–A05 | 测试包身份一致，错误操作能被拦截，恢复失败可回滚 |
 | 二、热重载 | P0 | B01–B03 | 正常业务运行时，能在同一进程验证新行为，失败时能明确诊断 |
-| 三、真机自动化 | P1 | C01–C03 | 常用场景可重复执行，断言和耗时可复核 |
+| 三、真机自动化 | P1 | C01–C03 | 先补齐锁重入、LSPosed 日志读取和帧统计缺口，会话编排与固定场景按需推进 |
 | 四、日常验证 | P1 | D01 | 历史问题可在本地回放，按变更范围选择验证方式 |
 
 先完成前两阶段，再根据实测耗时安排后两阶段。暂不引入自研 Kotlin DEX 加载器、专用 MCP Server 或 Appium。
@@ -21,13 +21,13 @@
 
 ### A01　统一构建身份
 
-在[模块构建配置](../apps/module/build.gradle.kts)中统一生成安装包的 `versionName` 和资源校验使用的 `BUILD_ID`，保留 `-Pnuke.versionCode`、`-Pnuke.versionName` 覆盖方式。保留 [ModulePackage](../apps/module/src/main/kotlin/io/github/nuke/oss/app/shared/activity/ModulePackage.kt) 对资源版本的检查。基线测试构建曾出现 `versionName=0.1.2-hr2`、`BUILD_ID=1.0`，会导致资源访问被拒绝。
+在[模块构建配置](../apps/module/build.gradle.kts)中将 `BUILD_ID` 统一设为 `moduleVersionName`，使其与 `versionName` 在默认构建和 `-Pnuke.versionName` 覆盖构建下保持一致；保留 `-Pnuke.versionCode`、`-Pnuke.versionName` 覆盖方式和 [ModulePackage](../apps/module/src/main/kotlin/io/github/nuke/oss/app/shared/activity/ModulePackage.kt) 的版本校验。基线测试构建曾出现 `versionName=0.1.2-hr2`、`BUILD_ID=1.0`，会导致资源访问被拒绝。
 
-将 Dex 适配缓存标识与展示版本分开，主进程和子进程使用一致的宿主版本标识、查询定义和缓存格式版本。普通业务改动应复用有效结果，查询或格式变化必须使受影响结果失效。验证默认构建和版本覆盖构建的清单、资源加载、设置入口、缓存命中及失效行为。
+[DexResolver](../apps/module/src/main/kotlin/io/github/nuke/oss/app/shared/dex/DexResolver.kt) 的缓存键已包含查询名和 `query.version`，因此只需将 [TikTokHostAdapter](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/TikTokHostAdapter.kt) 的 `buildScope` 从 `buildId` 解耦，改为固定缓存格式版本与宿主 APK 标识（例如 `dex-v1|${apk.length()}|${apk.lastModified()}`），主进程和子进程共用同一规则。普通业务改动和版本覆盖应复用有效缓存，新增查询或递增 `query.version` 必须使受影响结果失效。首次切换到新 `buildScope` 会触发一次预期重新适配；同时核对 [EnvironmentInfo](../apps/module/src/main/kotlin/io/github/nuke/oss/app/shared/environment/EnvironmentInfo.kt) 等展示及测试断言是否受影响。验证默认构建和版本覆盖构建的清单、资源加载、设置入口、缓存命中及失效行为。
 
 ### A02　保证快照和设备恢复可回滚
 
-改造[快照工具](../tools/dev_device/nuke_dev/snapshot.py)。目前恢复流程会先删除原文件再解压，且可能忽略命令失败。优先在隔离副本中验证以下步骤。
+改造[快照工具](../tools/dev_device/nuke_dev/snapshot.py)。除先删除原文件再解压外，当前代码还存在两处明确缺陷：一是 `_remote_hashes` 使用 `find ... -maxdepth 2 -type f`，会漏扫 `no_backup/nuke/` 下更深目录（如 `scripts/<id>/...`、`feature-files/...`）；二是恢复命令末尾的 `|| true` 会吞掉整条 `rm && tar && chown && restorecon` 链的错误码。改造时改为全递归哈希并去掉错误吞没，优先在隔离副本中验证以下步骤。
 
 1. 记录目标设备、包名、版本、签名、原 APK、配置及缓存清单。检查备份可读、完整，确认原 APK 可以装回。
 2. 恢复前校验备份所属设备、目标目录和文件范围，防止跨设备或错误路径恢复。确保恢复期间没有并发写入。
@@ -39,7 +39,9 @@
 
 ### A03　保护真机操作
 
-统一[CLI](../tools/dev_device/nuke_dev/cli.py) 和[设备工具](../tools/dev_device/nuke_dev/device.py)的操作检查。按文本或 ID 定位后，核对前台应用、实际目标控件的文字、描述和操作类型。目标不唯一、无法判断或前台切换时停止操作。坐标操作及 Maestro 流程同样要限定场景，避免误触点赞、关注、发送、删除或移除。
+统一[CLI](../tools/dev_device/nuke_dev/cli.py) 和[设备工具](../tools/dev_device/nuke_dev/device.py)的操作检查与设备锁。按文本或 ID 定位后，核对前台应用、实际目标控件的文字、描述和操作类型。目标不唯一、无法判断或前台切换时停止操作。坐标操作及 Maestro 流程同样要限定场景，避免误触点赞、关注、发送、删除或移除。
+
+设备锁需覆盖所有写操作和一致性快照（包括 `snapshot backup`、`ui` 写操作、`cleanup`、`server`）。因当前 `flock` 不可重入，需通过环境变量传递持锁令牌支持同会话子进程重入，避免 `nuke-dev lock -- nuke-dev ...` 自锁。
 
 用模拟控件覆盖敏感标签、仅传 ID、选择器缺失、页面变化和错误应用。真机只验证允许的操作。清理命令只接受本轮登记的路径和端口，删除失败不得报告已清理。
 
@@ -51,7 +53,11 @@
 
 ### A05　补齐 Gradle 缓存输入
 
-逐项对照[根构建脚本](../build.gradle.kts)和检查工具的实际读取范围。例如 [check_boundaries.py](../tools/check_boundaries.py) 会读取两个应用的 `build.gradle.kts`，对应任务必须声明这些输入。覆盖脚本、配置、资源、依赖锁和影响结果的构建参数。
+逐项对照[根构建脚本](../build.gradle.kts)和检查工具的实际读取范围：
+
+- `checkBoundaries` 对应的 [check_boundaries.py](../tools/check_boundaries.py) 会读取 `apps/module/build.gradle.kts`、[apps/patcher/build.gradle.kts](../apps/patcher/build.gradle.kts)、各 `core/*/build.gradle.kts` 等构建文件，需补齐这些输入（并核对 [lspatch.lock.json](../apps/patcher/lspatch.lock.json) 等被校验资源）。
+- `checkSplitBoundaries` 当前错误声明了 `tools/check_boundaries.py`，而 [test_split_boundaries.py](../tools/test_split_boundaries.py) 实际导入的是 [check_apks.py](../tools/check_apks.py)，需修正该输入。
+- 覆盖脚本、配置、资源、依赖锁和影响结果的构建参数。
 
 在隔离工作树验证无变化时能复用缓存，逐类修改输入后相关检查会重新执行，恢复后结果一致。保留同一工作树内的 Gradle 串行锁及构建内部的并行执行。
 
@@ -61,27 +67,30 @@
 
 以 [Libxposed102Entry](../core/loader/src/main/kotlin/io/github/nuke/oss/loader/libxposed102/Libxposed102Entry.kt)、[RuntimeAssembly](../apps/module/src/main/kotlin/io/github/nuke/oss/assembly/RuntimeAssembly.kt) 和 [DefaultHookService](../core/runtime/src/main/kotlin/io/github/nuke/oss/hook/runtime/DefaultHookService.kt) 为主要检查点。
 
-1. 交接前检查所有权、适配状态及运行中的任务。扫描、下载写入等任务无法安全交接时，延迟或拒绝重载，保持旧运行时可用。
-2. 关闭旧代时核对后台线程、定时器、监听器、QuickJS 会话、JNI 引用及原生服务。关闭失败不得继续声明旧代已准备就绪。
-3. 保持进行中调用的订阅快照和前后回调配对。新代只接管匹配的句柄，清理未接管项，防止重复注册和旧 ClassLoader 残留。
-4. 交接后若无法初始化或恢复，报告具体失败阶段及是否需要冷启动。旧代已经关闭时不得假设还能回滚到该实例。
+1. **交接前置门禁**：在 `onHotReloading` 调用 `session?.close()` **之前**，检查所有权、适配状态及运行中的任务。若存在 [HostInit](../apps/module/src/main/kotlin/io/github/nuke/oss/app/shared/init/HostInit.kt) / [ManualRescan](../apps/module/src/main/kotlin/io/github/nuke/oss/app/shared/init/ManualRescan.kt) 的 Dex 扫描、[AndroidMediaFiles](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/injector/AndroidMediaFiles.kt) 的下载写入，或未排空的 [McpServer](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/general/McpServer.kt) 原生工作线程，直接返回 `false` 拒绝重载，保持旧运行时完整可用。
+2. **资源释放与异步竞态收口**：关闭旧代时核对后台线程、定时器、监听器、QuickJS 会话、JNI 引用及原生服务。重点处理已核实的缺口：随会话关闭 `TikTokHostAdapter.diagnosticsWorker`；将 [AndroidOpacityScreen](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/injector/AndroidOpacityScreen.kt) 在 `scope.close()` 中的异步 `Handler.post` 还原改为同步清理，避免旧代延迟清空新代状态；对 `NukeInit`、`nuke-media`、[AndroidFilePicker](../apps/module/src/main/kotlin/io/github/nuke/oss/app/shared/activity/AndroidFilePicker.kt) 的 `nuke-file-picker`、聊天后台线程及 `McpServer` worker 建立明确的托管、停止与超时判定。关闭失败不得继续声明旧代已准备就绪。
+3. **交接配对**：保持进行中调用的订阅快照和前后回调配对。新代只接管匹配的句柄，清理未接管项，防止重复注册和旧 ClassLoader 残留。
+4. **失败诊断**：交接后若无法初始化或恢复，报告具体失败阶段及是否需要冷启动。旧代已经关闭时不得假设还能回滚到该实例。
 
 参考 [libxposed API 102 生命周期约定](https://libxposed.github.io/api/io/github/libxposed/api/XposedModuleInterface.html)。单个 Hook 的原子替换不能保证所有业务同时恢复。
 
-**构建范围建议**　Debug 开启自动热重载，Release 在完整验收前暂时关闭。同步核对入口回调、两种构建的元数据、R8 检查和修补器兼容性。XP82 和 Zygisk 保持现状，LSPatch 单独验证。正式包是否开启留待真机验收后决定。
+**构建范围与边界合规路径**　Debug 开启自动热重载，Release 在完整验收前暂时关闭。因 [AGENTS.md](../AGENTS.md) 与 [check_boundaries.py](../tools/check_boundaries.py) 禁止自定义或生成 Java resources 目录，采用 AGP 默认源集覆盖：将 [module.prop](../apps/module/src/main/resources/META-INF/xposed/module.prop) 改为 `autoHotReload=false`，新增 `apps/module/src/debug/resources/META-INF/xposed/module.prop` 覆盖为 `autoHotReload=true`；同步更新 [check_apks.py](../tools/check_apks.py)（当前逐字节比对 `src/main/resources` 并硬编码 `autoHotReload=true`）与[根构建脚本](../build.gradle.kts)输入，使其按 Debug/Release 分别校验；并在 [LoaderProfile](../core/loader/src/main/kotlin/io/github/nuke/oss/loader/LoaderProfile.kt) 中增加构建期开关供 `Libxposed102Entry.onHotReloading` 兜底。修补器的 [PatchInputs.kt](../apps/patcher/src/main/kotlin/io/github/nuke/oss/patcher/patch/PatchInputs.kt) 已同时接受 `autoHotReload=true` 与 `false`。XP82 和 Zygisk 保持现状，LSPatch 单独验证，Release 是否开启留待真机验收后决定。
 
-### B02　恢复当前宿主状态
+### B02　恢复当前宿主状态（分层收口）
 
-框架不会自动重放所有启动事件。[ResumedActivity](../apps/module/src/main/kotlin/io/github/nuke/oss/app/shared/activity/ResumedActivity.kt) 依赖后续生命周期回调，[自动连播](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/playback/KeepAutoPlayOn.kt) 初始前台状态为关闭。重载后需要重新获取当前有效状态，并验证已有页面在不切后台、不换作品时能否继续工作。
+框架不会自动重放所有启动事件。为避免高耦合反射导致版本脆性，状态恢复分为必做底座与务实边界两层：
 
-| 功能 | 需要恢复或确认的内容 |
-|---|---|
-| 自动连播 | 当前作品、播放状态、前后台、评论面板和过期事件，避免重复翻页 |
-| 透明度 | 当前控件、宿主原值、净屏组合和解绑恢复 |
-| 评论区 | 已打开的列表、输入框、主题和复用后的样式 |
-| 右栏按钮 | 已创建控件、显示状态和事件绑定，避免重复插入 |
-| 下载 | 写入及取消状态，无法安全交接时保留当前任务并拒绝重载 |
-| 脚本 | 已启用脚本、授权状态、旧订阅释放及新会话实际运行结果 |
+- **必做底座**：在 [ResumedActivity](../apps/module/src/main/kotlin/io/github/nuke/oss/app/shared/activity/ResumedActivity.kt) 的 `install()` 期间，通过 `ActivityThread.currentActivityThread()` 同步获取当前已 resumed 的宿主 Activity，使前后台判断、[AndroidOpacityScreen](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/injector/AndroidOpacityScreen.kt)、净屏、弹窗和脚本 UI 在不切后台的情况下立即可用；保证注入到宿主 View 的监听器、按钮和透明度还原均为同步、幂等、防重复插入；活跃下载写入继续由 B01 的交接前置门禁拒绝重载。
+- **务实边界（不做硬反射）**：[自动连播](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/playback/KeepAutoPlayOn.kt)的当前作品/播放/评论面板状态、已创建的右栏按钮和已打开的评论列表均属事件或构造驱动。不为热重载强行反射抖音内部 ViewPager/Player 私有字段；重点保证旧代无残留、无重复注入。轻量标量状态可评估是否经由 `savedInstanceState`（仅 boot JDK `Map<String, String>`）透传，或明确约定切换作品/重开面板后进入新代逻辑。
+
+| 功能 | 分层 | 恢复或确认边界 |
+|---|---|---|
+| 前后台与弹窗 / 脚本 UI | 必做 | `ResumedActivity` 启动时同步读取当前 Activity；核对旧订阅释放与新会话运行结果 |
+| 透明度与净屏 | 必做 | 基于同步获取的 Activity 重建绑定；清理改为同步幂等，防止旧代异步还原覆盖新代或误记宿主原值 |
+| 下载 | 必做 | 写入及取消状态由 B01 前置门禁保护；有活跃写入时拒绝重载并保留当前任务 |
+| 自动连播 | 边界 | 可选通过 `savedInstanceState` 评估轻量标量透传，不做内部播放器私有反射；确保无重复翻页和过期定时器 |
+| 右栏按钮 | 边界 | 防止重复插入，保证旧代按钮失效；已有实例不强制反射重建，新创建视图正常挂载 |
+| 评论区 | 边界 | 保证主题与样式钩子幂等切换无泄漏；已打开列表不强制反射重绘，重开或复用时生效 |
 
 ### B03　区分重载结果
 
@@ -98,11 +107,20 @@
 
 只有 `SUCCESS` 计入成功次数。缺少必要观测数据时标为未验证。补测关闭异常、启动被忽略、待适配、重复交接、句柄替换失败及正在执行的回调。
 
-## 第三阶段　完善真机自动化
+## 第三阶段　完善真机自动化（按需演进）
 
-### C01　统一设备锁、会话与日志
+先补齐现有 `tools/dev_device` 的明确缺口，暂缓重写整套有状态编排框架；待前两阶段完成真机 33 项业务功能的 10 次连续热重载验证后，再按实际高频痛点决定是否扩展会话与固定业务场景命令。
 
-沿用 Python、ADB、UIAutomator2 和 Maestro。以下为拟议的 CLI 用法，具体可用命令以 [nuke-dev 说明](../tools/dev_device/README.md) 为准。
+### C01　优先补齐设备锁与 LSPosed 日志读取
+
+沿用现有 Python、ADB、UIAutomator2 和 Maestro。第一批必补：
+
+- 同台设备的写操作和一致性快照共用可重入独占锁（见 A03），避免会话内嵌套加锁自锁。
+- `nuke-dev watch` 增加 `--source lsposed`（与标准 logcat 分开），仅在已有授权时对 `/data/adb/lspd/log/modules_*.log` 做有界读取，按本轮时间、进程与代次过滤并处理日志轮转；同步更新 [nuke-dev 说明](../tools/dev_device/README.md) 中的 `runtime_ready` 示例。
+- 通过条件等待和超时控制取代反复查询。区分操作失败、断连、超时、缺样本和断言失败。每轮只输出脱敏摘要及证据路径。
+- [frames.py](../tools/dev_device/nuke_dev/frames.py) 在采集失败或有效帧数为 0 时返回非零退出码并标为无效，不得按零卡顿成功返回（详情见 C03）。
+
+**后续按需演进**　以下有状态编排 CLI 为可选扩展，不在第一、二阶段阻塞范围内：
 
 ```bash
 nuke-dev session start
@@ -118,11 +136,9 @@ nuke-dev session restore
 nuke-dev report
 ```
 
-- 同台设备的写操作和一致性快照共用独占锁，避免会话内嵌套加锁。构建和本地测试可在独立工作树推进。
-- 标准 logcat 与 LSPosed 模块日志分开读取。仅在已有授权时读取受限日志，按本轮时间、进程与代次过滤，处理日志轮转。更新现有 `runtime_ready` 示例。
-- 通过条件等待和超时控制取代反复查询。区分操作失败、断连、超时、缺样本和断言失败。每轮只输出脱敏摘要及证据路径。
+### C02　按需沉淀业务测试场景
 
-### C02　复用业务测试场景
+以下场景在完成真机热重载验收后，按维护成本与回归频率逐步脚本化，不要求一次性全部建成：
 
 | 场景 | 自动断言 |
 |---|---|
@@ -137,7 +153,7 @@ nuke-dev report
 
 ### C03　完善性能与验收报告
 
-保留 [gfxinfo 解析和 Perfetto 采集](../tools/dev_device/nuke_dev/frames.py)。按表头解析帧时长，固定 16.67 毫秒只作为独立参考指标。优先使用 [FrameTimeline](https://perfetto.dev/docs/data-sources/frametimeline) 的实际帧时限判断卡顿，区分 60、90、120 Hz 和动态刷新率。采集失败或没有有效帧时报告无效，不能按零卡顿处理。
+保留 [gfxinfo 解析和 Perfetto 采集](../tools/dev_device/nuke_dev/frames.py)。按表头解析帧时长，固定 16.67 毫秒只作为独立参考指标。优先使用 [FrameTimeline](https://perfetto.dev/docs/data-sources/frametimeline) 的实际帧时限判断卡顿，区分 60、90、120 Hz 和动态刷新率。采集失败或没有有效帧时报告无效并返回非零状态，不能按零卡顿处理。
 
 分别记录构建、安装、框架交接、业务恢复及场景断言耗时，另记录端到端耗时。附上样本量、帧时长分位数、内存、线程数量及连续重载后的变化，避免将并行阶段耗时重复相加。
 
@@ -163,15 +179,15 @@ nuke-dev report
 优先使用 PJA110。执行前重新确认设备、宿主和框架版本、原 APK、原配置、已有授权与恢复条件。用同一组场景对比修复前后结果。
 
 - [ ] 正常业务已激活且适配完成后，连续热重载 10 次。记录每次进程 PID、代次、预期功能、实际状态和可观察的新行为。
-- [ ] 保持宿主进程和当前页面，验证连播、透明度、评论区及下载。再覆盖前后台切换、页面复用和重新进入。
+- [ ] 按 B02 分层边界验证：依赖 `ResumedActivity` 的前后台、透明度、净屏和弹窗在保持宿主进程和当前页面下立即恢复；事件驱动功能（自动连播、右栏按钮、评论区）在切换作品或重开面板后进入新代逻辑且无重复注入或残留；有活跃下载任务时热重载在销毁旧代前被拒绝。
 - [ ] 无重复 Hook、重复动作或未释放的旧任务。检查连续重载后的内存、线程和异常记录。
 - [ ] 验证初始化失败、配置不兼容、重载被拒绝和冷启动恢复，确认工具不会误报成功。
-- [ ] 原 APK 与配置逐项核对 SHA-256，确认原功能恢复。无真实社交操作、无无关数据修改，本轮临时产物和授权均已清理。
+- [ ] 原 APK 与配置（全递归路径）逐项核对 SHA-256，确认原功能恢复。无真实社交操作、无无关数据修改，本轮临时产物和授权均已清理。
 - [ ] 最终 `verifyRelease` 通过，分别报告 JVM、Robolectric、构建、APK 检查、安装和真机结果。未覆盖的入口、设备或样本明确列出。
 
-### 性能目标
+### 性能参考目标
 
-以下为初步目标。使用相同设备、构建缓存条件和业务场景复测，报告样本量、中位数和范围。记录首次构建、增量构建和无改动构建的差异。
+以下为经验参考基线而非硬性门禁（例如真机单次 `adb install -r` 本身即需数秒）。使用相同设备、构建缓存条件和业务场景复测，报告样本量、中位数和范围，并记录首次构建、增量构建和无改动构建的差异。
 
 | 指标 | 目标 |
 |---|---|
