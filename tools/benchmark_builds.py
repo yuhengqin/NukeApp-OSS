@@ -18,14 +18,15 @@ if (ROOT / 'apps/patcher/build.gradle.kts').is_file():
     TARGETS += [':apps:patcher:assembleDebug', ':apps:patcher:assembleRelease']
 OPTIONS = ['--offline', '--no-build-cache', '--no-configuration-cache', '--max-workers=1',
            '-Dorg.gradle.parallel=false', '--console=plain']
+OPTIMIZED_OPTIONS = ['--offline', '--build-cache', '--configuration-cache', '--console=plain']
 
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def invoke(tasks, log):
-    command = [str(ROOT / 'gradlew'), *tasks, *OPTIONS]
+def invoke(tasks, log, options=OPTIONS):
+    command = [str(ROOT / 'gradlew'), *tasks, *options]
     begin = time.perf_counter()
     with log.open('w') as output:
         process = subprocess.run(command, cwd=ROOT, stdout=output, stderr=subprocess.STDOUT)
@@ -55,7 +56,10 @@ def main():
     parser.add_argument('--label', choices=['before', 'after'], required=True)
     parser.add_argument('--output', type=Path, default=ROOT / 'artifacts/build-benchmark')
     parser.add_argument('--runs', type=int, default=3)
+    parser.add_argument('--optimized', action='store_true',
+                        help='Use build cache, configuration cache and Gradle default parallel workers.')
     args = parser.parse_args()
+    options = OPTIMIZED_OPTIONS if args.optimized else OPTIONS
     if args.runs < 1:
         parser.error('--runs must be positive')
     destination = args.output.resolve() / args.label
@@ -71,7 +75,7 @@ def main():
     record = {'label': args.label, 'runs': args.runs, 'root': str(ROOT),
               'modules': [name for group in re.findall(r'\binclude\(([^)]*)\)', (ROOT/'settings.gradle.kts').read_text())
                           for name in re.findall(r'"(:[^"]+)"', group)],
-              'targets': TARGETS, 'options': OPTIONS, 'system': platform.platform(),
+              'targets': TARGETS, 'options': options, 'system': platform.platform(),
               'java_version': subprocess.check_output(['java', '-version'], stderr=subprocess.STDOUT, text=True),
               'gradle_properties': (ROOT/'gradle.properties').read_text(),
               'gradle_wrapper': (ROOT/'gradle/wrapper/gradle-wrapper.properties').read_text(),
@@ -87,13 +91,13 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX)
         try:
             # Warm script/configuration compilation and the daemons before recording samples.
-            record['setup'].append(invoke(TARGETS, destination/'warmup.log'))
+            record['setup'].append(invoke(TARGETS, destination/'warmup.log', options))
             save()
             for case in ('clean_outputs', 'no_change', 'ui_incremental', 'hook_incremental'):
                 samples = []
                 for index in range(args.runs):
                     if case == 'clean_outputs':
-                        record['setup'].append(invoke(['clean'], destination/f'clean-{index+1}-setup.log'))
+                        record['setup'].append(invoke(['clean'], destination/f'clean-{index+1}-setup.log', options))
                     elif case.endswith('_incremental'):
                         path = ui if case == 'ui_incremental' else hook
                         original = originals[path]
@@ -104,7 +108,7 @@ def main():
                         if original.count(old) != 1:
                             raise RuntimeError(f'Expected one benchmark mutation in {path}')
                         path.write_bytes(original.replace(old, new, 1))
-                    result = invoke(TARGETS, destination/f'{case}-{index+1}.log')
+                    result = invoke(TARGETS, destination/f'{case}-{index+1}.log', options)
                     samples.append(result)
                     record['cases'][case] = {'samples': samples,
                         'median_seconds': round(statistics.median(row['elapsed_seconds'] for row in samples), 3)}
@@ -112,7 +116,7 @@ def main():
                     print(f"{args.label} {case} {index+1}/{args.runs}: {result['elapsed_seconds']}s", flush=True)
                     if case.endswith('_incremental'):
                         path.write_bytes(originals[path])
-                        record['setup'].append(invoke(TARGETS, destination/f'{case}-{index+1}-restore.log'))
+                        record['setup'].append(invoke(TARGETS, destination/f'{case}-{index+1}-restore.log', options))
                 save()
         finally:
             for path, original in originals.items():

@@ -1,5 +1,9 @@
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.provider.ValueSource
+import org.gradle.api.provider.ValueSourceParameters
 import java.security.KeyStore
 import java.security.MessageDigest
 
@@ -24,6 +28,22 @@ abstract class PrepareNativeLibraries : DefaultTask() {
     }
 }
 
+// Compute the signing digest via ValueSource so configuration caching tracks the keystore file as an external input.
+abstract class ReleaseSignerDigest : ValueSource<String, ReleaseSignerDigest.Parameters> {
+    interface Parameters : ValueSourceParameters {
+        val storeFile: RegularFileProperty
+        val storePassword: Property<String>
+        val keyAlias: Property<String>
+    }
+
+    override fun obtain(): String {
+        val store = KeyStore.getInstance(KeyStore.getDefaultType())
+        parameters.storeFile.get().asFile.inputStream().use { store.load(it, parameters.storePassword.get().toCharArray()) }
+        val certificate = checkNotNull(store.getCertificate(parameters.keyAlias.get())) { "The release key alias has no certificate" }
+        return MessageDigest.getInstance("SHA-256").digest(certificate.encoded).joinToString("") { "%02x".format(it) }
+    }
+}
+
 // Loaded by the root build from local.properties; null keeps the default debug key.
 @Suppress("UNCHECKED_CAST")
 val releaseSigning = rootProject.extra["releaseSigning"] as Map<String, Any>?
@@ -31,11 +51,20 @@ val releaseSigning = rootProject.extra["releaseSigning"] as Map<String, Any>?
 // The SHA-256 of the release certificate, compiled into the native library for the module signer check. Without a
 // release key there is none, and the check reports the build as unconfigured instead of enforcing anything.
 val releaseSignerDigest: String? = releaseSigning?.let { key ->
-    val store = KeyStore.getInstance(KeyStore.getDefaultType())
-    (key["storeFile"] as File).inputStream().use { store.load(it, (key["storePassword"] as String).toCharArray()) }
-    val certificate = checkNotNull(store.getCertificate(key["keyAlias"] as String)) { "The release key alias has no certificate" }
-    MessageDigest.getInstance("SHA-256").digest(certificate.encoded).joinToString("") { "%02x".format(it) }
+    providers.of(ReleaseSignerDigest::class.java) {
+        parameters.storeFile.set(key["storeFile"] as File)
+        parameters.storePassword.set(key["storePassword"] as String)
+        parameters.keyAlias.set(key["keyAlias"] as String)
+    }.get()
 }
+
+val moduleVersionCode = providers.gradleProperty("nuke.versionCode").map { raw ->
+    raw.trim().toIntOrNull()?.takeIf { it > 0 } ?: error("nuke.versionCode must be a positive integer: $raw")
+}.orElse(7).get()
+
+val moduleVersionName = providers.gradleProperty("nuke.versionName").map { raw ->
+    raw.trim().takeIf { it.isNotEmpty() } ?: error("nuke.versionName must not be blank")
+}.orElse(rootProject.version.toString()).get()
 
 // The only ABIs the module's native code is built for; the module screen compares hosts against the same list.
 val nativeAbis = listOf("arm64-v8a")
@@ -93,8 +122,8 @@ android {
     defaultConfig {
         applicationId = "io.github.nuke.oss"
         targetSdk = 37
-        versionCode = 7
-        versionName = rootProject.version.toString()
+        versionCode = moduleVersionCode
+        versionName = moduleVersionName
         buildConfigField("String", "BUILD_ID", "\"${rootProject.version}\"")
         buildConfigField("String[]", "NATIVE_ABIS", nativeAbis.joinToString(prefix = "{", postfix = "}") { "\"$it\"" })
     }

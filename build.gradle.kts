@@ -1,3 +1,4 @@
+import java.io.StringReader
 import java.util.Properties
 
 plugins {
@@ -16,9 +17,11 @@ allprojects {
 // The release key both applications sign with, named by signing.storeFile, storePassword, keyAlias and keyPassword in
 // the ignored local.properties; the keystore itself stays outside the repository. Without all four the applications
 // keep the default debug key.
-extra["releaseSigning"] = Properties().apply {
-    file("local.properties").takeIf { it.isFile }?.inputStream()?.use(::load)
-}.let { properties ->
+val localPropertiesFile = layout.projectDirectory.file("local.properties")
+val localPropertiesText = providers.fileContents(localPropertiesFile).asText.orNull
+extra["releaseSigning"] = localPropertiesText?.let { text ->
+    Properties().apply { load(StringReader(text)) }
+}?.let { properties ->
     fun value(name: String) = properties.getProperty("signing.$name")?.trim()?.takeIf { it.isNotEmpty() }
     val storeFile = value("storeFile")?.let { path -> File(path).let { if (it.isAbsolute) it else file(path) } }?.takeIf { it.isFile }
     val storePassword = value("storePassword")
@@ -28,20 +31,56 @@ extra["releaseSigning"] = Properties().apply {
     else mapOf("storeFile" to storeFile, "storePassword" to storePassword, "keyAlias" to keyAlias, "keyPassword" to keyPassword)
 }
 
+fun Exec.recordMarker(name: String) {
+    val marker = layout.buildDirectory.file("reports/checks/$name.ok")
+    outputs.file(marker)
+    doLast {
+        val file = marker.get().asFile
+        file.parentFile.mkdirs()
+        file.writeText("ok\n")
+    }
+}
+
+val scriptSdkInputs = fileTree("sdk/script-sdk") { exclude("node_modules/**") }
+val moduleSources = fileTree("apps/module/src/main") { exclude("rust/target/**") }
+val patcherSources = fileTree("apps/patcher/src/main") { exclude("rust/target/**") }
+val coreSources = fileTree("core") { exclude("**/build/**") }
+
 tasks.register<Exec>("checkBoundaries") {
     group = "verification"
     description = "Check module boundaries and framework API isolation."
+    inputs.files(
+        "tools/check_boundaries.py",
+        "settings.gradle.kts",
+        "LICENSE",
+        "NOTICE",
+        "apps/patcher/LICENSE",
+    )
+    inputs.files(moduleSources, patcherSources, coreSources, scriptSdkInputs)
+    recordMarker("boundaries")
     commandLine("python3", layout.projectDirectory.file("tools/check_boundaries.py").asFile)
 }
 
 tasks.register<Exec>("checkZygiskInstaller") {
     group = "verification"
+    inputs.files(
+        "tools/check_zygisk_installer.py",
+        "apps/module/src/main/resources/customize.sh",
+        "apps/module/src/main/resources/module.prop",
+    )
+    recordMarker("zygisk-installer")
     commandLine("python3", layout.projectDirectory.file("tools/check_zygisk_installer.py").asFile)
 }
 
 tasks.register<Exec>("checkSplitBoundaries") {
     group = "verification"
     description = "Reject module and patcher dependency or APK payload leakage."
+    inputs.files(
+        "tools/test_split_boundaries.py",
+        "tools/check_boundaries.py",
+        "settings.gradle.kts",
+    )
+    recordMarker("split-boundaries")
     commandLine("python3", layout.projectDirectory.file("tools/test_split_boundaries.py").asFile)
 }
 
@@ -49,6 +88,8 @@ tasks.register<Exec>("checkScriptSdk") {
     group = "verification"
     description = "Run the script SDK's tests: manifest rules, packaging and its command line."
     workingDir = layout.projectDirectory.dir("sdk/script-sdk").asFile
+    inputs.files(scriptSdkInputs)
+    recordMarker("script-sdk")
     // A pattern, not a directory: from Node 24 on, a directory argument is no longer searched for tests.
     commandLine("node", "--test", "test/**/*.test.js")
 }
@@ -79,6 +120,9 @@ tasks.register("checkApks") {
 }
 
 val releaseKeyed = extra["releaseSigning"] != null
+val moduleVersionCode = providers.gradleProperty("nuke.versionCode").map { raw ->
+    raw.trim().toIntOrNull()?.takeIf { it > 0 } ?: error("nuke.versionCode must be a positive integer: $raw")
+}.orElse(7)
 
 for ((buildType, taskBuildType) in listOf("debug" to "Debug", "release" to "Release")) {
     tasks.register<Exec>("check${taskBuildType}Apk") {
@@ -86,11 +130,29 @@ for ((buildType, taskBuildType) in listOf("debug" to "Debug", "release" to "Rele
         dependsOn(":apps:module:assemble$taskBuildType", ":apps:patcher:assemble$taskBuildType")
         // The two applications carry a release key only when local.properties names it.
         val suffix = if (buildType == "release" && !releaseKeyed) "-unsigned" else ""
+        val moduleApk = layout.projectDirectory.file("apps/module/build/outputs/apk/$buildType/module-$buildType$suffix.apk").asFile
+        val patcherApk = layout.projectDirectory.file("apps/patcher/build/outputs/apk/$buildType/patcher-$buildType$suffix.apk").asFile
+        val reportFile = layout.buildDirectory.file("reports/apks/$buildType.json").get().asFile
+        val expectedVersionCode = moduleVersionCode.get()
+        inputs.files(
+            moduleApk,
+            patcherApk,
+            layout.projectDirectory.file("tools/check_apks.py").asFile,
+            layout.projectDirectory.file("apps/module/src/main/kotlin/io/github/nuke/oss/assembly/HostScope.kt").asFile,
+            layout.projectDirectory.file("apps/module/src/main/cpp/module.cpp").asFile,
+            layout.projectDirectory.file("apps/module/src/main/res/values/arrays.xml").asFile,
+            layout.projectDirectory.file("apps/patcher/lspatch.lock.json").asFile,
+            layout.projectDirectory.file("apps/patcher/src/main/resources/third-party/LSPatch-NOTICE.txt").asFile,
+        )
+        inputs.dir(layout.projectDirectory.dir("apps/module/src/main/resources"))
+        inputs.property("expectedVersionCode", expectedVersionCode)
+        outputs.file(reportFile)
         commandLine(
             "python3", layout.projectDirectory.file("tools/check_apks.py").asFile,
-            layout.projectDirectory.file("apps/module/build/outputs/apk/$buildType/module-$buildType$suffix.apk").asFile,
-            "--patcher", layout.projectDirectory.file("apps/patcher/build/outputs/apk/$buildType/patcher-$buildType$suffix.apk").asFile,
-            "--report", layout.buildDirectory.file("reports/apks/$buildType.json").get().asFile,
+            moduleApk,
+            "--patcher", patcherApk,
+            "--expected-version-code", expectedVersionCode.toString(),
+            "--report", reportFile,
         )
     }
 }

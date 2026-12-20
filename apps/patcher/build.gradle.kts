@@ -49,6 +49,9 @@ val buildRustNative = tasks.register<Exec>("buildRustNative") {
 
 val checkRust = tasks.register<Exec>("checkRust") {
     group = "verification"
+    inputs.files(fileTree("src/main/rust") { exclude("target/**") })
+    inputs.file(rootProject.file("tools/build_rust.py"))
+    outputs.file(rootProject.file("build/rust/target/debug/libnuke_patch_core.so"))
     commandLine("python3", rootProject.file("tools/build_rust.py"), "--crate", "patcher", "--check")
 }
 
@@ -131,6 +134,14 @@ kotlin { jvmToolchain(21) }
 // The pinned patch engine already contains Guava's identical ListenableFuture API.
 configurations.configureEach { exclude(group = "com.google.guava", module = "listenablefuture") }
 
+val patcherResourcesDir = rootProject.layout.buildDirectory.dir("lspatch/resources")
+val packageLspatchTestResources = tasks.register<Jar>("packageLspatchTestResources") {
+    dependsOn(prepareLspatch)
+    archiveFileName.set("lspatch-test-resources.jar")
+    destinationDirectory.set(layout.buildDirectory.dir("tmp/lspatch-test-resources"))
+    from(patcherResourcesDir)
+}
+
 dependencies {
     implementation(files(rootProject.file("build/lspatch/lspatch-engine.jar")).builtBy(prepareLspatch))
     implementation(platform(libs.compose.bom))
@@ -141,20 +152,24 @@ dependencies {
     implementation(libs.lifecycle.runtime.compose)
     implementation(libs.coroutines.android)
     testImplementation(libs.junit)
+    testRuntimeOnly(files(packageLspatchTestResources.flatMap { it.archiveFile }))
 }
 
 // The round trip test embeds the separately built module APK, never this patcher APK, into a target APK it builds itself.
+val moduleDebugApk = rootProject.layout.projectDirectory.file("apps/module/build/outputs/apk/debug/module-debug.apk")
+val patcherDebugLib = rootProject.layout.buildDirectory.file("rust/target/debug/libnuke_patch_core.so")
+val patchReportDir = rootProject.layout.buildDirectory.dir("patch-round-trip")
+val patcherDebugLibDir = rootProject.layout.buildDirectory.dir("rust/target/debug")
+
 tasks.withType<Test>().configureEach {
-    dependsOn(prepareLspatch)
-    inputs.dir(rootProject.file("build/lspatch/resources")).withPropertyName("patcherResources")
-    doFirst { classpath += files(rootProject.file("build/lspatch/resources")) }
+    dependsOn(packageLspatchTestResources)
+    inputs.dir(patcherResourcesDir).withPropertyName("patcherResources")
     if (name == "testDebugUnitTest") {
         dependsOn(checkRust, ":apps:module:assembleDebug")
-        val module = rootProject.file("apps/module/build/outputs/apk/debug/module-debug.apk")
-        inputs.files(module, rootProject.file("build/rust/target/debug/libnuke_patch_core.so"))
+        inputs.files(moduleDebugApk, patcherDebugLib)
             .withPropertyName("patchRoundTripInputs")
-        systemProperty("nuke.patch.module", module)
-        systemProperty("nuke.patch.report", rootProject.file("build/patch-round-trip"))
-        systemProperty("java.library.path", rootProject.file("build/rust/target/debug"))
+        systemProperty("nuke.patch.module", moduleDebugApk.asFile.absolutePath)
+        systemProperty("nuke.patch.report", patchReportDir.get().asFile.absolutePath)
+        systemProperty("java.library.path", patcherDebugLibDir.get().asFile.absolutePath)
     }
 }

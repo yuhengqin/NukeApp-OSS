@@ -384,12 +384,22 @@ def check_split_boundaries(module_names, module_types, patcher_names, patcher_ty
                    for name in patcher_names), "Patcher must select external APKs, never bundle a module or target APK"
 
 
+def canonical_module_version_code():
+    props = properties((RESOURCES / "module.prop").read_bytes())
+    return int(props["versionCode"])
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("module", type=Path)
     parser.add_argument("--patcher", type=Path, required=True)
+    parser.add_argument("--expected-version-code", type=int)
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
+    root_version_code = canonical_module_version_code()
+    expected_version_code = args.expected_version_code if args.expected_version_code is not None else root_version_code
+    if expected_version_code <= 0:
+        raise ValueError(f"--expected-version-code must be positive: {expected_version_code}")
     names, module, referenced = inspect(args.module)
     patcher_names, patcher, patcher_references = inspect(args.patcher)
     for label, entries in (("module", names), ("patcher", patcher_names)):
@@ -412,7 +422,7 @@ def main():
             "minApiVersion": "102", "targetApiVersion": "102", "staticScope": "true", "autoHotReload": "false",
         }, "Unexpected modern module properties"
         assert archive.read("META-INF/xposed/scope.list").decode().split() == HOST_SCOPE, "Unexpected modern scope"
-        manifest, activities = check_launcher(archive, module, "io.github.nuke.oss", 7)
+        manifest, activities = check_launcher(archive, module, "io.github.nuke.oss", expected_version_code)
         legacy = {attrs["name"][1]: attrs for tag, attrs in manifest if tag == "meta-data" and "name" in attrs and str(attrs["name"][1]).startswith("xposed")}
         assert legacy.get("xposedmodule", {}).get("value") == (18, 0xffffffff), "XP82 module flag is missing or disabled"
         assert legacy.get("xposedminversion", {}).get("value") == (16, 82), "Incorrect XP82 minimum API"
@@ -425,7 +435,7 @@ def main():
         assert indexes == list(range(1, len(indexes) + 1)) and len(indexes) <= 128, "DEX payload numbering must be continuous and bounded"
         assert sum(archive.getinfo(name).file_size for name in dex_files) <= 64 * 1024 * 1024, "DEX payload exceeds native memory limit"
         props = properties(archive.read("module.prop"))
-        assert props["id"] == "nukeapp-oss" and props["versionCode"] == "7", "Wrong Root module identity"
+        assert props["id"] == "nukeapp-oss" and props["versionCode"] == str(root_version_code), "Wrong Root module identity"
         verified_native = check_native_libraries(
             archive, MODULE_ABIS,
             ("libnuke_zygisk.so", "libnuke_protocol_core.so", "libdexkit.so", "libandroidx.graphics.path.so",
