@@ -467,7 +467,17 @@ def main():
     expected_entries, activities, dex_files = (module_info[key] for key in ("entries", "activities", "dex_files"))
     check_split_boundaries(names, module | referenced, patcher_names, patcher | patcher_references)
     build_type = args.build_type or ("debug" if module_info["xposedProps"]["autoHotReload"] == "true" else "release")
+    if build_type == "debug":
+        # Every Debug DEX is loaded again during a hot reload, including unused icon families.
+        icons = {name for name in referenced if name.startswith("Lcom/adamglin/")}
+        missing_icons = icons - module
+        assert not missing_icons, f"Debug Phosphor references missing from DEX: {sorted(missing_icons)[:5]}"
+        assert "Lcom/adamglin/phosphoricons/RegularGroup;" in module, "Debug Regular icons are missing"
+        families = {name.split("/")[3] for name in icons if name.startswith("Lcom/adamglin/phosphoricons/")
+                    and "/" in name.removeprefix("Lcom/adamglin/phosphoricons/")}
+        assert families == {"regular"}, f"Unexpected Debug Phosphor families: {sorted(families)}"
     with ZipFile(args.module) as archive:
+        dex_bytes = sum(archive.getinfo(name).file_size for name in dex_files)
         verified_resources = check_resources(archive, build_type=build_type)
         props = properties(archive.read("module.prop"))
         assert props["id"] == "nukeapp-oss" and props["versionCode"] == str(root_version_code), "Wrong Root module identity"
@@ -512,6 +522,7 @@ def main():
         "module_class_count": len(module), "patcher_class_count": len(patcher),
         "modes": ["xp82", "libxposed102", "zygisk"], "entries": expected_entries,
         "framework_stubs_packaged": False, "apps_isolated": True, "module_embedded_in_patcher": False,
+        "payload_dex_bytes": dex_bytes,
         "zygisk_payload_packaged": True, "payload_dex_count": len(dex_files), "native_abis": list(MODULE_ABIS), "patcher_native_abis": list(PATCHER_ABIS),
         "source_resource_sha256": verified_resources, "third_party_license_count": len(LICENSES),
         "manager_activities": activities, "native_load_alignments": verified_native,

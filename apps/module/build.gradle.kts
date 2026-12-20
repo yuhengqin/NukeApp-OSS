@@ -176,7 +176,33 @@ androidComponents.onVariants { variant ->
 
 kotlin { jvmToolchain(21) }
 
+// LSPosed loads the complete DEX payload for every generation. Keep only the Regular family
+// in Debug, including its complete getAllIcons() catalog. Release already shrinks with R8.
+val phosphorArchive = configurations.create("phosphorArchive") {
+    isCanBeConsumed = false
+    isTransitive = false
+}
+val unpackPhosphor = tasks.register<Sync>("unpackPhosphor") {
+    from(zipTree(phosphorArchive.elements.map { it.single().asFile }))
+    include("classes.jar")
+    into(layout.buildDirectory.dir("intermediates/phosphor"))
+}
+val regularIcons = tasks.register<Jar>("regularIcons") {
+    dependsOn(unpackPhosphor)
+    archiveFileName.set("phosphor-regular.jar")
+    from(zipTree(layout.buildDirectory.file("intermediates/phosphor/classes.jar")))
+    include("com/adamglin/PhosphorIcons.class", "com/adamglin/phosphoricons/RegularGroup.class",
+        "com/adamglin/phosphoricons/__RegularKt.class", "com/adamglin/phosphoricons/regular/**")
+}
+
+// Both the module and designsystem depend on Phosphor. Substitute just the runtime payload.
+configurations.matching { it.name.startsWith("debug") && it.name.endsWith("RuntimeClasspath") }.configureEach {
+    exclude(group = "com.adamglin", module = "phosphor-icon")
+}
+
 dependencies {
+    add(phosphorArchive.name, "com.adamglin:phosphor-icon-android:${libs.versions.phosphorIcon.get()}@aar")
+    debugRuntimeOnly(files(regularIcons))
     implementation(project(":core:runtime"))
     implementation(project(":core:loader"))
     implementation(project(":core:designsystem"))
