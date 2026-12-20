@@ -161,18 +161,29 @@ internal fun HostSettingsScreen(
                     key == DEBUG && live -> ModuleDebugPage(state, rescan, onRefresh, onBugReports, onUnlock, onCleanConfig, onExportFailures, onRestartHost, back)
                     category != null -> HomePage(stringResource(category.title), back) {
                         item(key = category.key) {
-                            NukeSettingGroup(title = stringResource(category.title)) {
+                            val shortcuts = category == FeatureCategory.ENTRIES
+                            NukeSettingGroup(title = stringResource(if (shortcuts) R.string.host_entry_choices else category.title)) {
                                 if (category == FeatureCategory.SYSTEM && live) {
                                     KeywordRow(state.keywords, onKeywords)
                                     NukeDivider()
                                 }
                                 val features = state.features.filter { categoryOf(it.id) == category }
-                                features.forEachIndexed { index, feature ->
+                                val rows = if (shortcuts) features.sortedBy { entryOrder.indexOf(it.id) } else features
+                                rows.forEachIndexed { index, feature ->
                                     if (index > 0) NukeDivider()
                                     FeatureRow(feature, enabled = live, locked = state.isLocked(feature), onToggle = { onToggle(feature.id, it) }) {
                                         openOptions(feature.id)
                                     }
                                 }
+                            }
+                        }
+                        if (category == FeatureCategory.ENTRIES) item(key = "recovery") {
+                            NukeSettingGroup {
+                                NukeSettingRow(
+                                    title = stringResource(R.string.host_entry_recovery_title),
+                                    subtitle = stringResource(R.string.host_entry_recovery),
+                                    leadingIcon = { NukeIconBadge(PhosphorIcons.Regular.ShieldCheck) },
+                                )
                             }
                         }
                     }
@@ -480,6 +491,8 @@ private fun KeywordRow(keywords: List<String>, onSave: (List<String>) -> Unit) {
         }
     }
 }
+
+private val entryOrder = featureLabels.filterValues { it.category == FeatureCategory.ENTRIES }.keys.toList()
 
 // A feature row as NukeApp draws it: the switch alone, or for a feature with options the row opens its options
 // dialog and the switch sits apart behind a divider. Whether a change is running yet is on the debug page; only a

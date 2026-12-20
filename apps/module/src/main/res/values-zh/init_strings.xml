@@ -5,7 +5,7 @@
     <string name="init_bug_reports_description">允许报告失效的功能和查找结果及应用版本，不包含账号数据或聊天内容。当前版本还没有报告服务，不会发送任何内容。</string>
     <string name="init_template">默认启用模板</string>
     <string name="init_template_none">不启用</string>
-    <string name="init_template_none_description">不自动开启任何功能，之后在 Nuke 设置中自行开启。</string>
+    <string name="init_template_none_description">保留默认设置，之后可在 Nuke 设置中自行开启其他功能。</string>
     <string name="init_template_essentials">基础</string>
     <string name="init_template_essentials_description">重启后开启 %1$d 项功能：跳过开屏、短剧、章节和小程序弹窗广告，屏蔽检测更新、青少年模式弹窗和通知权限弹窗。</string>
     <string name="init_template_recommended">推荐</string>

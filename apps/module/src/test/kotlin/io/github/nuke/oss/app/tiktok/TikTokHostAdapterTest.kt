@@ -63,6 +63,8 @@ class TikTokHostAdapterTest {
     private val presenter = { _: BuildIdentity, _: Logger -> InitPresenter { _, init -> presented += init } }
     private val prompts = HostPromptsFactory { _, _, _, _ -> RecordingPrompts() }
     private var bugReports: Boolean? = false
+    private val memory = io.github.nuke.oss.app.shared.settings.MemoryFeatureMemory()
+    private val lesson = io.github.nuke.oss.app.tiktok.settings.EntryLesson(memory)
     private val diagnostics = MemoryDiagnosticsStore()
     private val options = MemoryOptionStore()
     private val hooks = DefaultHookService(backend, HookFailureSink {})
@@ -99,7 +101,7 @@ class TikTokHostAdapterTest {
             override val backgroundFile = java.io.File("unused-background")
             override fun read() = UiConfig()
             override fun write(config: UiConfig) = error("Registration never writes the appearance")
-        }, options, io.github.nuke.oss.app.shared.settings.MemoryFeatureMemory(), object : SetupStore {
+        }, options, memory, object : SetupStore {
             override fun bugReports() = bugReports
             override fun setBugReports(enabled: Boolean) { bugReports = enabled }
         }, diagnostics, io.github.nuke.oss.app.shared.settings.ModuleConfig(
@@ -148,7 +150,9 @@ class TikTokHostAdapterTest {
     @Test fun `features without a stored switch take their own default`() {
         register(services())
         val active = manager.snapshot().filter { it.state == FeatureState.ACTIVE }.map { it.id }
-        assertEquals(listOf("DisableDoubleTapDigg"), active)
+        assertEquals(listOf("DisableDoubleTapDigg", "SettingsVideoEntry"), active)
+        assertTrue(manager.snapshot().filter { it.id in setOf("SettingsProfileEntry", "SettingsSidebarEntry") }
+            .all { it.state == FeatureState.DISABLED })
         val registered = manager.snapshot().map { it.id }
         assertEquals(registered.size, registered.toSet().size)
         assertTrue(registered.containsAll(listOf(
@@ -250,6 +254,7 @@ class TikTokHostAdapterTest {
         assertFalse(manager.snapshot().any { it.id == SettingsEntry.ID })
         assertEquals(0, searches)
         assertEquals(1, presented.size)
+        assertTrue(lesson.pending)
     }
 
     @Test fun `every template names registered features and the larger one holds the smaller`() {
@@ -294,6 +299,7 @@ class TikTokHostAdapterTest {
         services(pending = listOf(TikTokQueries.DOUBLE_DIGG), entries = cache).register(HostEnvironment(event, backend.id, Logger {}), next)
         assertEquals(FeatureState.ACTIVE, next.snapshot().single { it.id == "DisableDoubleTapDigg" }.state)
         assertFalse(next.snapshot().any { it.id == TikTokHostAdapter.INIT_ID })
+        assertFalse(lesson.pending)
         assertEquals(1, searches)
     }
 

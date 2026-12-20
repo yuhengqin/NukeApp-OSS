@@ -5,6 +5,7 @@ import com.highcapable.kavaref.KavaRef.Companion.resolve
 import com.highcapable.kavaref.extension.toClass
 import io.github.nuke.oss.R
 import io.github.nuke.oss.app.shared.activity.HostPrompts
+import io.github.nuke.oss.app.shared.activity.recoverHostViews
 import io.github.nuke.oss.app.shared.reflect.declaredMethodNamed
 import io.github.nuke.oss.app.shared.registry.HookEntry
 import io.github.nuke.oss.app.shared.settings.HostContacts
@@ -72,66 +73,14 @@ internal class MessageTabMenu(
     private val closening = AtomicBoolean()
 
     override fun install(scope: FeatureScope) {
-        val tabType = BOTTOM_TAB.toClass(hostClassLoader)
-        val constructor = tabType.resolve().optional(silent = true).constructor {
-            parameters { types -> types.map(Class<*>::getName) == listOf("android.content.Context", "java.lang.String", "boolean") }
-        }.singleOrNull()?.self ?: error("$BOTTOM_TAB has no (Context, String, boolean) constructor")
-        val tabId = tabType.declaredMethodNamed("getCurrentTabId")
-        val tabView = tabType.declaredMethodNamed("getView")
-        check(tabId.parameterCount == 0 && tabId.returnType == String::class.java) { "$BOTTOM_TAB.getCurrentTabId has the wrong shape" }
-        check(tabView.parameterCount == 0 && tabView.returnType != Void.TYPE) { "$BOTTOM_TAB.getView has the wrong shape" }
         val model = MODEL_HELPER.toClass(hostClassLoader).declaredMethodNamed("getConversationListModel")
         check(model.parameterCount == 0 && Modifier.isStatic(model.modifiers)) { "$MODEL_HELPER.getConversationListModel has the wrong shape" }
         val markAll = CONVERSATION_LIST.toClass(hostClassLoader).declaredMethodNamed("markAllConversationRead")
         check(markAll.parameterCount == 0 && markAll.returnType == Void.TYPE) { "$CONVERSATION_LIST.markAllConversationRead has the wrong shape" }
-        // The touch timer calls the coordinate overload; the no-argument one also serves accessibility actions.
-        val longPressMembers = longPressOwner.resolve()
-        val longPresses = listOf(
-            longPressMembers.firstMethod { name = "performLongClick"; emptyParameters() }.self,
-            longPressMembers.firstMethod { name = "performLongClick"; parameters(Float::class, Float::class) }.self,
-        )
-        constructor.isAccessible = true
         val ui = menu()
         prompts.install(scope)
-        active.set(true)
-        scope.own(AutoCloseable {
-            active.set(false)
-            ui.restore()
-        })
-
-        fun isMessageTab(tab: Any) = tabId.invoke(tab) == MESSAGE_TAB_ID
-        fun mark(tab: Any, content: Any, source: String) {
-            if (!active.get() || !isMessageTab(tab)) return
-            ui.mark(tab, content)
-            logger.log("feature=$ID tab_marked source=$source")
-        }
-
-        // getView covers a reused tab whose content appears after the constructor ran.
-        scope.hooks.install(tabView, HookSpec(id = "TabView", after = { call ->
-            val content = (call.outcome as? CallOutcome.Returned)?.value
-            val tab = call.receiver
-            if (tab != null && content != null) mark(tab, content, "getView")
-        }))
-        scope.hooks.install(constructor, HookSpec(
-            id = "TabConstructor",
-            requiredCapabilities = setOf(HookCapability.CONSTRUCTOR_OBSERVE_AFTER),
-            after = { call ->
-                val tab = call.receiver
-                if (call.outcome is CallOutcome.Returned && tab != null && active.get() && isMessageTab(tab)) {
-                    mark(tab, checkNotNull(tabView.invoke(tab)) { "The message tab has no content view" }, "constructor")
-                }
-            },
-        ))
-        longPresses.forEachIndexed { index, method ->
-            method.isAccessible = true
-            scope.hooks.install(method, HookSpec(
-                id = "TabLongPress$index",
-                requiredCapabilities = setOf(HookCapability.EARLY_RETURN),
-                before = { call ->
-                    val tab = call.receiver?.let(ui::tabOf)
-                    if (active.get() && tab != null && isMessageTab(tab) && ui.show(tab, entries(model, markAll))) call.returnEarly(true)
-                },
-            ))
+        installTabLongPress(scope, hostClassLoader, longPressOwner, MESSAGE_TAB_ID, ui, ID, logger, active) { tab ->
+            ui.show(tab, entries(model, markAll))
         }
     }
 
@@ -225,5 +174,79 @@ internal class MessageTabMenu(
             )
             listOf(MessageTabMenu(hostClassLoader, tabMenu, claims, prompts(ID), logger, active = active))
         }
+    }
+}
+
+// Keep the host click and any long press we cannot handle. The two tabs have independent scopes.
+internal fun installTabLongPress(
+    scope: FeatureScope,
+    hostClassLoader: ClassLoader,
+    longPressOwner: Class<*>,
+    wanted: String,
+    ui: TabMenu,
+    featureId: String,
+    logger: Logger,
+    active: AtomicBoolean = AtomicBoolean(),
+    onLongPress: (Any) -> Boolean,
+) {
+    val bottomTab = MessageTabMenu.BOTTOM_TAB
+    val tabType = bottomTab.toClass(hostClassLoader)
+    val constructor = tabType.resolve().optional(silent = true).constructor {
+        parameters { types -> types.map(Class<*>::getName) == listOf("android.content.Context", "java.lang.String", "boolean") }
+    }.singleOrNull()?.self ?: error("$bottomTab has no (Context, String, boolean) constructor")
+    val tabId = tabType.declaredMethodNamed("getCurrentTabId")
+    val tabView = tabType.declaredMethodNamed("getView")
+    check(tabId.parameterCount == 0 && tabId.returnType == String::class.java) { "$bottomTab.getCurrentTabId has the wrong shape" }
+    check(tabView.parameterCount == 0 && tabView.returnType != Void.TYPE) { "$bottomTab.getView has the wrong shape" }
+    // The touch timer calls the coordinate overload; the no-argument one also serves accessibility actions.
+    val longPressMembers = longPressOwner.resolve()
+    val longPresses = listOf(
+        longPressMembers.firstMethod { name = "performLongClick"; emptyParameters() }.self,
+        longPressMembers.firstMethod { name = "performLongClick"; parameters(Float::class, Float::class) }.self,
+    )
+    constructor.isAccessible = true
+    active.set(true)
+    scope.own(AutoCloseable {
+        active.set(false)
+        ui.restore()
+    })
+
+    fun isTargetTab(tab: Any) = tabId.invoke(tab) == wanted
+    fun mark(tab: Any, content: Any, source: String) {
+        if (!active.get() || !isTargetTab(tab)) return
+        ui.mark(tab, content)
+        logger.log("feature=$featureId tab_marked source=$source")
+    }
+
+    // getView covers a reused tab whose content appears after the constructor ran.
+    scope.hooks.install(tabView, HookSpec(id = "TabView", after = { call ->
+        val content = (call.outcome as? CallOutcome.Returned)?.value
+        val tab = call.receiver
+        if (tab != null && content != null) mark(tab, content, "getView")
+    }))
+    scope.hooks.install(constructor, HookSpec(
+        id = "TabConstructor",
+        requiredCapabilities = setOf(HookCapability.CONSTRUCTOR_OBSERVE_AFTER),
+        after = { call ->
+            val tab = call.receiver
+            if (call.outcome is CallOutcome.Returned && tab != null && active.get() && isTargetTab(tab)) {
+                mark(tab, checkNotNull(tabView.invoke(tab)) { "The $wanted tab has no content view" }, "constructor")
+            }
+        },
+    ))
+    longPresses.forEachIndexed { index, method ->
+        method.isAccessible = true
+        scope.hooks.install(method, HookSpec(
+            id = "TabLongPress$index",
+            requiredCapabilities = setOf(HookCapability.EARLY_RETURN),
+            before = { call ->
+                val tab = call.receiver?.let(ui::tabOf)
+                if (active.get() && tab != null && isTargetTab(tab) && onLongPress(tab)) call.returnEarly(true)
+            },
+        ))
+    }
+    recoverHostViews(scope, tabType) { tab ->
+        // getView also runs the marking hook for tabs retained by the host across reload.
+        if (active.get() && isTargetTab(tab)) tabView.invoke(tab)
     }
 }

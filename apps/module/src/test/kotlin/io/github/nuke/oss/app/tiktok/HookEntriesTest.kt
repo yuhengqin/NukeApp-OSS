@@ -22,9 +22,9 @@ class HookEntriesTest : HookHarness() {
         assertEquals(emptySet<String>(), declared - built - setOf(SettingsEntry::class.java.simpleName, HotReloadDexCacheGuard::class.java.simpleName))
     }
 
-    @Test fun `entries are ordered by qualified name and only the first migrated feature defaults to on`() {
+    @Test fun `entries are ordered by qualified name and only the video shortcut and double tap protection default to on`() {
         val names = generatedHookEntries.map { (it.javaClass.enclosingClass ?: it.javaClass).name }
         assertEquals(names.sorted(), names)
-        assertEquals(listOf(DisableDoubleTapDigg.ID), features.filter { it.second.enabledByDefault }.map { it.first.id })
+        assertEquals(listOf(DisableDoubleTapDigg.ID, "SettingsVideoEntry"), features.filter { it.second.enabledByDefault }.map { it.first.id })
     }
 }

@@ -1,4 +1,19 @@
 <resources>
+    <string name="host_category_entries">Module shortcuts</string>
+    <string name="host_feature_entry_video">Video shortcut</string>
+    <string name="host_feature_entry_video_description">Show Nuke below Share on the right of videos. Tap it to open module settings.</string>
+    <string name="host_feature_entry_sidebar">Home sidebar</string>
+    <string name="host_feature_entry_sidebar_description">Open the sidebar at the top left of Home and tap “Nuke settings”.</string>
+    <string name="host_feature_entry_profile">Long-press Me</string>
+    <string name="host_feature_entry_profile_description">Hold Me in the bottom bar to open module settings. A tap still opens your profile.</string>
+    <string name="host_entry_choices">Shortcuts (choose any)</string>
+    <string name="host_entry_recovery_title">Always available</string>
+    <string name="host_entry_recovery">Douyin settings → NukeApp-OSS. This path remains available with all shortcuts off.</string>
+    <string name="host_entry_brand" translatable="false">Nuke</string>
+    <string name="host_entry_settings">Nuke settings</string>
+    <string name="host_entry_guide">Tap Nuke on the right to open settings</string>
+    <string name="host_entry_guide_dismiss">Got it</string>
+    <string name="host_entry_unavailable">Cannot open Nuke right now. Try NukeApp-OSS in Douyin settings.</string>
     <string name="host_settings_label" translatable="false">NukeApp-OSS</string>
     <string name="host_settings_title">Feature switches</string>
     <string name="host_profile_signed_out">Not signed in</string>

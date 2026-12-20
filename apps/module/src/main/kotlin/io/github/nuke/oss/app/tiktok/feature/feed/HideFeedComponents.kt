@@ -6,6 +6,7 @@ import com.highcapable.kavaref.condition.type.Modifiers
 import com.highcapable.kavaref.extension.toClass
 import io.github.nuke.oss.app.shared.activity.TaskScheduler
 import io.github.nuke.oss.app.shared.activity.Timers
+import io.github.nuke.oss.app.shared.activity.recoverHostViews
 import io.github.nuke.oss.app.shared.dex.DexResolver
 import io.github.nuke.oss.app.shared.dex.UsesDexQueries
 import io.github.nuke.oss.app.shared.dex.methods
@@ -126,6 +127,7 @@ internal class HideFeedComponents(
                 },
             ))
         }
+        recoverHostViews(scope, bar) { ui.attach(it, hideComment, hideShare) }
     }
 
     companion object : TikTokFeature {

@@ -1,4 +1,18 @@
 <resources>
+    <string name="host_category_entries">插件入口</string>
+    <string name="host_feature_entry_video">视频右侧入口</string>
+    <string name="host_feature_entry_video_description">点按分享按钮下方的 Nuke，打开模块设置。</string>
+    <string name="host_feature_entry_sidebar">首页侧边栏入口</string>
+    <string name="host_feature_entry_sidebar_description">打开首页左上角的侧边栏，点按“Nuke 设置”。</string>
+    <string name="host_feature_entry_profile">长按底栏“我”</string>
+    <string name="host_feature_entry_profile_description">长按底栏的“我”打开模块设置，单击仍进入个人主页。</string>
+    <string name="host_entry_choices">快捷入口（可多选）</string>
+    <string name="host_entry_recovery_title">固定入口</string>
+    <string name="host_entry_recovery">抖音设置 → NukeApp-OSS。即使关闭全部快捷入口，也能从这里进入。</string>
+    <string name="host_entry_settings">Nuke 设置</string>
+    <string name="host_entry_guide">点右侧的 Nuke，打开插件设置</string>
+    <string name="host_entry_guide_dismiss">知道了</string>
+    <string name="host_entry_unavailable">暂时无法打开 Nuke，请从抖音设置中的“NukeApp-OSS”重试。</string>
     <string name="host_settings_title">功能开关</string>
     <string name="host_profile_signed_out">未登录</string>
     <string name="host_settings_invalid">无法打开功能开关</string>

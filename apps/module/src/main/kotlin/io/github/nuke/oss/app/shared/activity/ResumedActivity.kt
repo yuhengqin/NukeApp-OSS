@@ -107,3 +107,17 @@ private fun activityOf(context: Context): Activity? {
     }
     return current as? Activity
 }
+
+// On a generation handoff, the focused Activity can keep its original views without
+// running a single constructor. Walk it once at recovery, never on feed changes.
+internal fun recoverHostViews(scope: FeatureScope, type: Class<*>, visit: (View) -> Unit) {
+    if (!scope.recovering) return
+    scope.lifetime.onRecovery {
+        val activity = focusedHostActivity(scope.lifetime.hostPackage) ?: return@onRecovery
+        fun walk(view: View) {
+            if (type.isInstance(view)) visit(view)
+            if (view is ViewGroup) for (i in 0 until view.childCount) walk(view.getChildAt(i))
+        }
+        walk(activity.window.decorView)
+    }
+}

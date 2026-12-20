@@ -16,6 +16,7 @@ import com.adamglin.phosphoricons.regular.Prohibit
 import com.adamglin.phosphoricons.regular.Rows
 import com.adamglin.phosphoricons.regular.ShareNetwork
 import com.adamglin.phosphoricons.regular.ShieldCheck
+import com.adamglin.phosphoricons.regular.SignIn
 import com.adamglin.phosphoricons.regular.SlidersHorizontal
 import com.adamglin.phosphoricons.regular.SquaresFour
 import com.adamglin.phosphoricons.regular.Subtitles
@@ -44,6 +45,7 @@ internal enum class FeatureCategory(val key: String, val title: Int, val icon: I
     SHARING("category:sharing", R.string.host_category_sharing, PhosphorIcons.Regular.ShareNetwork, CategorySection.SOCIAL),
     PROFILE("category:profile", R.string.host_category_profile, PhosphorIcons.Regular.User, CategorySection.SOCIAL),
     PRIVACY("category:privacy", R.string.host_category_privacy, PhosphorIcons.Regular.ShieldCheck, CategorySection.SOCIAL),
+    ENTRIES("category:entries", R.string.host_category_entries, PhosphorIcons.Regular.SignIn, CategorySection.APP),
     LAYOUT("category:layout", R.string.host_category_layout, PhosphorIcons.Regular.SquaresFour, CategorySection.APP),
     WELLBEING("category:wellbeing", R.string.host_category_wellbeing, PhosphorIcons.Regular.Clock, CategorySection.APP),
     SYSTEM("category:system", R.string.host_category_system, PhosphorIcons.Regular.DeviceMobile, CategorySection.APP),
@@ -55,6 +57,9 @@ internal class FeatureLabel(val title: Int, val description: Int, val category: 
 // Feature IDs as registered by the host adapters. A host may report an ID this build has no label for; the
 // screen then shows the raw ID under "Other" instead of hiding the feature.
 internal val featureLabels = mapOf(
+    "SettingsVideoEntry" to FeatureLabel(R.string.host_feature_entry_video, R.string.host_feature_entry_video_description, FeatureCategory.ENTRIES),
+    "SettingsSidebarEntry" to FeatureLabel(R.string.host_feature_entry_sidebar, R.string.host_feature_entry_sidebar_description, FeatureCategory.ENTRIES),
+    "SettingsProfileEntry" to FeatureLabel(R.string.host_feature_entry_profile, R.string.host_feature_entry_profile_description, FeatureCategory.ENTRIES),
     "DisableDoubleTapDigg" to FeatureLabel(R.string.host_feature_double_digg, R.string.host_feature_double_digg_description, FeatureCategory.GESTURES),
     "DoubleTapOpenComment" to FeatureLabel(R.string.host_feature_double_comment, R.string.host_feature_double_comment_description, FeatureCategory.GESTURES),
     "PauseOnPlaybackCompleted" to FeatureLabel(R.string.host_feature_pause_completed, R.string.host_feature_pause_completed_description, FeatureCategory.PLAYBACK),

@@ -5,7 +5,7 @@
     <string name="init_bug_reports_description">Allow reports of failed features and lookups with the app version, without account data or chat content. This build has no report service yet, so nothing is sent.</string>
     <string name="init_template">Starter template</string>
     <string name="init_template_none">None</string>
-    <string name="init_template_none_description">No feature is turned on for you. Turn on the ones you want in Nuke\'s settings.</string>
+    <string name="init_template_none_description">Keep the defaults. You can turn on other features in Nuke\'s settings.</string>
     <string name="init_template_essentials">Essentials</string>
     <string name="init_template_essentials_description">Turns on %1$d features after the restart: skipping splash, short drama, chapter and mini app pop-up ads, and blocking update checks and the teen mode and notification prompts.</string>
     <string name="init_template_recommended">Recommended</string>

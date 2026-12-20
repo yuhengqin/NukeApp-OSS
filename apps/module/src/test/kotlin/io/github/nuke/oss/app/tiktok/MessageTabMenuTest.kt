@@ -8,6 +8,9 @@ import com.ss.android.ugc.aweme.homepage.tab.ui.bottom.TabContent
 import io.github.nuke.oss.R
 import io.github.nuke.oss.app.tiktok.feature.chat.BackgroundRunner
 import io.github.nuke.oss.app.tiktok.feature.chat.MessageTabMenu
+import io.github.nuke.oss.app.tiktok.feature.chat.installTabLongPress
+import io.github.nuke.oss.runtime.FeatureScope
+import io.github.nuke.oss.runtime.RuntimeFeature
 import io.github.nuke.oss.app.tiktok.feature.chat.claims.ClosenessClaim
 import io.github.nuke.oss.app.tiktok.feature.chat.claims.ClosenessTarget
 import io.github.nuke.oss.app.tiktok.feature.chat.claims.SparkClaim
@@ -56,6 +59,32 @@ class MessageTabMenuTest : HookHarness() {
 
     // Chooses the row with that label in the menu the test opened.
     private fun pick(label: Int) = menu.shown.single().single { it.label == label }.run()
+
+    @Test fun `profile and message long presses coexist and release independently`() {
+        val profile = RecordingTabMenu()
+        var canLaunch = false
+        val profileFeature = object : RuntimeFeature {
+            override val id = "SettingsProfileEntry"
+            override fun install(scope: FeatureScope) {
+                installTabLongPress(scope, loader, TabContent::class.java, "homepage_profile", profile, id, Logger {}) { canLaunch }
+            }
+        }
+        enable(feature())
+        enable(profileFeature)
+        backend.call(constructor, null, null, "homepage_profile", false)
+        val me = profile.marked.single().second
+        val messages = newTab("homepage_notification").getView()
+        assertEquals(false, backend.call(plainPress, me))
+        canLaunch = true
+        assertEquals(true, backend.call(pointPress, me, 2f, 3f))
+        assertTrue(menu.shown.isEmpty())
+        assertEquals(true, backend.call(plainPress, messages))
+        disable(profileFeature)
+        assertEquals(false, backend.call(plainPress, me))
+        assertEquals(true, backend.call(plainPress, messages))
+        assertEquals(2, menu.shown.size)
+        assertEquals(1, profile.restores)
+    }
 
     @Test fun `a message tab and its content are marked when the tab is built`() {
         enable(feature())

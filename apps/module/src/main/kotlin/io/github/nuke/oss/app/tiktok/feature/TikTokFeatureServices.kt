@@ -105,6 +105,7 @@ internal class TikTokFeatureServices(
     // The kind of host process the features are built in; most only ever run in the main one.
     val process: HostProcess = HostProcess.MAIN,
 ) {
+    val settings = io.github.nuke.oss.app.tiktok.settings.SettingsShortcuts()
     val events = FeedEvents(resolver, hostClassLoader)
     val chatRows = ChatAdapterEvents(hostClassLoader)
 }

@@ -5,11 +5,14 @@ import io.github.nuke.oss.app.tiktok.sdk.contact.DouyinContacts
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.content.res.Resources
 import android.os.Bundle
+import android.widget.Toast
 import com.highcapable.kavaref.KavaRef.Companion.resolve
 import com.highcapable.kavaref.extension.toClass
 import io.github.nuke.oss.R
@@ -55,6 +58,7 @@ import java.util.concurrent.TimeUnit
 // Only the two known settings Activities are hooked: finding a renamed one needs the host's manifest, and no
 // Application Context exists yet when features install.
 internal class SettingsEntry(
+    private val shortcuts: SettingsShortcuts,
     private val controller: HostSettingsController,
     private val ui: UiConfigStore,
     private val setup: SetupStore,
@@ -107,22 +111,26 @@ internal class SettingsEntry(
             "newActivity", ClassLoader::class.java, String::class.java, Intent::class.java,
         )
         val activityHook = ModuleActivityHook(newActivity, ::createSettingsActivity, logger, ID).also { it.install(scope) }
+        val foreground = io.github.nuke.oss.app.shared.activity.ResumedActivity()
         val injected = java.util.WeakHashMap<Activity, Unit>()
         val active = java.util.concurrent.atomic.AtomicBoolean(true)
         scope.own(AutoCloseable {
             active.set(false)
+            shortcuts.resolve = null
             io.github.nuke.oss.app.shared.activity.onMainForCleanup {
-                injected.keys.toList().forEach(layout::removeGroup)
+                injected.keys.forEach(layout::removeGroup)
                 injected.clear()
             }
         })
         fun injectIfReady(host: Activity) {
             if (!active.get() || host.isFinishing || host.isDestroyed) return
             val type = activities.firstOrNull { it.isInstance(host) } ?: return
-            inject(host, layout, layout.fieldsOf(type), activityHook, contacts, scope.lifetime, settingsWorker)
+            if (layout.isInserted(host)) return
+            val target = prepare(host, listOf(host.componentName), activityHook, contacts, scope.lifetime, settingsWorker) ?: return
+            inject(host, layout, layout.fieldsOf(type), target)
             if (layout.isInserted(host)) injected[host] = Unit
         }
-        io.github.nuke.oss.app.shared.activity.ResumedActivity().install(scope, ID, resumedActivity = ::injectIfReady)
+        foreground.install(scope, ID, resumedActivity = ::injectIfReady)
         for (activity in activities) {
             val onCreate = activity.resolve().firstMethod { name = "onCreate"; parameters(Bundle::class) }.self
             scope.hooks.install(onCreate, HookSpec(
@@ -134,6 +142,20 @@ internal class SettingsEntry(
                     }
                 },
             ))
+        }
+        // The home Activity is not a valid launch stub. Use a declared settings component even
+        // when the user has never visited Douyin settings. Never retain the foreground Activity.
+        var cached: SettingsShortcuts.Destination? = null
+        shortcuts.resolve = { context ->
+            cached ?: prepare(
+                context.applicationContext, activities.map { ComponentName(context.packageName, it.name) },
+                activityHook, contacts, scope.lifetime, settingsWorker,
+            )?.let { target ->
+                SettingsShortcuts.Destination(target.module) { view ->
+                    val host = foreground.get()
+                    active.get() && host != null && host.window.decorView.rootView === view.rootView && open(host, target)
+                }.also { cached = it }
+            }
         }
     }
 
@@ -150,36 +172,43 @@ internal class SettingsEntry(
         }
     }
 
-    private fun inject(
-        activity: Activity,
-        layout: SettingsLayout,
-        fields: SettingsLayout.Fields,
+    private class Target(val module: Context, val component: ComponentName, val session: HostSettingsSession)
+
+    private fun prepare(
+        context: Context,
+        candidates: List<ComponentName>,
         activityHook: ModuleActivityHook,
         contacts: HostContacts,
         lifetime: io.github.nuke.oss.runtime.RuntimeLifetime,
         worker: CoroutineDispatcher,
-    ) {
-        if (layout.isInserted(activity)) return
-        val module = moduleContext(activity) ?: return
-        // A stub that reuses an existing instance would deliver the launch to the host's screen, not to the module.
-        val stub = activity.packageManager.getActivityInfo(activity.componentName, 0)
-        if (stub.launchMode != ActivityInfo.LAUNCH_MULTIPLE) {
-            logger.log("feature=$ID entry_skipped stub=${stub.name} launchMode=${stub.launchMode}")
-            return
+    ): Target? {
+        val module = moduleContext(context) ?: return null
+        // Reusing an existing instance would deliver the launch to the host instead of the module.
+        val component = candidates.firstOrNull { name ->
+            val info = try {
+                context.packageManager.getActivityInfo(name, 0)
+            } catch (_: PackageManager.NameNotFoundException) {
+                return@firstOrNull false
+            }
+            info.enabled && info.launchMode == ActivityInfo.LAUNCH_MULTIPLE && info.processName == context.packageName
+        } ?: run {
+            logger.log("feature=$ID entry_skipped no_usable_stub")
+            return null
         }
-        // A row whose launch cannot be intercepted would only reopen the host's own settings.
-        val instrumentation = try {
-            ModuleActivityHook.currentInstrumentation()
-        } catch (error: ReflectiveOperationException) {
+        // This may install a new hook from a posted layout task. An unavailable backend
+        // or stale wrapper must leave the host usable, with no button pointing at a bare stub.
+        try {
+            activityHook.cover(ModuleActivityHook.currentInstrumentation())
+        } catch (error: Exception) {
             logger.log("feature=$ID entry_skipped instrumentation=$error")
-            return
+            return null
+        } catch (error: LinkageError) {
+            logger.log("feature=$ID entry_skipped instrumentation=$error")
+            return null
         }
-        activityHook.cover(instrumentation)
-        val list = layout.findList(activity, fields) ?: error("Douyin settings list not found in ${activity.javaClass.name}")
-        // The session outlives this Activity, so it keeps the application context for the report, not the Activity.
-        val appContext = activity.applicationContext
+        val appContext = context.applicationContext
         val session = HostSettingsSession(
-            activity.packageName, controller, ui, setup, account::read, contacts, diagnostics, config,
+            context.packageName, controller, ui, setup, account::read, contacts, diagnostics, config,
             readEnvironment = { version -> environment.collect(appContext, version) },
             scripts = scripts,
             activity = records,
@@ -192,6 +221,12 @@ internal class SettingsEntry(
             lifetime = lifetime,
             worker = worker,
         )
+        return Target(module, component, session)
+    }
+
+    private fun inject(activity: Activity, layout: SettingsLayout, fields: SettingsLayout.Fields, target: Target) {
+        val module = target.module
+        val list = layout.findList(activity, fields) ?: error("Douyin settings list not found in ${activity.javaClass.name}")
         // A debug build is reinstalled under the same version name, so a host process still running the earlier code can
         // find the installed resources renumbered; the row is skipped then rather than failing the host's screen.
         val (label, icon) = try {
@@ -201,12 +236,12 @@ internal class SettingsEntry(
             return
         }
         val iconPlaced = layout.insertGroup(list, activity, label, icon) {
-            open(activity, session)
+            open(activity, target)
         }
         logger.log("feature=$ID entry_injected activity=${activity.javaClass.name} icon=$iconPlaced")
     }
 
-    private fun moduleContext(activity: Activity): Context? = when (val opened = ModulePackage.open(activity, build)) {
+    private fun moduleContext(activity: Context): Context? = when (val opened = ModulePackage.open(activity, build)) {
         is ModulePackage.Opened.Ready -> opened.context
         is ModulePackage.Opened.Unavailable -> {
             logger.log("feature=$ID entry_skipped ${opened.reason}")
@@ -215,11 +250,13 @@ internal class SettingsEntry(
     }
 
     // Runs from a host click listener, outside Hook callback protection, so a failed launch must not escape.
-    private fun open(activity: Activity, session: HostSettingsSession) {
-        if (!session.reserveLaunch()) return
-        val stub = Intent().setComponent(activity.componentName)
+    private fun open(activity: Activity, target: Target): Boolean {
+        val session = target.session
+        if (!session.reserveLaunch()) return false
+        val stub = Intent().setComponent(target.component)
         try {
             activity.startActivity(HostSettingsHandoff.intent(stub, session))
+            return true
         } catch (error: ActivityNotFoundException) {
             session.releaseActivity()
             logger.log("feature=$ID open_failed $error")
@@ -227,6 +264,8 @@ internal class SettingsEntry(
             session.releaseActivity()
             logger.log("feature=$ID open_failed $error")
         }
+        Toast.makeText(activity, target.module.getString(R.string.host_entry_unavailable), Toast.LENGTH_LONG).show()
+        return false
     }
 
     companion object {

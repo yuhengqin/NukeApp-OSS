@@ -104,6 +104,7 @@ import io.github.nuke.oss.app.tiktok.injector.AndroidMediaFiles
 import io.github.nuke.oss.app.tiktok.injector.AndroidNotificationPermission
 import io.github.nuke.oss.app.tiktok.injector.AndroidTabMenu
 import io.github.nuke.oss.app.tiktok.injector.AndroidModuleStrings
+import io.github.nuke.oss.app.tiktok.settings.EntryLesson
 import io.github.nuke.oss.app.tiktok.settings.SettingsEntry
 import io.github.nuke.oss.assembly.HostScope
 import io.github.nuke.oss.common.releaseThreadFactory
@@ -177,9 +178,7 @@ class TikTokHostAdapter internal constructor(
         if (safeMode || locked.isNotEmpty()) environment.logger.log("features_held safe_mode=$safeMode locked=${locked.size}")
         // Options are read here once, like the switches; the registry remembers what each feature was built with.
         val optionRegistry = OptionRegistry(host.options)
-        // Every @HookEntry of this package, from the generated registry. Only the first migrated feature defaults to
-        // on; the rest, new and unverified on a real
-        // host, start off as well.
+        // Read all switches at registration. The matching settings screen uses the same defaults.
         fun servicesFor(values: (String, List<Option>) -> OptionValues) = featureServices(
             environment, loader, host.resolver, values, host.memory, host.streakDirectory,
             { id -> prompts.create(id, environment.event.build, environment.logger) { UiAppearance(host.ui).read() } },
@@ -191,6 +190,7 @@ class TikTokHostAdapter internal constructor(
         val pending = host.resolver.pending()
         environment.lifetime.pendingAdaptation = pending.size
         if (pending.isNotEmpty()) {
+            EntryLesson(host.memory).preparing(host.setup.bugReports() == null)
             // A new host or module build: like NukeCore, install nothing this launch and let the init ask its choices,
             // analyse every query and restart the host. The features are registered so their state is still reported.
             for ((feature, _) in features) manager.register(feature)
@@ -258,7 +258,7 @@ class TikTokHostAdapter internal constructor(
             publishMirror(host, features, host.diagnostics.safeMode(), locks, entries)
         }, lifetime = environment.lifetime)
         manager.register(SettingsEntry(
-            controller, host.ui, host.setup, host.diagnostics, host.config, host.resolver, loader, environment.event.build, collector,
+            services.settings, controller, host.ui, host.setup, host.diagnostics, host.config, host.resolver, loader, environment.event.build, collector,
             environment.logger, scripts, activity, protocol, File(paths.dataDir, FEATURE_FILES), pets, mcp, rescan, host.directories,
         ))
         manager.setEnabled(SettingsEntry.ID, true)
