@@ -1,5 +1,7 @@
 package io.github.nuke.oss.script
 
+import kotlinx.coroutines.CoroutineDispatcher
+
 // One built-in ES module, such as "nuke:log". Its source runs inside the script's runtime and reaches Kotlin only
 // through the native functions bind registers; module sources use globalThis.__nuke for error checks and events.
 interface ScriptModule {
@@ -12,6 +14,8 @@ interface ScriptModule {
 // keeps its code in the NukeError the script catches, any other throwable becomes HOST_ERROR.
 interface ScriptModuleContext {
     val script: ScriptDefinition
+    // Blocking host bindings use the engine's I/O pool, which must terminate before a generation can close.
+    val ioDispatcher: CoroutineDispatcher
 
     // Registered as globalThis.__nk_<name>, called on the script thread; it must not block for long because the
     // whole script waits for it.

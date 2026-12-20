@@ -2,6 +2,7 @@ package io.github.nuke.oss.script
 
 import io.github.nuke.oss.script.module.CONFIG_EVENT
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -12,6 +13,7 @@ import org.junit.Test
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 class ScriptSessionTest {
     private val engine = ScriptEngine(ScriptLimits(taskMillis = 500, memoryBytes = 16L * 1024 * 1024))
@@ -338,9 +340,11 @@ class ScriptSessionTest {
         val listener = RecordingListener()
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
+        val ioWorker = AtomicReference<Thread>()
         val module = TestModule("test:block") { context ->
             context.asyncFunction("test_block") {
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                withContext(context.ioDispatcher) {
+                    ioWorker.set(Thread.currentThread())
                     entered.countDown()
                     release.await()
                 }
@@ -361,6 +365,9 @@ class ScriptSessionTest {
         session.awaitClosed(5_000)
         assertTrue(session.isFullyClosed)
         assertEquals(1, listener.stops.size)
+        assertEquals("nuke-script-io", ioWorker.get().name)
+        engine.close()
+        assertFalse(ioWorker.get().isAlive)
     }
 
     @Test fun failedResourceCleanupIsReportedEvenAfterTheSessionStops() {

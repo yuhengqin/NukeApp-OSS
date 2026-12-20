@@ -8,7 +8,6 @@ import io.github.nuke.oss.script.longAt
 import io.github.nuke.oss.script.optionalBytesAt
 import io.github.nuke.oss.script.stringAt
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.io.InputStream
@@ -24,7 +23,7 @@ import java.net.URL
 // connecting, so a host whose DNS answer changes in between is not caught; this guards against mistakes, not against
 // a hostile resolver. The platform's HttpURLConnection does the transfer, so TLS uses the host's trust store.
 class HttpModule(
-    private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val io: CoroutineDispatcher? = null,
     private val resolve: (String) -> List<InetAddress> = { host -> InetAddress.getAllByName(host).toList() },
 ) : ScriptModule {
     override val name = "nuke:http"
@@ -72,7 +71,7 @@ export async function fetch(url, options) {
             val timeout = if (args.getOrNull(4) == null) DEFAULT_TIMEOUT else args.longAt(4, "timeoutMs")
             if (timeout !in 1..MAX_TIMEOUT) throw ScriptException.argument("timeoutMs must be between 1 and $MAX_TIMEOUT")
             if (body != null && body.size > MAX_BYTES) throw ScriptException.argument("The body is larger than ${MAX_BYTES / 1024 / 1024} MiB")
-            withContext(io) {
+            withContext(io ?: context.ioDispatcher) {
                 var target = args.stringAt(0, "url")
                 var currentMethod = method
                 var currentBody = body

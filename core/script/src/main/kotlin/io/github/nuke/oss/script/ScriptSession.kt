@@ -10,6 +10,7 @@ import com.dokar.quickjs.binding.function
 import io.github.nuke.oss.common.closeAll
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -64,6 +65,7 @@ class ScriptSession internal constructor(
     private val modules: List<ScriptModule>,
     private val limits: ScriptLimits,
     private val listener: ScriptSessionListener,
+    private val io: CoroutineDispatcher,
 ) : AutoCloseable {
     enum class State { STARTING, RUNNING, STOPPED, FAILED }
 
@@ -383,6 +385,7 @@ class ScriptSession internal constructor(
     private inner class ModuleContext : ScriptModuleContext {
         private val names = HashSet<String>()
         override val script: ScriptDefinition get() = definition
+        override val ioDispatcher: CoroutineDispatcher get() = io
 
         override fun function(name: String, block: (List<Any?>) -> Any?) {
             quickJs.function(nativeName(name)) { args -> nativeCall(args.toList(), block) }

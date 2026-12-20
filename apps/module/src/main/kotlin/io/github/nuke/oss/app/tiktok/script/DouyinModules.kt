@@ -12,7 +12,6 @@ import io.github.nuke.oss.script.longAt
 import io.github.nuke.oss.script.optionalStringAt
 import io.github.nuke.oss.script.stringAt
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 // Host capabilities a script declares under permissions.host; both need the user's grant.
@@ -43,7 +42,7 @@ export function current() { return __nuke.check(globalThis.__nk_douyin_account()
 internal class DouyinImModule(
     private val sender: ContentSender,
     private val text: (String) -> Any,
-    private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val io: CoroutineDispatcher? = null,
 ) : ScriptModule {
     override val name = "nuke:douyin/im"
     override val source = """
@@ -68,7 +67,7 @@ export async function sendText(target, text, options) {
             if (text.isEmpty() || text.length > MAX_TEXT) throw ScriptException.argument("text must be 1 to $MAX_TEXT characters")
             val timeout = if (args.getOrNull(3) == null) DEFAULT_TIMEOUT else args.longAt(3, "timeoutMs")
             if (timeout !in 1..MAX_TIMEOUT) throw ScriptException.argument("timeoutMs must be between 1 and $MAX_TIMEOUT")
-            withContext(io) {
+            withContext(io ?: context.ioDispatcher) {
                 val result = try {
                     val content = this@DouyinImModule.text(text)
                     if (uid != null) sender.send(uid, content, timeout) else sender.sendToConversation(conversation!!, content, timeout)

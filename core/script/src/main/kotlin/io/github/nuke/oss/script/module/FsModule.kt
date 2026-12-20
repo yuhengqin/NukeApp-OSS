@@ -7,7 +7,6 @@ import io.github.nuke.oss.script.ScriptPermissions
 import io.github.nuke.oss.script.bytesAt
 import io.github.nuke.oss.script.stringAt
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
@@ -19,7 +18,7 @@ import java.io.IOException
 class FsModule(
     private val dataDir: File,
     private val hostDir: File?,
-    private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val io: CoroutineDispatcher? = null,
     private val quotaBytes: Long = 64L * 1024 * 1024,
 ) : ScriptModule {
     override val name = "nuke:fs"
@@ -58,7 +57,7 @@ export const host = root("host");
             val quota = root === dataDir
             val operation = args.stringAt(1, "operation")
             val path = args.stringAt(2, "path")
-            withContext(io) {
+            withContext(io ?: context.ioDispatcher) {
                 try {
                     if (quota) dataDir.mkdirs()
                     val file = resolve(root, path, allowRoot = operation == "list" || operation == "exists" || operation == "stat")

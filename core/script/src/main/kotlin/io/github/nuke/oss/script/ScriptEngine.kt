@@ -1,5 +1,7 @@
 package io.github.nuke.oss.script
 
+import kotlinx.coroutines.asCoroutineDispatcher
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -15,6 +17,11 @@ class ScriptEngine(private val limits: ScriptLimits = ScriptLimits()) : AutoClos
     private val watchdog = Executors.newSingleThreadScheduledExecutor { runnable ->
         Thread(runnable, "nuke-script-watchdog").apply { isDaemon = true; watchdogThread = this }
     }
+    private val ioThreads = ConcurrentHashMap.newKeySet<Thread>()
+    private val ioExecutor = Executors.newFixedThreadPool(IO_PARALLELISM) { runnable ->
+        Thread(runnable, "nuke-script-io").apply { isDaemon = true; ioThreads += this }
+    }
+    private val ioDispatcher = ioExecutor.asCoroutineDispatcher()
 
     init {
         watchdog.scheduleWithFixedDelay({
@@ -37,7 +44,7 @@ class ScriptEngine(private val limits: ScriptLimits = ScriptLimits()) : AutoClos
     fun start(definition: ScriptDefinition, modules: List<ScriptModule>, listener: ScriptSessionListener): ScriptSession {
         val session = synchronized(lock) {
             check(accepting && !closed) { "The script engine is not accepting new sessions" }
-            ScriptSession(definition, modules, limits, listener).also { sessions += it; starting += it }
+            ScriptSession(definition, modules, limits, listener, ioDispatcher).also { sessions += it; starting += it }
         }
         try {
             session.start()
@@ -87,6 +94,17 @@ class ScriptEngine(private val limits: ScriptLimits = ScriptLimits()) : AutoClos
             }
         }
         tracked.forEach { session -> attempt { session.awaitClosed(remaining()) } }
+        // Dispatchers.IO owns classloader-local scheduler threads that survive script cancellation.
+        // Keep blocking bindings on a generation-owned pool and shut it down after the sessions have drained.
+        attempt {
+            ioDispatcher.close()
+            check(ioExecutor.awaitTermination(remaining(), TimeUnit.MILLISECONDS)) { "Script I/O pool did not terminate" }
+            ioThreads.forEach { thread ->
+                val time = remaining()
+                if (thread.isAlive && time > 0) thread.join(time)
+                check(!thread.isAlive) { "Script I/O thread is still alive" }
+            }
+        }
         attempt {
             check(watchdog.awaitTermination(remaining(), TimeUnit.MILLISECONDS)) { "Script watchdog did not terminate" }
             watchdogThread?.let { thread ->
@@ -104,5 +122,6 @@ class ScriptEngine(private val limits: ScriptLimits = ScriptLimits()) : AutoClos
 
     private companion object {
         const val WATCH_MILLIS = 250L
+        const val IO_PARALLELISM = 8
     }
 }
