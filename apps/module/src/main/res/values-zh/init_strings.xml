@@ -1,6 +1,6 @@
 <resources>
     <string name="init_title">欢迎使用 Nuke</string>
-    <string name="init_intro">Nuke 需要为当前抖音版本准备功能。请先选择以下选项，之后可在 Nuke 设置中修改。准备完成后抖音将自动重启。</string>
+    <string name="init_intro">Nuke 需要为当前抖音版本进行功能适配。请先选择以下选项，之后可在 Nuke 设置中修改。适配完成后抖音将自动重启。</string>
     <string name="init_bug_reports">匿名错误报告</string>
     <string name="init_bug_reports_description">允许报告失效的功能和查找结果及应用版本，不包含账号数据或聊天内容。当前版本还没有报告服务，不会发送任何内容。</string>
     <string name="init_template">默认启用模板</string>
@@ -11,17 +11,18 @@
     <string name="init_template_recommended">推荐</string>
     <string name="init_template_recommended_description">重启后开启 %1$d 项功能：包含“基础”的全部功能，另加保持高画质、进度条与时间、精确数量、净化复制的评论和分享链接、直接打开第三方链接和无水印下载等。</string>
     <string name="init_template_other_description">重启后开启 %1$d 项功能。</string>
-    <string name="init_continue">开始准备</string>
-    <string name="init_analysis_title">正在准备 Nuke 功能</string>
-    <string name="init_analysis_intro">Nuke 正在检查各项功能与当前抖音版本的兼容性。完成后抖音会自动重启，请稍候。</string>
+    <string name="init_continue">开始适配</string>
+    <string name="init_analysis_title">正在适配 NUKE 功能</string>
+    <string name="init_analysis_intro">NUKE 正在检查各项功能与当前抖音版本的兼容性。完成后抖音会自动重启，请稍候。</string>
     <string name="init_step_native">正在准备兼容性检查…</string>
     <string name="init_step_environment">正在读取抖音程序…</string>
     <string name="init_analyzing">已检查 %1$d/%2$d 项</string>
-    <string name="init_complete_title">兼容性检查完成</string>
-    <string name="init_restarting">抖音即将自动重启，可用的 Nuke 功能将按你的设置生效。</string>
-    <string name="init_restarting_failed">部分 Nuke 功能可能暂不可用。抖音即将自动重启，可用功能将按你的设置生效。</string>
-    <string name="init_failed_title">Nuke 功能准备失败</string>
-    <string name="init_failed">本次 Nuke 功能暂不可用。你可以重试，或先使用抖音，下次启动时继续准备。</string>
+    <string name="init_progress_percent">%1$d%%</string>
+    <string name="init_complete_title">适配完成</string>
+    <string name="init_partial_title">适配完成，部分功能可能暂不可用</string>
+    <string name="init_restarting">抖音即将自动重启，可用的 NUKE 功能将按你的设置生效。</string>
+    <string name="init_failed_title">适配失败</string>
+    <string name="init_failed">本次 NUKE 功能暂不可用。你可以重试，或先使用抖音，下次启动时继续适配。</string>
     <string name="init_retry">重试</string>
     <string name="init_close">先使用抖音</string>
     <string name="init_show_details">查看错误详情</string>

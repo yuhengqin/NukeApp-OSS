@@ -3,12 +3,14 @@ package io.github.nuke.oss.ui.init
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,6 +28,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
@@ -68,7 +72,7 @@ internal fun InitDialog(
     val title = when (stage) {
         is InitStage.Choices -> R.string.init_title
         is InitStage.Analyzing -> R.string.init_analysis_title
-        is InitStage.Restarting -> R.string.init_complete_title
+        is InitStage.Restarting -> if (stage.failed == 0) R.string.init_complete_title else R.string.init_partial_title
         is InitStage.Failed -> R.string.init_failed_title
         InitStage.Closed -> return
     }
@@ -104,11 +108,11 @@ internal fun InitDialog(
                     is InitStage.Analyzing -> AnalysisProgress(stage)
                     is InitStage.Restarting -> {
                         NukeDialogBodyText(
-                            stringResource(if (stage.failed == 0) R.string.init_restarting else R.string.init_restarting_failed),
+                            stringResource(R.string.init_restarting),
                             Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         )
                         Spacer(Modifier.height(12.dp))
-                        NukeLinearProgressIndicator(progress = { 1f }, animated = false)
+                        AdaptationProgressBar(stage.progress(), animated = false)
                     }
                     is InitStage.Failed -> AnalysisFailure(stage.reason)
                     InitStage.Closed -> Unit
@@ -120,11 +124,36 @@ internal fun InitDialog(
 
 @Composable
 private fun AnalysisProgress(stage: InitStage.Analyzing) {
-    val progress = stage.progress()
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         NukeDialogBodyText(stringResource(R.string.init_analysis_intro))
-        NukeLinearProgressIndicator(progress = progress?.let { value -> { value } })
-        NukeDialogBodyText(analysisMessage(stage))
+        AdaptationProgressBar(stage.progress())
+    }
+}
+
+@Composable
+private fun AdaptationProgressBar(progress: Float?, animated: Boolean = true) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        NukeLinearProgressIndicator(
+            progress = progress?.let { value -> { value } },
+            modifier = Modifier.weight(1f),
+            animated = animated,
+        )
+        if (progress != null) {
+            Text(
+                text = stringResource(R.string.init_progress_percent, (progress * 100).toInt()),
+                modifier = Modifier.widthIn(min = 42.dp),
+                color = NukeTheme.colors.textSecondary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.End,
+                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                maxLines = 1,
+            )
+        }
     }
 }
 
