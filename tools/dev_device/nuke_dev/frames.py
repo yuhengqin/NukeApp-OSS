@@ -19,18 +19,29 @@ def _percentile(sorted_vals: list[float], pct: float) -> float | None:
 def _parse_gfxinfo(text: str) -> dict[str, Any]:
     durations_ms: list[float] = []
     in_profile = False
+    intended_idx: int | None = None
+    completed_idx: int | None = None
     for line in text.splitlines():
         s = line.strip()
         if s.startswith("---PROFILEDATA---"):
             in_profile = not in_profile
+            intended_idx = None
+            completed_idx = None
             continue
-        if not in_profile or s.startswith("Flags,"):
+        if not in_profile:
             continue
-        cols = s.split(",")
-        if len(cols) >= 14 and cols[0] == "0":
+        cols = [c.strip() for c in s.split(",")]
+        if s.startswith("Flags,"):
+            # Resolve columns by header name because Android 12+ added FrameTimelineVsyncId.
+            intended_idx = cols.index("IntendedVsync") if "IntendedVsync" in cols else None
+            completed_idx = cols.index("FrameCompleted") if "FrameCompleted" in cols else None
+            continue
+        if intended_idx is None or completed_idx is None:
+            continue
+        if len(cols) > max(intended_idx, completed_idx) and cols[0] == "0":
             try:
-                intended = int(cols[1])
-                completed = int(cols[13])
+                intended = int(cols[intended_idx])
+                completed = int(cols[completed_idx])
                 if completed > intended > 0:
                     durations_ms.append((completed - intended) / 1_000_000.0)
             except ValueError:

@@ -284,6 +284,11 @@ def run_maestro(serial: str, flow: Path) -> dict[str, Any]:
     env = dict(os.environ)
     env["MAESTRO_CLI_NO_ANALYTICS"] = "1"
     env["MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED"] = "true"
+    repo_root = Path(__file__).resolve().parents[3]
+    local_jdk = repo_root / "artifacts/toolchain/jdk/Contents/Home"
+    if not env.get("JAVA_HOME") and local_jdk.is_dir():
+        env["JAVA_HOME"] = str(local_jdk)
+        env["PATH"] = f"{local_jdk / 'bin'}{os.pathsep}{env.get('PATH', '')}"
     res = subprocess.run(cmd, env=env, capture_output=True, text=True, check=False, timeout=180)
     return {
         "exitCode": res.returncode,
