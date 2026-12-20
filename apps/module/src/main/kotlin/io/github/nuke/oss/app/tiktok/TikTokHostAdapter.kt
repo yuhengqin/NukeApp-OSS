@@ -106,6 +106,7 @@ import io.github.nuke.oss.app.tiktok.injector.AndroidTabMenu
 import io.github.nuke.oss.app.tiktok.injector.AndroidModuleStrings
 import io.github.nuke.oss.app.tiktok.settings.EntryLesson
 import io.github.nuke.oss.app.tiktok.settings.SettingsEntry
+import io.github.nuke.oss.app.tiktok.settings.ShortcutSwitches
 import io.github.nuke.oss.assembly.HostScope
 import io.github.nuke.oss.common.releaseThreadFactory
 import io.github.nuke.oss.core.BuildIdentity
@@ -177,6 +178,7 @@ class TikTokHostAdapter internal constructor(
         val safeMode = host.diagnostics.safeMode()
         if (safeMode || locked.isNotEmpty()) environment.logger.log("features_held safe_mode=$safeMode locked=${locked.size}")
         // Options are read here once, like the switches; the registry remembers what each feature was built with.
+        val switches = ShortcutSwitches(host.switches, host.options)
         val optionRegistry = OptionRegistry(host.options)
         // Read all switches at registration. The matching settings screen uses the same defaults.
         fun servicesFor(values: (String, List<Option>) -> OptionValues) = featureServices(
@@ -203,7 +205,7 @@ class TikTokHostAdapter internal constructor(
                 templates = featureTemplates.map { template ->
                     template.copy(features = template.features.filterTo(LinkedHashSet()) { id -> features.any { it.feature.id == id } })
                 },
-                enable = { id -> host.switches.write(id, true) },
+                enable = { id -> switches.write(id, true) },
                 lifetime = environment.lifetime,
             )
             manager.register(init)
@@ -223,7 +225,7 @@ class TikTokHostAdapter internal constructor(
         }
         for ((feature, default) in features) {
             manager.register(feature)
-            val enabled = !safeMode && host.switches.read(feature.id, default)
+            val enabled = !safeMode && switches.read(feature.id, default)
             if (enabled) environment.lifetime.expect(feature.id)
             if (!enabled || feature.id in held) continue
             // Switches are read once here; hook callbacks never touch storage.
@@ -238,7 +240,7 @@ class TikTokHostAdapter internal constructor(
         ) { host.resolver.status() }
         // The entry is how switches get changed, so it is always on and not itself switchable.
         val controller = HostSettingsController(
-            features.map { (feature, default) -> FeatureDefault(feature.id, default) }, host.switches,
+            features.map { (feature, default) -> FeatureDefault(feature.id, default) }, switches,
             optionRegistry.features(), host.options, manager::snapshot,
         )
         // The streak journal is the only activity record a feature keeps so far.
@@ -594,7 +596,10 @@ private fun hostServices(paths: HostPaths, lifetime: RuntimeLifetime): TikTokSer
         override fun remove(key: String) { store.remove(key) }
         override fun clear() { store.clear() }
     }
-    val config = ModuleConfig(HostScope.TIKTOK, values, ::preferenceKind, forgetDex = dexCache::clear) {
+    val config = ModuleConfig(
+        HostScope.TIKTOK, values, ::preferenceKind, forgetDex = dexCache::clear,
+        normalize = ShortcutSwitches::normalizeConfig,
+    ) {
         background.delete()
         mirror.delete()
     }

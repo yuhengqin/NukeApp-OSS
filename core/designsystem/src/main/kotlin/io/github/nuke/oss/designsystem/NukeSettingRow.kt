@@ -1,12 +1,18 @@
 package io.github.nuke.oss.designsystem
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -117,4 +123,41 @@ private fun RowScope.NukeSettingRowContent(
         Spacer(modifier = Modifier.width(8.dp))
         trailingContent()
     }
+}
+
+@Composable
+fun NukeRadioRow(
+    title: String,
+    subtitle: String?,
+    selected: Boolean,
+    onSelect: () -> Unit,
+    enabled: Boolean = true,
+    leadingIcon: (@Composable () -> Unit)? = null,
+    supportingContent: (@Composable () -> Unit)? = null,
+) {
+    NukeSettingRow(
+        title = title,
+        subtitle = subtitle,
+        leadingIcon = leadingIcon,
+        supportingContent = supportingContent,
+        enabled = enabled,
+        role = Role.RadioButton,
+        modifier = Modifier.semantics(mergeDescendants = true) {
+            role = Role.RadioButton
+            this.selected = selected
+            if (!enabled) disabled()
+        },
+        onClick = { if (!selected) onSelect() },
+        trailingContent = {
+            RadioButton(
+                selected = selected,
+                onClick = null,
+                enabled = enabled,
+                colors = RadioButtonDefaults.colors(
+                    selectedColor = NukeTheme.colors.accent,
+                    unselectedColor = NukeTheme.colors.textSecondary,
+                ),
+            )
+        },
+    )
 }

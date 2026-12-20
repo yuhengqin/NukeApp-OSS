@@ -61,7 +61,7 @@ internal class SettingsVideoEntry(private val services: TikTokFeatureServices) :
 
 @HookEntry
 internal class SettingsSidebarEntry(private val services: TikTokFeatureServices) : RuntimeFeature {
-    override val id = "SettingsSidebarEntry"
+    override val id = ID
     override fun install(scope: FeatureScope) {
         val buttons = scope.own(ShortcutButtons(services.settings, services.logger, sidebar = true))
         val type = SIDEBAR.toClass(services.hostClassLoader)
@@ -77,6 +77,7 @@ internal class SettingsSidebarEntry(private val services: TikTokFeatureServices)
     }
 
     companion object : TikTokFeature {
+        const val ID = "SettingsSidebarEntry"
         private const val SIDEBAR = "com.ss.android.ugc.aweme.sidebar.panel.ui.SideBarNestedScrollView"
         override fun create(services: TikTokFeatureServices) = listOf(SettingsSidebarEntry(services))
     }
@@ -84,7 +85,7 @@ internal class SettingsSidebarEntry(private val services: TikTokFeatureServices)
 
 @HookEntry
 internal class SettingsProfileEntry(private val services: TikTokFeatureServices) : RuntimeFeature {
-    override val id = "SettingsProfileEntry"
+    override val id = ID
     override fun install(scope: FeatureScope) {
         installTabLongPress(scope, services.hostClassLoader, View::class.java, "homepage_profile", services.tabMenu(), id, services.logger) {
             it is View && services.settings.open(it)
@@ -92,6 +93,7 @@ internal class SettingsProfileEntry(private val services: TikTokFeatureServices)
     }
 
     companion object : TikTokFeature {
+        const val ID = "SettingsProfileEntry"
         override fun create(services: TikTokFeatureServices) = listOf(SettingsProfileEntry(services))
     }
 }

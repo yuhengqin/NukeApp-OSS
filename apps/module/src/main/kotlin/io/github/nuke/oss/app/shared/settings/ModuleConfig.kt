@@ -28,6 +28,7 @@ internal class ModuleConfig(
     private val values: ConfigValues,
     private val kindOf: (String) -> ConfigKind?,
     private val forgetDex: () -> Unit,
+    private val normalize: (MutableMap<String, Any>) -> Unit = {},
     private val removeFiles: () -> Unit,
 ) {
     fun export(): String {
@@ -44,6 +45,7 @@ internal class ModuleConfig(
                 else -> continue
             }
         }
+        normalize(exported)
         return MiniJson.write(linkedMapOf(FORMAT to FORMAT_ID, VERSION to CURRENT_VERSION, HOST to host, VALUES to exported))
     }
 
@@ -57,10 +59,11 @@ internal class ModuleConfig(
         val source = document[HOST] as? String ?: throw ConfigImportRejected(ConfigImportRejected.Reason.NOT_CONFIG)
         if (source != host) throw ConfigImportRejected(ConfigImportRejected.Reason.OTHER_HOST, source)
         val entries = MiniJson.obj(document[VALUES]) ?: throw ConfigImportRejected(ConfigImportRejected.Reason.NOT_CONFIG)
-        val imported = entries.mapValues { (key, value) ->
+        val imported = entries.mapValuesTo(linkedMapOf<String, Any>()) { (key, value) ->
             val kind = kindOf(key) ?: throw ConfigImportRejected(ConfigImportRejected.Reason.INVALID_SETTING, key)
             decode(kind, value) ?: throw ConfigImportRejected(ConfigImportRejected.Reason.INVALID_SETTING, key)
         }
+        normalize(imported)
         values.all().keys.filter { kindOf(it) != null }.forEach(values::remove)
         imported.forEach(values::put)
         return imported.size

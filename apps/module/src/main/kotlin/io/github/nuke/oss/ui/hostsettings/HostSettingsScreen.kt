@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
@@ -67,6 +68,7 @@ import io.github.nuke.oss.designsystem.NukeDialog
 import io.github.nuke.oss.designsystem.NukeCardTheme
 import io.github.nuke.oss.designsystem.NukeHomeHero
 import io.github.nuke.oss.designsystem.NukeNavChevron
+import io.github.nuke.oss.designsystem.NukeRadioRow
 import io.github.nuke.oss.designsystem.NukeSettingGroup
 import io.github.nuke.oss.designsystem.NukeSettingRow
 import io.github.nuke.oss.designsystem.NukeSwitch
@@ -161,15 +163,17 @@ internal fun HostSettingsScreen(
                     key == DEBUG && live -> ModuleDebugPage(state, rescan, onRefresh, onBugReports, onUnlock, onCleanConfig, onExportFailures, onRestartHost, back)
                     category != null -> HomePage(stringResource(category.title), back) {
                         item(key = category.key) {
-                            val shortcuts = category == FeatureCategory.ENTRIES
-                            NukeSettingGroup(title = stringResource(if (shortcuts) R.string.host_entry_choices else category.title)) {
+                            if (category == FeatureCategory.ENTRIES) {
+                                ShortcutGroup(state, onToggle)
+                                return@item
+                            }
+                            NukeSettingGroup(title = stringResource(category.title)) {
                                 if (category == FeatureCategory.SYSTEM && live) {
                                     KeywordRow(state.keywords, onKeywords)
                                     NukeDivider()
                                 }
                                 val features = state.features.filter { categoryOf(it.id) == category }
-                                val rows = if (shortcuts) features.sortedBy { entryOrder.indexOf(it.id) } else features
-                                rows.forEachIndexed { index, feature ->
+                                features.forEachIndexed { index, feature ->
                                     if (index > 0) NukeDivider()
                                     FeatureRow(feature, enabled = live, locked = state.isLocked(feature), onToggle = { onToggle(feature.id, it) }) {
                                         openOptions(feature.id)
@@ -288,11 +292,18 @@ private fun Home(
     val needle = query.trim()
     val searching = needle.isNotEmpty()
     // The list builder below is not composable, so every string it needs is resolved here.
-    val matches = if (!searching) emptyList() else state.features.filter { feature ->
+    val results = if (!searching) emptyList() else state.features.filter { feature ->
         val label = featureLabels[feature.id]
         val texts = listOf(feature.id) + label?.let { listOf(stringResource(it.title), stringResource(it.description)) }.orEmpty()
         texts.any { it.contains(needle, ignoreCase = true) }
     }
+    val (shortcutMatches, matches) = results.partition { categoryOf(it.id) == FeatureCategory.ENTRIES }
+    // Keep the full choice visible even when only one shortcut matches the search.
+    val showShortcuts = live && searching && (
+        shortcutMatches.isNotEmpty() ||
+            stringResource(R.string.host_category_entries).contains(needle, ignoreCase = true) ||
+            stringResource(R.string.host_entry_choices).contains(needle, ignoreCase = true)
+        )
     val keywordMatch = live && searching && stringResource(R.string.host_prompt_keywords).contains(needle, ignoreCase = true)
     val sections = CategorySection.entries.mapNotNull { section ->
         val tiles = FeatureCategory.entries.filter { it.section == section }.mapNotNull { category ->
@@ -329,8 +340,10 @@ private fun Home(
             )
         }
         if (searching) {
+            if (showShortcuts) item(key = "shortcuts") { ShortcutGroup(state, onToggle) }
             item(key = "results") {
                 if (matches.isEmpty() && !keywordMatch) {
+                    if (showShortcuts) return@item
                     NukeEmptyState(stringResource(R.string.home_search_empty_title), stringResource(R.string.manager_search_empty, needle))
                 } else {
                     NukeSettingGroup(title = stringResource(R.string.home_search_results)) {
@@ -493,6 +506,27 @@ private fun KeywordRow(keywords: List<String>, onSave: (List<String>) -> Unit) {
 }
 
 private val entryOrder = featureLabels.filterValues { it.category == FeatureCategory.ENTRIES }.keys.toList()
+
+@Composable
+private fun ShortcutGroup(state: HostSettingsUiState, onToggle: (String, Boolean) -> Unit) {
+    NukeSettingGroup(modifier = Modifier.selectableGroup(), title = stringResource(R.string.host_entry_choices)) {
+        val rows = state.features.filter { it.id in entryOrder }.sortedBy { entryOrder.indexOf(it.id) }
+        rows.forEachIndexed { index, feature ->
+            if (index > 0) NukeDivider()
+            val label = featureLabels.getValue(feature.id)
+            val locked = state.isLocked(feature)
+            NukeRadioRow(
+                title = stringResource(label.title),
+                subtitle = stringResource(label.description),
+                selected = feature.configured,
+                onSelect = { onToggle(feature.id, true) },
+                enabled = state.session == HostSession.LIVE && !locked,
+                leadingIcon = if (locked) ({ DebugStatusMark(DebugStatus.LOCKED) }) else null,
+                supportingContent = if (locked) ({ DebugStatusPill(DebugStatus.LOCKED) }) else null,
+            )
+        }
+    }
+}
 
 // A feature row as NukeApp draws it: the switch alone, or for a feature with options the row opens its options
 // dialog and the switch sits apart behind a divider. Whether a change is running yet is on the debug page; only a

@@ -162,6 +162,15 @@ class TikTokHostAdapterTest {
         )))
     }
 
+    @Test fun `a saved shortcut overrides all three legacy switches at startup`() {
+        options.write(SettingsEntry.ID, "shortcut", "SettingsSidebarEntry")
+        val ids = setOf("SettingsVideoEntry", "SettingsSidebarEntry", "SettingsProfileEntry")
+        register(services(enabled = { id, default -> id in ids || default }))
+        val shortcuts = manager.snapshot().filter { it.id in ids }
+        assertEquals("SettingsSidebarEntry", shortcuts.single { it.state == FeatureState.ACTIVE }.id)
+        assertEquals(2, shortcuts.count { it.state == FeatureState.DISABLED })
+    }
+
     @Test fun `the settings entry is always attempted and fails explicitly without the host settings screen`() {
         register(services(enabled = { _, _ -> false }))
         val entry = manager.snapshot().single { it.id == SettingsEntry.ID }
