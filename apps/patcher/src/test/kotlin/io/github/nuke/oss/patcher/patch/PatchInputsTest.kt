@@ -39,6 +39,11 @@ class PatchInputsTest {
         rejected("module_api") { PatchApkValidator.module(apk(module = true, properties = "$PROPERTIES\ntargetApiVersion=101")) }
     }
 
+    @Test fun `module accepts both hot reload flags and rejects invalid values`() {
+        PatchApkValidator.module(apk(module = true, properties = PROPERTIES.replace("autoHotReload=true", "autoHotReload=false")))
+        rejected("module_api") { PatchApkValidator.module(apk(module = true, properties = PROPERTIES.replace("autoHotReload=true", "autoHotReload=maybe"))) }
+    }
+
     @Test fun `missing modern metadata is rejected`() {
         assertThrows(IllegalArgumentException::class.java) { PatchApkValidator.module(apk(identity = "io.github.nuke.oss")) }
     }
@@ -155,6 +160,6 @@ class PatchInputsTest {
     companion object {
         private const val NS = "http://schemas.android.com/apk/res/android"
         private const val ENTRY = "io.github.nuke.oss.loader.libxposed102.Libxposed102Entry"
-        private const val PROPERTIES = "minApiVersion=102\ntargetApiVersion=102\nstaticScope=true\nautoHotReload=false"
+        private const val PROPERTIES = "minApiVersion=102\ntargetApiVersion=102\nstaticScope=true\nautoHotReload=true"
     }
 }

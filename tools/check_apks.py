@@ -205,7 +205,7 @@ def dex_methods(data):
 FRAMEWORK_CALLBACKS = {
     "Lio/github/nuke/oss/backend/libxposed102/Libxposed102Backend$Hooker;": {"intercept"},
     "Lio/github/nuke/oss/backend/xposed82/FrameworkXposed82Driver$MethodHook;": {"beforeHookedMethod", "afterHookedMethod"},
-    "Lio/github/nuke/oss/loader/libxposed102/Libxposed102Entry;": {"onModuleLoaded", "onPackageReady"},
+    "Lio/github/nuke/oss/loader/libxposed102/Libxposed102Entry;": {"onModuleLoaded", "onPackageReady", "onHotReloading", "onHotReloaded"},
     "Lio/github/nuke/oss/loader/xposed82/Xposed82Entry;": {"handleLoadPackage"},
 }
 
@@ -419,7 +419,7 @@ def main():
             assert entry == expected, f"Incorrect entry: {entry}"
             assert "L" + expected.replace(".", "/") + ";" in module, f"Entry stripped or renamed: {entry}"
         assert properties(archive.read("META-INF/xposed/module.prop")) == {
-            "minApiVersion": "102", "targetApiVersion": "102", "staticScope": "true", "autoHotReload": "false",
+            "minApiVersion": "102", "targetApiVersion": "102", "staticScope": "true", "autoHotReload": "true",
         }, "Unexpected modern module properties"
         assert archive.read("META-INF/xposed/scope.list").decode().split() == HOST_SCOPE, "Unexpected modern scope"
         manifest, activities = check_launcher(archive, module, "io.github.nuke.oss", expected_version_code)

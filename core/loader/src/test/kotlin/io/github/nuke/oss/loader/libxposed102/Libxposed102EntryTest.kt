@@ -337,11 +337,170 @@ class Libxposed102EntryTest {
         assertEquals("libxposed102", isolatedEvents.single().loaderId)
     }
 
-    @Test fun `hot reload is explicitly rejected`() {
+    @Test fun `hot reload rejects before package ready`() {
+        var saved: Any? = null
         val param = object : HotReloadingParam {
             override fun getExtras(): android.os.Bundle? = null
-            override fun setSavedInstanceState(outState: Any?) = error("Reload must not be accepted")
+            override fun setSavedInstanceState(outState: Any?) { saved = outState }
         }
         assertFalse(entry.onHotReloading(param))
+        assertNull(saved)
     }
+
+    @Test fun `hot reload hands off ownership, replaces matching hooks atomically and unhooks stale ones`() {
+        val properties = Properties()
+        val oldGate = ProcessEntryGate(properties)
+        val newGate = ProcessEntryGate(properties)
+        val keepMethod = javaClass.getDeclaredMethod("keepTarget")
+        val dropMethod = javaClass.getDeclaredMethod("dropTarget")
+        var sessionClosed = 0
+        val oldServicesSeen = ArrayList<BootstrapServices>()
+        val newEvents = ArrayList<LoadEvent>()
+        val newServicesSeen = ArrayList<BootstrapServices>()
+        val oldEntry = Libxposed102Entry(
+            TestProfile,
+            { 42 to 10001 },
+            {
+                object : RuntimeBootstrap {
+                    override fun accept(event: LoadEvent, services: BootstrapServices): BootstrapResult {
+                        oldServicesSeen += services
+                        return BootstrapResult.Started(object : RuntimeSessionView {
+                            override fun snapshot() = error("unused")
+                            override fun close() { sessionClosed++ }
+                        })
+                    }
+                }
+            },
+            { oldGate.claim("libxposed102") },
+            { token -> oldGate.handoff("libxposed102", token) },
+            { oldGate.token },
+        )
+        val oldFramework = TestModernFramework()
+        oldEntry.attachFramework(oldFramework, Runnable {})
+        oldEntry.onModuleLoaded(loaded())
+        oldEntry.onPackageReady(ready())
+        val callback = object : io.github.nuke.oss.hook.api.BackendCallbacks {
+            override fun enter(frame: io.github.nuke.oss.hook.api.BackendFrame): io.github.nuke.oss.hook.api.InvocationToken =
+                object : io.github.nuke.oss.hook.api.InvocationToken {}
+            override fun exit(frame: io.github.nuke.oss.hook.api.BackendFrame, token: io.github.nuke.oss.hook.api.InvocationToken) = Unit
+        }
+        val keepBinding = oldServicesSeen.single().backend.attach(keepMethod, callback)
+        val dropBinding = oldServicesSeen.single().backend.attach(dropMethod, callback)
+        val oldHandles = listOf(
+            oldHandleFor(oldFramework, keepMethod),
+            oldHandleFor(oldFramework, dropMethod),
+        )
+        var savedState: Any? = null
+        val accepted = oldEntry.onHotReloading(object : HotReloadingParam {
+            override fun getExtras(): android.os.Bundle? = null
+            override fun setSavedInstanceState(outState: Any?) { savedState = outState }
+        })
+        assertTrue(accepted)
+        assertEquals(1, sessionClosed)
+        // Outgoing bindings must stay attached until the incoming generation replaces or retires them.
+        keepBinding.retire()
+        dropBinding.retire()
+        assertEquals(0, oldFramework.unhooks.get())
+        assertTrue(savedState is Map<*, *>)
+
+        val newEntry = Libxposed102Entry(
+            TestProfile,
+            { 42 to 10001 },
+            {
+                object : RuntimeBootstrap {
+                    override fun accept(event: LoadEvent, services: BootstrapServices): BootstrapResult {
+                        newEvents += event
+                        newServicesSeen += services
+                        // Only re-attach keepMethod; dropMethod should be unhooked as stale.
+                        services.backend.attach(keepMethod, callback)
+                        return BootstrapResult.Ignored("reloaded")
+                    }
+                }
+            },
+            { newGate.claim("libxposed102") },
+            { token -> newGate.handoff("libxposed102", token) },
+            { newGate.token },
+            { javaClass.classLoader },
+        )
+        var newDetached = 0
+        newEntry.attachFramework(oldFramework, Runnable { newDetached++ })
+        newEntry.onHotReloaded(object : HotReloadedParam {
+            override fun getProcessName() = "com.ss.android.ugc.aweme"
+            override fun isSystemServer() = false
+            override fun getExtras(): android.os.Bundle? = null
+            override fun getSavedInstanceState() = savedState
+            override fun getOldHookHandles() = oldHandles
+        })
+        assertEquals(0, newDetached)
+        assertEquals(1, newEvents.size)
+        assertEquals("libxposed102", newEvents.single().loaderId)
+        assertEquals(1, oldFramework.replacements.get())
+        assertEquals(1, oldFramework.unhooks.get())
+        assertEquals(1, oldFramework.attaches.get() - 1)
+        assertTrue(oldFramework.registrations.containsKey(keepMethod))
+        assertFalse(oldFramework.registrations.containsKey(dropMethod))
+        assertFalse(ProcessEntryGate(properties).claim("xposed82"))
+        assertFalse(ProcessEntryGate(properties).claim("zygisk"))
+    }
+
+    @Test fun `hot reload rejects forged owner token and unhooks old handles`() {
+        val properties = Properties()
+        val oldGate = ProcessEntryGate(properties)
+        assertTrue(oldGate.claim("libxposed102"))
+        val newGate = ProcessEntryGate(properties)
+        val method = javaClass.getDeclaredMethod("dropTarget")
+        val frameworkForTest = TestModernFramework()
+        val oldHandle = frameworkForTest.hook(method)
+            .setExceptionMode(io.github.libxposed.api.XposedInterface.ExceptionMode.PASSTHROUGH)
+            .intercept(object : io.github.libxposed.api.XposedInterface.Hooker {
+                override fun intercept(chain: io.github.libxposed.api.XposedInterface.Chain): Any? = chain.proceed()
+            })
+        var detachedCount = 0
+        val forged = Libxposed102Entry(
+            TestProfile,
+            { 42 to 10001 },
+            { error("bootstrap must not run for forged handoff") },
+            { newGate.claim("libxposed102") },
+            { token -> newGate.handoff("libxposed102", token) },
+            { newGate.token },
+            { javaClass.classLoader },
+        )
+        forged.attachFramework(frameworkForTest, Runnable { detachedCount++ })
+        forged.onHotReloaded(object : HotReloadedParam {
+            override fun getProcessName() = "com.ss.android.ugc.aweme"
+            override fun isSystemServer() = false
+            override fun getExtras(): android.os.Bundle? = null
+            override fun getSavedInstanceState() = mapOf(
+                Libxposed102Entry.STATE_OWNER_TOKEN to "wrong-token",
+                Libxposed102Entry.STATE_GENERATION to "2",
+                Libxposed102Entry.STATE_PROCESS_NAME to "com.ss.android.ugc.aweme",
+                Libxposed102Entry.STATE_PACKAGE_NAME to "com.ss.android.ugc.aweme",
+                Libxposed102Entry.STATE_DATA_DIR to "/data/user/0/host",
+                Libxposed102Entry.STATE_APK_PATH to "/data/app/host/base.apk",
+            )
+            override fun getOldHookHandles() = listOf(oldHandle)
+        })
+        assertEquals(1, detachedCount)
+        assertEquals(1, frameworkForTest.unhooks.get())
+    }
+
+    private fun oldHandleFor(framework: TestModernFramework, target: java.lang.reflect.Method): io.github.libxposed.api.XposedInterface.HookHandle {
+        val reg = framework.registrations.getValue(target)
+        return object : io.github.libxposed.api.XposedInterface.HookHandle {
+            override fun getExecutable() = reg.target
+            override fun getId() = reg.id
+            override fun unhook() {
+                if (framework.registrations.remove(reg.target, reg)) framework.unhooks.incrementAndGet()
+            }
+            override fun replaceHook(hooker: io.github.libxposed.api.XposedInterface.Hooker): io.github.libxposed.api.XposedInterface.HookHandle {
+                val next = reg.copy(hooker = hooker)
+                check(framework.registrations.replace(reg.target, reg, next))
+                framework.replacements.incrementAndGet()
+                return this
+            }
+        }
+    }
+
+    private fun keepTarget() = Unit
+    private fun dropTarget() = Unit
 }

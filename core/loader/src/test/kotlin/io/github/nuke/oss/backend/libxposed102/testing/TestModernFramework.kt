@@ -26,6 +26,7 @@ class TestModernFramework(private val version: Int = 102) : XposedInterface {
 
     val registrations = ConcurrentHashMap<Executable, Registration>()
     val attaches = AtomicInteger()
+    val replacements = AtomicInteger()
     val proceeds = AtomicInteger()
     val unhooks = AtomicInteger()
     val logs = CopyOnWriteArrayList<String>()
@@ -53,15 +54,21 @@ class TestModernFramework(private val version: Int = 102) : XposedInterface {
             val registration = Registration(origin, priority, mode, id, hooker)
             check(registrations.putIfAbsent(origin, registration) == null) { "Target already attached" }
             attaches.incrementAndGet()
-            return object : XposedInterface.HookHandle {
-                override fun getExecutable() = origin
-                override fun getId(): String? = registration.id
-                override fun unhook() {
-                    if (registrations.remove(origin, registration)) unhooks.incrementAndGet()
-                }
-                override fun replaceHook(hooker: XposedInterface.Hooker): XposedInterface.HookHandle =
-                    error("Atomic replacement is outside the portable contract")
-            }
+            return handleFor(registration)
+        }
+    }
+
+    private fun handleFor(registration: Registration): XposedInterface.HookHandle = object : XposedInterface.HookHandle {
+        override fun getExecutable() = registration.target
+        override fun getId(): String? = registration.id
+        override fun unhook() {
+            if (registrations.remove(registration.target, registration)) unhooks.incrementAndGet()
+        }
+        override fun replaceHook(hooker: XposedInterface.Hooker): XposedInterface.HookHandle {
+            val next = registration.copy(hooker = hooker)
+            check(registrations.replace(registration.target, registration, next)) { "Old hook handle is no longer active" }
+            replacements.incrementAndGet()
+            return handleFor(next)
         }
     }
 

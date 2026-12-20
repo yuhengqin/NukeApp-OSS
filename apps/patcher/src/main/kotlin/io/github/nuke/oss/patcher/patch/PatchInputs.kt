@@ -60,9 +60,10 @@ internal class PatchInputs {
 internal object PatchApkValidator {
     private const val MODULE_ID = "io.github.nuke.oss"
     private const val MODERN_ENTRY = "io.github.nuke.oss.loader.libxposed102.Libxposed102Entry"
-    private val EXPECTED_PROPERTIES = setOf(
-        "minApiVersion=102", "targetApiVersion=102", "staticScope=true", "autoHotReload=false",
+    private val REQUIRED_PROPERTIES = setOf(
+        "minApiVersion=102", "targetApiVersion=102", "staticScope=true",
     )
+    private val ALLOWED_HOT_RELOAD = setOf("autoHotReload=true", "autoHotReload=false")
 
     fun target(file: File): PatchManifest {
         rejectPatchedOrDuplicate(file)
@@ -77,7 +78,13 @@ internal object PatchApkValidator {
             val entries = lines(zip, "META-INF/xposed/java_init.list")
             require(entries == listOf(MODERN_ENTRY)) { "module_entry" }
             val properties = lines(zip, "META-INF/xposed/module.prop")
-            require(properties.size == EXPECTED_PROPERTIES.size && properties.toSet() == EXPECTED_PROPERTIES) { "module_api" }
+            val propertySet = properties.toSet()
+            val expectedSize = REQUIRED_PROPERTIES.size + 1
+            require(
+                properties.size == expectedSize &&
+                    propertySet.containsAll(REQUIRED_PROPERTIES) &&
+                    (propertySet - REQUIRED_PROPERTIES).singleOrNull() in ALLOWED_HOT_RELOAD,
+            ) { "module_api" }
         }
         return metadata
     }
