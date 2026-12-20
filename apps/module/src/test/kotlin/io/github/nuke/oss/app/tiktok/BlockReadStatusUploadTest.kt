@@ -40,6 +40,35 @@ class BlockReadStatusUploadTest : HookHarness() {
         assertEquals(0, reach("b"))
     }
 
+    @Test fun `the mode and chat set change together on both steps and a bad replacement keeps the old filter`() {
+        val active = feature("all")
+        enable(active)
+        fun change(mode: String, chat: String) = active.update(values(BlockReadStatusUpload.ID,
+            BlockReadStatusUpload.OPTIONS, "mode" to mode, "chats" to listOf(chat)))
+        change("blacklist", "a")
+        assertEquals(0, reach("a"))
+        assertEquals(2, reach("b"))
+        change("whitelist", "c")
+        assertEquals(0, reach("b"))
+        assertEquals(2, reach("c"))
+        val bad = method(BadHandler::class.java, "doMark", MarkItem::class.java)
+        org.junit.Assert.assertThrows(IllegalStateException::class.java) { manager.replace(feature("all", steps = listOf(bad))) }
+        assertEquals(0, reach(null))
+        assertEquals(2, reach("c"))
+    }
+
+    @Test fun `missing conversation identity cannot release an active all-chats rule`() {
+        val active = BlockReadStatusUpload(
+            resolver(ChatQueries.MARK_READ_BY_INDEX to listOf(mark), ChatQueries.MARK_READ_REQUEST to listOf(request)), loader,
+            values(BlockReadStatusUpload.ID, BlockReadStatusUpload.OPTIONS), MarkItem::class.java.name,
+        )
+        enable(active)
+        org.junit.Assert.assertThrows(Exception::class.java) {
+            active.update(values(BlockReadStatusUpload.ID, BlockReadStatusUpload.OPTIONS, "mode" to "blacklist"))
+        }
+        assertEquals(0, reach("a"))
+    }
+
     @Test fun `the blacklist holds back only the listed chats`() {
         enable(feature("blacklist", listOf("a")))
         assertEquals(0, reach("a"))

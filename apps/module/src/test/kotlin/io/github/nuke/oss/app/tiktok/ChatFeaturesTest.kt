@@ -49,9 +49,10 @@ class ChatFeaturesTest : HookHarness() {
         enable(feature)
         val getExt = method(BubbleMessage::class.java, "getExt")
         val mine = BubbleMessage(true, hashMapOf("a:chat_bubble" to "{}", "other" to "x"))
-        backend.call(getExt, mine)
-        assertEquals("""{"bubble_id":"12345","bubble_source":"0"}""", mine.getExt()["a:chat_bubble"])
-        assertEquals("x", mine.getExt()["other"])
+        val shown = backend.call(getExt, mine) as Map<*, *>
+        assertEquals("{}", mine.getExt()["a:chat_bubble"])
+        assertEquals("""{"bubble_id":"12345","bubble_source":"0"}""", shown["a:chat_bubble"])
+        assertEquals("x", shown["other"])
         val theirs = BubbleMessage(false, hashMapOf("a:chat_bubble" to "{}"))
         backend.call(getExt, theirs)
         assertEquals("{}", theirs.getExt()["a:chat_bubble"])
@@ -75,7 +76,10 @@ class ChatFeaturesTest : HookHarness() {
 
     @Test fun `a read-only extension map is left alone`() {
         enable(CustomChatBubble(loader, values(CustomChatBubble.ID, CustomChatBubble.OPTIONS, "bubble-id" to "7"), FrozenMessage::class.java.name))
-        assertEquals(mapOf("a:chat_bubble" to "{}"), backend.call(method(FrozenMessage::class.java, "getExt"), FrozenMessage()))
+        val message = FrozenMessage()
+        val shown = backend.call(method(FrozenMessage::class.java, "getExt"), message) as Map<*, *>
+        assertEquals("""{"bubble_id":"7","bubble_source":"0"}""", shown["a:chat_bubble"])
+        assertEquals("{}", message.getExt()["a:chat_bubble"])
         assertTrue(failures.isEmpty())
     }
 
@@ -86,7 +90,7 @@ class ChatFeaturesTest : HookHarness() {
         @JvmField var LJFF: String? = "3"
     }
     class StreakUi {
-        fun render(host: Any?, chat: StreakChat?, state: StreakState?) {}
+        fun render(host: Any?, chat: StreakChat?, state: StreakState?) = state
     }
     class TwoParamStreak { fun render(chat: StreakChat?, state: StreakState?) {} }
 
@@ -99,14 +103,16 @@ class ChatFeaturesTest : HookHarness() {
 
     @Test fun `a chosen chat shows its days and the star entry covers the rest`() {
         enable(streak("chat-1=100", "*=7"))
-        val special = StreakState()
-        backend.call(render, StreakUi(), null, StreakChat("chat-1"), special)
+        val original = StreakState()
+        val special = backend.call(render, StreakUi(), null, StreakChat("chat-1"), original) as StreakState
         assertEquals(100, special.LIZLLL)
         assertEquals("100", special.LJ)
         assertEquals("100", special.LJFF)
-        val other = StreakState()
-        backend.call(render, StreakUi(), null, StreakChat("chat-2"), other)
+        val other = backend.call(render, StreakUi(), null, StreakChat("chat-2"), original) as StreakState
         assertEquals(7, other.LIZLLL)
+        assertEquals(3, original.LIZLLL)
+        assertEquals("3", original.LJ)
+        assertEquals("3", original.LJFF)
         backend.call(render, StreakUi(), null, null, StreakState())
     }
 
@@ -123,8 +129,8 @@ class ChatFeaturesTest : HookHarness() {
         assertEquals(0, backend.attachments.get())
     }
 
-    @Test fun `a bad line fails the install with the line`() {
-        failsToInstall(streak("chat-1"), "Not a conversation=days line: chat-1")
+    @Test fun `a bad line identifies the row without printing the chat`() {
+        failsToInstall(streak("chat-1"), "Not a conversation=days line at row 1")
     }
 
     @Test fun `days out of range fail the install`() {

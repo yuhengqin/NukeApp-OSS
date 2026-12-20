@@ -11,6 +11,7 @@ import io.github.nuke.oss.app.shared.settings.OptionValues
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeatureServices
 import io.github.nuke.oss.app.tiktok.query.OptionQueries
+import io.github.nuke.oss.hook.api.HookCapability
 import io.github.nuke.oss.hook.api.HookSpec
 import io.github.nuke.oss.runtime.FeatureScope
 import io.github.nuke.oss.runtime.RuntimeFeature
@@ -24,22 +25,24 @@ internal class TrimSharePanel(
     options: OptionValues,
 ) : RuntimeFeature, UsesDexQueries {
     override val id = ID
-    override val dexQueries = listOf(OptionQueries.SHARE_ACTIONS)
     private val hidden = options.multi(HIDDEN)
     private val action = NamedField(ACTION_FIELD)
     private val actionId = NamedCall(ACTION_ID)
 
+    override val dexQueries = if (hidden.isNotEmpty()) listOf(OptionQueries.SHARE_ACTIONS) else emptyList()
+
     override fun install(scope: FeatureScope) {
         if (hidden.isEmpty()) return
         val receiver = resolver.methods(hostClassLoader, OptionQueries.SHARE_ACTIONS).single()
-        check(receiver.returnType == Void.TYPE && receiver.parameterCount == 1 && List::class.java.isAssignableFrom(receiver.parameterTypes[0])) {
+        check(receiver.returnType == Void.TYPE && receiver.parameterCount == 1 && List::class.java.isAssignableFrom(receiver.parameterTypes[0]) &&
+            receiver.parameterTypes[0].isAssignableFrom(ArrayList::class.java)) {
             "${receiver.declaringClass.name}.${receiver.name} does not take a list of share actions"
         }
         receiver.isAccessible = true
-        scope.hooks.install(receiver, HookSpec(id = "RemoveShareActions", before = { call ->
-            @Suppress("UNCHECKED_CAST")
-            val items = call.argument(0) as? MutableList<Any?>
-            if (items != null && items.any { idOf(it) in hidden }) items.removeAll { idOf(it) in hidden }
+        scope.hooks.install(receiver, HookSpec(id = "RemoveShareActions", requiredCapabilities = setOf(HookCapability.ARGUMENT_REWRITE), before = { call ->
+            val items = call.argument(0) as? List<*> ?: return@HookSpec
+            val kept = items.filterNotTo(ArrayList()) { idOf(it) in hidden }
+            if (kept.size != items.size) call.setArgument(0, kept)
         }))
     }
 

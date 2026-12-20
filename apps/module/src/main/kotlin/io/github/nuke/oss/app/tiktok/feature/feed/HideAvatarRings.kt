@@ -5,8 +5,10 @@ import io.github.nuke.oss.app.shared.dex.DexQuery
 import io.github.nuke.oss.app.shared.dex.DexResolver
 import io.github.nuke.oss.app.shared.dex.UsesDexQueries
 import io.github.nuke.oss.app.shared.dex.methods
+import io.github.nuke.oss.app.shared.reflect.FieldOverride
 import io.github.nuke.oss.app.shared.reflect.NamedField
 import io.github.nuke.oss.app.shared.reflect.declaredMethodsNamed
+import io.github.nuke.oss.app.shared.reflect.temporaryField
 import io.github.nuke.oss.app.shared.registry.HookEntry
 import io.github.nuke.oss.app.shared.settings.OptionValues
 import io.github.nuke.oss.app.shared.settings.ToggleOption
@@ -20,7 +22,7 @@ import io.github.nuke.oss.runtime.RuntimeFeature
 import java.lang.reflect.Modifier
 
 // Takes the rings off feed avatars. The daily ring's drawing method is skipped. The live ring shows while the author has
-// a live room, so the room id is zeroed on the video's author just before the avatar is set up.
+// a live room, so mask the room ID only while the avatar is being set up.
 @HookEntry
 internal class HideAvatarRings(
     private val resolver: DexResolver,
@@ -64,12 +66,13 @@ internal class HideAvatarRings(
                 .single()
             videoField.isAccessible = true
             setup.isAccessible = true
-            scope.hooks.install(setup, HookSpec(id = "ZeroRoomId", before = { call ->
+            scope.hooks.install(setup, temporaryField("ZeroRoomId") { call ->
                 val video = call.receiver?.let { videoField.get(it) }
                 val owner = video?.let { author.of(it)?.get(it) }
                 val room = owner?.let { roomId.of(it) }
-                if (owner != null && room != null && room.type == Long::class.javaPrimitiveType && room.getLong(owner) != 0L) room.setLong(owner, 0L)
-            }))
+                if (owner == null || room == null || room.type != Long::class.javaPrimitiveType || room.getLong(owner) == 0L) null
+                else FieldOverride(owner, room, 0L)
+            })
         }
     }
 

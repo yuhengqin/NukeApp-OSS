@@ -15,7 +15,7 @@ data class HostFeature(
     val revision: Long = 0,
 )
 
-enum class FeatureHold { LOCKED, MISSING_ADAPTATION, SAFE_MODE, APPLY_FAILED, SAVE_FAILED }
+enum class FeatureHold { LOCKED, MISSING_ADAPTATION, OPTIONS_UNAVAILABLE, SAFE_MODE, APPLY_FAILED, SAVE_FAILED }
 
 enum class FeatureDisplay {
     ACTIVE, OFF, PRESET, APPLYING, NEXT_EVENT, REBIND,
@@ -30,7 +30,7 @@ internal val HostFeature.editable: Boolean
 fun HostFeature.display(): FeatureDisplay {
     when (hold) {
         FeatureHold.LOCKED -> return FeatureDisplay.LOCKED
-        FeatureHold.MISSING_ADAPTATION -> return FeatureDisplay.MISSING_ADAPTATION
+        FeatureHold.MISSING_ADAPTATION, FeatureHold.OPTIONS_UNAVAILABLE -> return FeatureDisplay.MISSING_ADAPTATION
         FeatureHold.SAFE_MODE -> return FeatureDisplay.SAFE_MODE
         FeatureHold.APPLY_FAILED, FeatureHold.SAVE_FAILED -> return FeatureDisplay.FAILED
         null -> Unit

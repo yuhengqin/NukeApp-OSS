@@ -13,8 +13,7 @@ import io.github.nuke.oss.hook.api.HookSpec
 import io.github.nuke.oss.runtime.FeatureScope
 import io.github.nuke.oss.runtime.RuntimeFeature
 
-// The quick-send emoji row is built from a list its adapter feed receives. Emptying that list and skipping the
-// feed leaves the row with nothing to show.
+// Send an empty list so a reused adapter also drops its previous rows.
 @HookEntry
 internal class HideChatQuickEmoji(
     private val resolver: DexResolver,
@@ -28,21 +27,15 @@ internal class HideChatQuickEmoji(
         // Only overloads that take the list first and can return nothing; others are not the feed.
         val receivers = feed.declaringClass.declaredMethodsNamed(feed.name).filter { method ->
             val first = method.parameterTypes.firstOrNull()
-            first != null && (first == Any::class.java || List::class.java.isAssignableFrom(first)) &&
+            first != null && (first == Any::class.java || (List::class.java.isAssignableFrom(first) && first.isAssignableFrom(ArrayList::class.java))) &&
                 (method.returnType == Void.TYPE || !method.returnType.isPrimitive)
         }
         check(receivers.isNotEmpty()) { "No list-taking ${feed.name} in ${feed.declaringClass.name}" }
         receivers.forEachIndexed { index, method ->
             scope.hooks.install(method, HookSpec(
                 id = "EmptyEmoji$index",
-                requiredCapabilities = setOf(HookCapability.EARLY_RETURN),
-                before = { call ->
-                    val list = call.argument(0) as? MutableList<*>
-                    if (list != null) {
-                        list.clear()
-                        call.returnEarly(null)
-                    }
-                },
+                requiredCapabilities = setOf(HookCapability.ARGUMENT_REWRITE),
+                before = { call -> if (call.argument(0) is List<*>) call.setArgument(0, ArrayList<Any>()) },
             ))
         }
     }

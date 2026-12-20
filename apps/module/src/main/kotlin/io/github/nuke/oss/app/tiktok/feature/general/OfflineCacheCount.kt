@@ -20,8 +20,9 @@ internal class OfflineCacheCount(
     options: OptionValues,
 ) : RuntimeFeature, UsesDexQueries {
     override val id = ID
-    override val dexQueries = listOf(OptionQueries.CACHE_COUNT)
     private val count = options.number(COUNT).toInt()
+
+    override val dexQueries = if (count != 0) listOf(OptionQueries.CACHE_COUNT) else emptyList()
 
     override fun install(scope: FeatureScope) {
         if (count == 0) return

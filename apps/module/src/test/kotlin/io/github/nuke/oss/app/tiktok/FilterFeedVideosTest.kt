@@ -87,6 +87,33 @@ class FilterFeedVideosTest : HookHarness() {
         )
     }
 
+    @Test fun `a mid-page edit changes kind and both bounds only on the next batch`() {
+        val panel = Panel()
+        val sample = listOf(Aweme(stats = Stats(10)), Aweme(stats = Stats(20)),
+            Aweme(stats = Stats(30)), Aweme(aweme_type = 2, stats = Stats(30)), Aweme(stats = Stats(40)))
+        val schema = FilterFeedVideos.OPTIONS
+        var clockReads = 0
+        val first = FilterFeedVideos(
+            resolver(FeedQueries.FEED_RESULTS to receivers()), loader,
+            values(FilterFeedVideos.ID, schema, "min-likes" to 10, "max-likes" to 20),
+        ) {
+            clockReads++
+            val kind = method(KindHelper::class.java, "kind", Any::class.java)
+            check(manager.replace(feature("images" to true, "min-likes" to 30, "max-likes" to 40, kindHelper = kind)))
+            NOW_SECONDS * 1000
+        }
+        enable(first)
+        backend.call(refresh, panel, sample, false)
+        assertEquals(listOf(sample[0], sample[1]), panel.received.single())
+        assertEquals(1, clockReads)
+        backend.call(loadMore, panel, sample, false)
+        assertEquals(listOf(sample[2], sample[4]), panel.received.last())
+        assertTrue(manager.replace(feature("ads" to false)))
+        backend.call(refresh, panel, sample, true)
+        assertEquals(sample, panel.received.last())
+        assertTrue(failures.isEmpty())
+    }
+
     @Test fun `every ad signal marks a video as an ad`() {
         val rules = filter("ads" to true)
         val ads = listOf(

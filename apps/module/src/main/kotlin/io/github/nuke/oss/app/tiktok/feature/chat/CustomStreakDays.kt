@@ -5,12 +5,14 @@ import io.github.nuke.oss.app.shared.dex.UsesDexQueries
 import io.github.nuke.oss.app.shared.dex.methods
 import io.github.nuke.oss.app.shared.reflect.NamedCall
 import io.github.nuke.oss.app.shared.reflect.NamedField
+import io.github.nuke.oss.app.shared.reflect.copyHostModel
 import io.github.nuke.oss.app.shared.registry.HookEntry
 import io.github.nuke.oss.app.shared.settings.LinesOption
 import io.github.nuke.oss.app.shared.settings.OptionValues
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeatureServices
 import io.github.nuke.oss.app.tiktok.query.ChatQueries
+import io.github.nuke.oss.hook.api.HookCapability
 import io.github.nuke.oss.hook.api.HookSpec
 import io.github.nuke.oss.runtime.FeatureScope
 import io.github.nuke.oss.runtime.RuntimeFeature
@@ -19,10 +21,10 @@ import io.github.nuke.oss.runtime.RuntimeFeature
 // error the user should see, so the first one is reported instead of being skipped.
 internal fun parseStreakDays(lines: List<String>): Map<String, Int> {
     val days = LinkedHashMap<String, Int>()
-    for (line in lines) {
+    for ((index, line) in lines.withIndex()) {
         val (id, count) = line.split('=', limit = 2).map(String::trim).takeIf { it.size == 2 && it[0].isNotEmpty() }
-            ?: error("Not a conversation=days line: $line")
-        days[id] = count.toIntOrNull()?.takeIf { it in 0..MAX_DAYS } ?: error("Days must be 0 to $MAX_DAYS: $line")
+            ?: error("Not a conversation=days line at row ${index + 1}")
+        days[id] = count.toIntOrNull()?.takeIf { it in 0..MAX_DAYS } ?: error("Days must be 0 to $MAX_DAYS at row ${index + 1}")
     }
     return days
 }
@@ -37,12 +39,13 @@ internal class CustomStreakDays(
     options: OptionValues,
 ) : RuntimeFeature, UsesDexQueries {
     override val id = ID
-    override val dexQueries = listOf(ChatQueries.STREAK_RENDER)
     private val lines = options.lines(DAYS)
     private val conversationId = NamedCall("getId")
     private val dayNumber = NamedField("LIZLLL")
     private val dayText = NamedField("LJ")
     private val dayLabel = NamedField("LJFF")
+
+    override val dexQueries = if (lines.isNotEmpty()) listOf(ChatQueries.STREAK_RENDER) else emptyList()
 
     override fun install(scope: FeatureScope) {
         if (lines.isEmpty()) return
@@ -50,12 +53,12 @@ internal class CustomStreakDays(
         val render = resolver.methods(hostClassLoader, ChatQueries.STREAK_RENDER).single()
         check(render.parameterCount == 3) { "${render.declaringClass.name}.${render.name} does not take three parameters" }
         render.isAccessible = true
-        scope.hooks.install(render, HookSpec(id = "SetStreakDays", before = { call ->
+        scope.hooks.install(render, HookSpec(id = "SetStreakDays", requiredCapabilities = setOf(HookCapability.ARGUMENT_REWRITE), before = { call ->
             val conversation = call.argument(1)
             val state = call.argument(2)
             val key = conversation?.let { conversationId.of(it)?.invoke(it) } as? String
             val count = key?.let { days[it] } ?: days["*"]
-            if (count != null && state != null) apply(state, count)
+            if (count != null && state != null) call.setArgument(2, copyHostModel(state).also { apply(it, count) })
         }))
     }
 

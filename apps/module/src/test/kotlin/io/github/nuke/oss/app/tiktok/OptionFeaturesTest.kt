@@ -48,7 +48,8 @@ class OptionFeaturesTest : HookHarness() {
     class Bean { @JvmField var blocking_word_list: String? = """["x"]""" }
     class DanmakuConfig {
         var applied = 0
-        fun apply(bean: Bean?) { applied++ }
+        fun apply(bean: Bean?) { applied++; shown = bean?.blocking_word_list }
+        var shown: String? = null
         fun other(count: Int) {}
     }
 
@@ -75,7 +76,13 @@ class OptionFeaturesTest : HookHarness() {
     open class RingPresenter {
         @JvmField var aweme: RingAweme? = null
         var setups = 0
-        fun setup() { setups++ }
+        var seen: Long? = null
+        var during: () -> Unit = {}
+        fun setup() {
+            setups++
+            seen = (aweme?.author as? RingAuthor)?.room_id
+            during()
+        }
     }
     class RingDrawer {
         var draws = 0
@@ -92,9 +99,13 @@ class OptionFeaturesTest : HookHarness() {
     class PanelItem(@JvmField val itemId: String)
     class PanelModule(@JvmField val moduleId: String, @JvmField val moduleItems: MutableList<Any?>)
     class PanelConfig(val resultType: Int, val modules: MutableList<Any?>, val version: Long) {
+        init { created = this }
+        companion object { lateinit var created: PanelConfig }
         override fun toString() = "config"
     }
     class PanelConfigCopy(val resultType: Int, val modules: MutableList<Any?>, val version: Long) {
+        init { created = this }
+        companion object { lateinit var created: PanelConfigCopy }
         override fun toString() = "config copy"
     }
     class PlainConfig(val value: Int) {
@@ -222,8 +233,9 @@ class OptionFeaturesTest : HookHarness() {
         )
         enable(feature)
         val data = PrepareData()
-        backend.call(prepare, TypedPlayer(), data)
-        assertEquals(1.5f, data.speed, 0f)
+        val prepared = backend.call(prepare, TypedPlayer(), data) as PrepareData
+        assertEquals(1.5f, prepared.speed, 0f)
+        assertEquals(1f, data.speed, 0f)
         assertEquals(1f, data.volume(), 0f)
         backend.call(prepare, TypedPlayer(), null)
         disable(feature)
@@ -232,8 +244,25 @@ class OptionFeaturesTest : HookHarness() {
         assertEquals(1f, data.speed, 0f)
     }
 
-    class TypedPlayer { fun prepare(data: PrepareData?) {} }
+    class TypedPlayer { fun prepare(data: PrepareData?) = data }
     class AmbiguousPlayer { fun prepare(data: TwoSpeeds?) {} }
+
+    @Test fun `the same prepare data follows speed edits and returning to host speed`() {
+        val prepare = method(TypedPlayer::class.java, "prepare", PrepareData::class.java)
+        fun speed(choice: String) = CustomPlaybackSpeed(
+            resolver(OptionQueries.PLAYER_PREPARE to listOf(prepare)), loader,
+            values(CustomPlaybackSpeed.ID, CustomPlaybackSpeed.OPTIONS, "speed" to choice),
+        )
+        val data = PrepareData()
+        enable(speed("host"))
+        for (choice in listOf("1.5", "2", "host", "0.75")) {
+            assertTrue(manager.replace(speed(choice)))
+            val received = backend.call(prepare, TypedPlayer(), data) as PrepareData
+            assertEquals(choice.toFloatOrNull() ?: 1f, received.speed, 0f)
+            assertEquals(1f, data.speed, 0f)
+        }
+        assertEquals(1, backend.attachments.get())
+    }
 
     @Test fun `host speed installs nothing`() {
         val prepare = method(TypedPlayer::class.java, "prepare", PrepareData::class.java)
@@ -285,17 +314,26 @@ class OptionFeaturesTest : HookHarness() {
 
     @Test fun `block words are merged into the configuration the host applies`() {
         val apply = method(DanmakuConfig::class.java, "apply", Bean::class.java)
-        enable(danmaku(listOf("a", "x", "b\"c")))
+        val config = DanmakuConfig()
         val bean = Bean()
-        backend.call(apply, DanmakuConfig(), bean)
-        assertEquals("""["x","a","b\"c"]""", bean.blocking_word_list)
+        enable(danmaku(listOf("a", "x", "b\"c")))
+        backend.call(apply, config, bean)
+        assertEquals("""["x","a","b\"c"]""", config.shown)
+        assertEquals("""["x"]""", bean.blocking_word_list)
+        assertTrue(manager.replace(danmaku(listOf("c"))))
+        backend.call(apply, config, bean)
+        assertEquals("""["x","c"]""", config.shown)
         bean.blocking_word_list = null
-        backend.call(apply, DanmakuConfig(), bean)
-        assertEquals("""["a","x","b\"c"]""", bean.blocking_word_list)
+        backend.call(apply, config, bean)
+        assertEquals("""["c"]""", config.shown)
         bean.blocking_word_list = "not json"
-        backend.call(apply, DanmakuConfig(), bean)
-        assertEquals("not json", bean.blocking_word_list)
-        assertNull(backend.call(apply, DanmakuConfig(), null))
+        backend.call(apply, config, bean)
+        assertEquals("not json", config.shown)
+        assertNull(backend.call(apply, config, null))
+        bean.blocking_word_list = """["x"]"""
+        assertTrue(manager.replace(danmaku(emptyList())))
+        backend.call(apply, config, bean)
+        assertEquals("""["x"]""", config.shown)
     }
 
     @Test fun `no block words installs nothing`() {
@@ -391,7 +429,8 @@ class OptionFeaturesTest : HookHarness() {
         val author = RingAuthor(12345L)
         val presenter = RingPresenter().apply { aweme = RingAweme(author) }
         backend.call(setup, presenter)
-        assertEquals(0L, author.room_id)
+        assertEquals(0L, presenter.seen)
+        assertEquals(12345L, author.room_id)
         assertEquals(1, presenter.setups)
         backend.call(setup, RingPresenter())
         backend.call(setup, RingPresenter().apply { aweme = RingAweme(null) })
@@ -400,6 +439,26 @@ class OptionFeaturesTest : HookHarness() {
         author.room_id = 7L
         backend.call(setup, presenter)
         assertEquals(7L, author.room_id)
+    }
+
+    @Test fun `nested avatar binds restore on failure and respect a newer host value`() {
+        val setup = method(RingPresenter::class.java, "setup")
+        val feature = rings(OptionQueries.LIVE_RING to listOf(setup), daily = false)
+        enable(feature)
+        val author = RingAuthor(19)
+        val presenter = RingPresenter().apply { aweme = RingAweme(author) }
+        presenter.during = {
+            backend.call(setup, RingPresenter())
+            disable(feature)
+            error("host failed")
+        }
+        assertThrows(IllegalStateException::class.java) { backend.call(setup, presenter) }
+        assertEquals(19L, author.room_id)
+        manager.setEnabled(feature.id, true)
+        presenter.during = { author.room_id = 27 }
+        backend.call(setup, presenter)
+        assertEquals(27L, author.room_id)
+        assertTrue(failures.isEmpty())
     }
 
     @Test fun `both rings off hooks nothing`() {
@@ -431,9 +490,15 @@ class OptionFeaturesTest : HookHarness() {
         val story = PanelModule("story", mutableListOf(PanelItem("2_story")))
         val modules = mutableListOf<Any?>(share, story, null)
         backend.call(constructor, null, 1, modules, 5L)
-        assertEquals(listOf<Any?>(share, null), modules)
-        assertEquals(listOf("save"), share.moduleItems.map { (it as PanelItem).itemId })
+        val built = PanelConfig.created.modules
+        assertEquals(2, built.size)
+        assertNull(built.last())
+        assertEquals(listOf("save"), (built.first() as PanelModule).moduleItems.map { (it as PanelItem).itemId })
+        assertEquals(listOf<Any?>(share, story, null), modules)
+        assertEquals(3, share.moduleItems.size)
         disable(feature)
+        backend.call(constructor, null, 1, modules, 5L)
+        assertSame(modules, PanelConfig.created.modules)
     }
 
     @Test fun `both copies of the configuration class are trimmed`() {
@@ -444,7 +509,9 @@ class OptionFeaturesTest : HookHarness() {
             val share = PanelModule("share", mutableListOf(PanelItem("save")))
             val modules = mutableListOf<Any?>(share, PanelModule("story", mutableListOf()))
             backend.call(constructor, null, 1, modules, 5L)
-            assertEquals(listOf<Any?>(share), modules)
+            val built = if (constructor == first) PanelConfig.created.modules else PanelConfigCopy.created.modules
+            assertEquals(listOf<Any?>(share), built)
+            assertEquals(2, modules.size)
         }
     }
 
@@ -455,7 +522,9 @@ class OptionFeaturesTest : HookHarness() {
         val modules = mutableListOf<Any?>(share)
         backend.call(constructor, null, 1, modules, 5L)
         assertEquals(1, modules.size)
-        assertEquals(listOf("report"), share.moduleItems.map { (it as PanelItem).itemId })
+        assertEquals(2, share.moduleItems.size)
+        val shown = PanelConfig.created.modules.single() as PanelModule
+        assertEquals(listOf("report"), shown.moduleItems.map { (it as PanelItem).itemId })
     }
 
     @Test fun `no chosen groups or items hooks nothing`() {
@@ -575,7 +644,9 @@ class OptionFeaturesTest : HookHarness() {
         val panel = SharePanel()
         val keep = ShareItem(ShareAction("copy"))
         val unknown = ShareItem(null)
-        backend.call(setData, panel, mutableListOf<Any?>(ShareItem(ShareAction("report")), keep, null, unknown, ShareItem(ShareAction("dou_plus"))))
+        val source = listOf<Any?>(ShareItem(ShareAction("report")), keep, null, unknown, ShareItem(ShareAction("dou_plus")))
+        backend.call(setData, panel, source)
+        assertEquals(5, source.size)
         assertEquals(listOf(keep, null, unknown), panel.shown.single())
         disable(feature)
         val report = ShareItem(ShareAction("report"))
@@ -598,7 +669,13 @@ class OptionFeaturesTest : HookHarness() {
         @JvmField var profile_tab_info: ProfileTabInfo? = ProfileTabInfo()
         @JvmField var punish_remind_info: RemindInfo? = RemindInfo()
     }
-    class ProfileEntry { var opened = 0; fun open(user: ProfileUser?) { opened++ } }
+    class ProfileEntry {
+        var opened = 0
+        fun open(user: ProfileUser?): Int? {
+            opened++
+            return (user?.profile_tab_info?.remind ?: user?.punish_remind_info)?.ban_type
+        }
+    }
     class WrongProfileEntry { fun open(user: Any?, flag: Boolean) {} }
 
     private fun profileTab(target: java.lang.reflect.Method) = KeepProfileTab(
@@ -611,13 +688,13 @@ class OptionFeaturesTest : HookHarness() {
         enable(feature)
         val user = ProfileUser()
         val page = ProfileEntry()
-        backend.call(open, page, user)
-        assertEquals(0, user.profile_tab_info!!.remind!!.ban_type)
+        assertEquals(0, backend.call(open, page, user))
+        assertEquals(3, user.profile_tab_info!!.remind!!.ban_type)
         assertEquals(3, user.punish_remind_info!!.ban_type)
         assertEquals(1, page.opened)
         val older = ProfileUser().apply { profile_tab_info = null }
-        backend.call(open, page, older)
-        assertEquals(0, older.punish_remind_info!!.ban_type)
+        assertEquals(0, backend.call(open, page, older))
+        assertEquals(3, older.punish_remind_info!!.ban_type)
         backend.call(open, page, null)
         disable(feature)
         val untouched = ProfileUser()

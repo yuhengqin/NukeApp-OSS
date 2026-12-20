@@ -14,6 +14,7 @@ import io.github.nuke.oss.app.shared.settings.ToggleOption
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeatureServices
 import io.github.nuke.oss.app.tiktok.query.FeedQueries
+import io.github.nuke.oss.hook.api.HookCapability
 import io.github.nuke.oss.hook.api.HookSpec
 import io.github.nuke.oss.runtime.FeatureScope
 import io.github.nuke.oss.runtime.RuntimeFeature
@@ -58,7 +59,7 @@ internal class FeedFilter(options: OptionValues, private val now: () -> Long) {
     // Text and note posts are exempt from the picture rules, so those rules (and the text rule) need the kind.
     val needsKind: Boolean = toggles.getValue("images") || toggles.getValue("live-photos") || toggles.getValue("text-posts")
 
-    fun excludes(facts: VideoFacts): Boolean {
+    fun excludes(facts: VideoFacts, at: Long = now()): Boolean {
         val type = facts.awemeType
         val textual = facts.kind == "文字" || facts.kind == "笔记"
         return when {
@@ -76,18 +77,19 @@ internal class FeedFilter(options: OptionValues, private val now: () -> Long) {
             titleRule(facts.description) -> true
             on("articles") && facts.article -> true
             on("text-posts") && facts.kind == "文字" -> true
-            tooOldOrTooNew(facts.createdAtSeconds) -> true
+            tooOldOrTooNew(facts.createdAtSeconds, at) -> true
             else -> false
         }
     }
 
-    // Removes the excluded videos from the host's own list. The host never gets a list of one emptied: filtering stops
+    // Removes the excluded videos from a copy. The host never gets a list of one emptied: filtering stops
     // when a single video is left.
     fun filter(items: MutableList<Any?>, factsOf: (Any) -> VideoFacts) {
-        for (item in ArrayList(items)) {
-            if (item == null) continue
-            if (items.size == 1) return
-            if (excludes(factsOf(item))) items.remove(item)
+        val at = now()
+        val iterator = items.listIterator()
+        while (items.size > 1 && iterator.hasNext()) {
+            val item = iterator.next() ?: continue
+            if (excludes(factsOf(item), at)) iterator.remove()
         }
     }
 
@@ -111,11 +113,11 @@ internal class FeedFilter(options: OptionValues, private val now: () -> Long) {
         return titleContains.any { title.contains(it) } || titleMissing.any { !title.contains(it) }
     }
 
-    private fun tooOldOrTooNew(createdAtSeconds: Long): Boolean {
+    private fun tooOldOrTooNew(createdAtSeconds: Long, at: Long): Boolean {
         if (createdAtSeconds == 0L) return false
         val created = createdAtSeconds * 1000
         val day = 24L * 60 * 60 * 1000
-        return (olderThanDays > 0 && created < now() - olderThanDays * day) || (newerThanDays > 0 && created > now() - newerThanDays * day)
+        return (olderThanDays > 0 && created < at - olderThanDays * day) || (newerThanDays > 0 && created > at - newerThanDays * day)
     }
 
     companion object {
@@ -220,7 +222,7 @@ internal class FilterFeedVideos(
         val reader = VideoReader(if (filter.needsKind) kindReader() else { _ -> null })
         for (receiver in receivers) {
             receiver.isAccessible = true
-            scope.hooks.install(receiver, HookSpec(id = "FilterVideos:${receiver.name}", before = { call ->
+            scope.hooks.install(receiver, HookSpec(id = "FilterVideos:${receiver.name}", requiredCapabilities = setOf(HookCapability.ARGUMENT_REWRITE), before = { call ->
                 val items = call.argument(0) as? List<*>
                 // A single video is never filtered: the feed would be left with nothing to show.
                 if (items != null && items.size != 1) {

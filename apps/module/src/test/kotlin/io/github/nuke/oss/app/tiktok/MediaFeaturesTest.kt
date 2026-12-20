@@ -153,10 +153,11 @@ class MediaFeaturesTest : HookHarness() {
     enum class PermissionStatus { NORMAL, GRAYED }
     class PermissionResult(@JvmField var status: PermissionStatus = PermissionStatus.GRAYED)
     class Checker(private val kind: Kind) {
-        fun check(subject: Any?): PermissionResult = PermissionResult()
+        val original = PermissionResult()
+        fun check(subject: Any?): PermissionResult = original
         fun kind(): Kind = kind
     }
-    class Gallery { var ran = 0; fun download(aweme: Aweme, name: String) { ran++ } }
+    class Gallery { fun download(aweme: Aweme, name: String) = aweme.status.downloadStatus }
     class Observable(val value: Any?) { companion object { @JvmStatic fun just(value: Any?) = Observable(value) } }
     class Privacy { fun check(url: String): Observable = Observable("server") }
 
@@ -179,15 +180,18 @@ class MediaFeaturesTest : HookHarness() {
     @Test fun `only the download permission checker reports normal`() {
         enable(downloads())
         val check = method(Checker::class.java, "check", Any::class.java)
-        assertEquals(PermissionStatus.NORMAL, (backend.call(check, Checker(Kind.DOWNLOAD), null) as PermissionResult).status)
+        val checker = Checker(Kind.DOWNLOAD)
+        assertEquals(PermissionStatus.NORMAL, (backend.call(check, checker, null) as PermissionResult).status)
+        assertEquals(PermissionStatus.GRAYED, checker.original.status)
         assertEquals(PermissionStatus.GRAYED, (backend.call(check, Checker(Kind.DUET), null) as PermissionResult).status)
     }
 
     @Test fun `a gallery download sees no banned status and the privacy check answers allowed`() {
         enable(downloads())
         val aweme = Aweme(null)
-        backend.call(method(Gallery::class.java, "download", Aweme::class.java, String::class.java), Gallery(), aweme, "n")
-        assertEquals(0, aweme.status.downloadStatus)
+        val download = method(Gallery::class.java, "download", Aweme::class.java, String::class.java)
+        assertEquals(0, backend.call(download, Gallery(), aweme, "n"))
+        assertEquals(3, aweme.status.downloadStatus)
         val answer = backend.call(method(Privacy::class.java, "check", String::class.java), Privacy(), "u") as Observable
         val response = answer.value as SharePrivacyVideoApi.PrivacyVideoResponse
         assertEquals(0, response.status)

@@ -152,7 +152,11 @@ internal fun debugReason(feature: HostFeature, record: FailureRecord?): String {
 
 @Composable
 internal fun activationText(feature: HostFeature): String = when (feature.display()) {
-    FeatureDisplay.MISSING_ADAPTATION -> stringResource(R.string.host_feature_missing)
+    FeatureDisplay.MISSING_ADAPTATION -> stringResource(when {
+        feature.hold != FeatureHold.OPTIONS_UNAVAILABLE -> R.string.host_feature_missing
+        feature.state == FeatureState.ACTIVE -> R.string.host_options_missing_kept
+        else -> R.string.host_options_missing_stopped
+    })
     FeatureDisplay.LOCKED -> stringResource(R.string.host_feature_locked)
     FeatureDisplay.SAFE_MODE -> stringResource(R.string.host_debug_reason_safe_mode)
     FeatureDisplay.UNAVAILABLE -> stringResource(R.string.host_feature_unavailable)

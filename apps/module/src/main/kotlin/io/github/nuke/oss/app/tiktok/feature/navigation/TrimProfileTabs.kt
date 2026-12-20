@@ -23,8 +23,9 @@ internal class TrimProfileTabs(
     options: OptionValues,
 ) : RuntimeFeature, UsesDexQueries {
     override val id = ID
-    override val dexQueries = listOf(OptionQueries.PROFILE_TABS)
     private val hidden = options.multi(HIDDEN)
+
+    override val dexQueries = if (hidden.isNotEmpty()) listOf(OptionQueries.PROFILE_TABS) else emptyList()
 
     override fun install(scope: FeatureScope) {
         if (hidden.isEmpty()) return

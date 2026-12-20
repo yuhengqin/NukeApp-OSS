@@ -21,6 +21,8 @@
     <string name="host_settings_invalid_description">This screen lost its link to the host, for example after the host was restarted. Open it again from the NukeApp-OSS entry in the host\'s settings.</string>
     <string name="host_feature_options_pending">Running with previous options until Douyin restarts</string>
     <string name="host_feature_preset">Saved for when you turn this on</string>
+    <string name="host_options_missing_kept">New settings need adaptation. Previous settings remain in use. Revert the changes or run adaptation on the debug page.</string>
+    <string name="host_options_missing_stopped">Saved but unavailable. Change the options or run adaptation on the debug page.</string>
     <string name="host_feature_missing">Missing targets. Run adaptation again on the debug page.</string>
     <string name="host_feature_locked">Locked after an error. Check the debug page to review and unlock.</string>
     <string name="host_feature_applying">Applying changes</string>
@@ -38,6 +40,7 @@
     <string name="host_options_blocked">Not saved. This feature is unavailable. Check the debug page for details.</string>
     <string name="host_options_failed">Could not save. Previous settings are unchanged. Check free space and try again.</string>
     <string name="host_options_incomplete">Could not restore all settings after a failed save. Reopen settings to review them before restarting.</string>
+    <string name="host_options_live_hint">After saving, check the feature row to see when changes take effect.</string>
     <string name="host_options_save_hint">Restart Douyin after saving to use the new options.</string>
     <string name="host_option_selected_count">%1$d selected</string>
     <string name="host_option_entry_count">%1$d entries</string>
@@ -671,17 +674,17 @@
     <string name="host_feature_trim_comment_panel">Trim comment long-press menu</string>
     <string name="host_feature_trim_comment_panel_description">Remove entries from the menu that opens when a comment is long-pressed.</string>
     <string name="host_option_trim_comment_panel_hidden">Hidden entries</string>
-    <string name="host_option_trim_comment_panel_hidden_description">One tag per line. Tags are written to the module log the first time they appear.</string>
+    <string name="host_option_trim_comment_panel_hidden_description">One tag per line. With a rule set, the module logs each tag the first time it appears.</string>
     <string name="host_feature_hide_comment_search">Hide comment related search</string>
     <string name="host_feature_hide_comment_search_description">Remove the related-search strip from the comment panel.</string>
     <string name="host_feature_hide_comment_tabs">Hide comment panel tabs</string>
     <string name="host_feature_hide_comment_tabs_description">Hide tabs of the comment panel by page type.</string>
     <string name="host_option_hide_comment_tabs_types">Page types</string>
-    <string name="host_option_hide_comment_tabs_types_description">One number per line. Numbers are written to the module log the first time each page is asked about.</string>
+    <string name="host_option_hide_comment_tabs_types_description">One number per line. With a rule set, the module logs each page type the first time it appears.</string>
     <string name="host_feature_danmaku_more_info">Danmaku details</string>
     <string name="host_feature_danmaku_more_info_description">Add \"More\" to a danmaku\'s menu to see its details and copy the sender\'s ID.</string>
     <string name="host_feature_colorful_danmaku">Colorful danmaku</string>
-    <string name="host_feature_colorful_danmaku_description">Draws danmaku in random light colors, white one time in four. Restart Douyin to apply.</string>
+    <string name="host_feature_colorful_danmaku_description">New danmaku styles use random light colors. About one in four stays white.</string>
     <string name="host_danmaku_more">More</string>
     <string name="host_danmaku_title">Danmaku</string>
     <string name="host_danmaku_info">%1$s</string>

@@ -15,6 +15,7 @@ internal class ActivationPolicy(
     fun resolve(switchChanged: Boolean, keys: Set<String>): ActivationTiming {
         val timings = keys.mapTo(mutableSetOf()) { options[it] ?: timing }
         if (switchChanged || timings.isEmpty()) timings += timing
+        if (timings == setOf(ActivationTiming.NEXT_EVENT, ActivationTiming.REBIND)) return ActivationTiming.REBIND
         return timings.singleOrNull() ?: ActivationTiming.RESTART
     }
 }
@@ -31,7 +32,7 @@ internal class FeatureChange(
     val isCurrent: () -> Boolean,
 )
 
-internal enum class ActivationResult { APPLIED, RESTART, FAILED }
+internal enum class ActivationResult { APPLIED, RESTART, MISSING_TARGET, FAILED }
 
 // One coordinator per host generation. The caller serializes edits to the same switch group.
 // An applier must not wait for a worker or the UI thread. It must use isCurrent at the point
@@ -112,6 +113,7 @@ internal class FeatureActivationCoordinator(
                     Revision(revision.number, timing)
                 }
                 ActivationResult.RESTART -> Revision(revision.number, ActivationTiming.RESTART)
+                ActivationResult.MISSING_TARGET -> Revision(revision.number, timing, FeatureHold.OPTIONS_UNAVAILABLE)
                 ActivationResult.FAILED -> Revision(revision.number, timing, FeatureHold.APPLY_FAILED)
             }
         }

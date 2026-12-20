@@ -6,7 +6,10 @@ import io.github.nuke.oss.app.shared.dex.DexResolver
 import io.github.nuke.oss.app.shared.dex.UsesDexQueries
 import io.github.nuke.oss.app.shared.dex.fields
 import io.github.nuke.oss.app.shared.dex.methods
+import io.github.nuke.oss.app.shared.reflect.FieldOverride
 import io.github.nuke.oss.app.shared.reflect.NamedField
+import io.github.nuke.oss.app.shared.reflect.copyHostModel
+import io.github.nuke.oss.app.shared.reflect.temporaryField
 import io.github.nuke.oss.app.shared.registry.HookEntry
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeatureServices
@@ -44,16 +47,19 @@ internal class AllowFeedDownloads(private val resolver: DexResolver, private val
         val responseType = PRIVACY_RESPONSE.toClass(hostClassLoader)
         val just = privacy.returnType.resolve().firstMethod { name = "just"; parameters(Any::class); superclass() }.self
         val newResponse = responseType.resolve().firstConstructor { emptyParameters() }
-        scope.hooks.install(permission, HookSpec(id = "DownloadPermission", after = { call ->
+        scope.hooks.install(permission, HookSpec(id = "DownloadPermission", requiredCapabilities = setOf(HookCapability.OUTCOME_REWRITE), after = { call ->
             val checker = call.receiver
             val answer = (call.outcome as? CallOutcome.Returned)?.value
-            if (checker != null && answer != null && (kind.invoke(checker) as? Enum<*>)?.name == "DOWNLOAD") statusField.set(answer, normal)
+            if (checker != null && answer != null && (kind.invoke(checker) as? Enum<*>)?.name == "DOWNLOAD") {
+                call.returnValue(copyHostModel(answer).also { statusField.set(it, normal) })
+            }
         }))
-        scope.hooks.install(gallery, HookSpec(id = "GalleryStatus", before = { call ->
-            val aweme = call.argument(0) ?: return@HookSpec
-            val state = status.of(aweme)?.get(aweme) ?: return@HookSpec
-            downloadStatus.setInt(state, 0)
-        }))
+        scope.hooks.install(gallery, temporaryField("GalleryStatus") { call ->
+            val aweme = call.argument(0) ?: return@temporaryField null
+            val field = status.of(aweme) ?: return@temporaryField null
+            val state = field.get(aweme) ?: return@temporaryField null
+            FieldOverride(aweme, field, copyHostModel(state).also { downloadStatus.setInt(it, 0) })
+        })
         scope.hooks.install(privacy, HookSpec(id = "PrivacyCheck", requiredCapabilities = setOf(HookCapability.EARLY_RETURN), before = { call ->
             val response = newResponse.create()
             privacyStatus.set(response, 0)

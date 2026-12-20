@@ -4,18 +4,18 @@ import android.view.View
 import com.highcapable.kavaref.KavaRef.Companion.resolve
 import io.github.nuke.oss.R
 import io.github.nuke.oss.app.shared.activity.HostPrompts
-import io.github.nuke.oss.app.shared.dex.UsesDexQueries
-import io.github.nuke.oss.app.shared.dex.DexResolver
 import io.github.nuke.oss.app.shared.dex.DexQuery
+import io.github.nuke.oss.app.shared.dex.DexResolver
+import io.github.nuke.oss.app.shared.dex.UsesDexQueries
 import io.github.nuke.oss.app.shared.dex.methods
 import io.github.nuke.oss.app.shared.reflect.NamedField
 import io.github.nuke.oss.app.shared.reflect.declaredMethodsNamed
 import io.github.nuke.oss.app.shared.registry.HookEntry
 import io.github.nuke.oss.app.shared.settings.MultiOption
 import io.github.nuke.oss.app.shared.settings.OptionValues
-import io.github.nuke.oss.app.tiktok.query.ConfirmQueries
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeatureServices
+import io.github.nuke.oss.app.tiktok.query.ConfirmQueries
 import io.github.nuke.oss.core.Logger
 import io.github.nuke.oss.hook.api.BeforeCall
 import io.github.nuke.oss.hook.api.HookCapability
@@ -24,6 +24,7 @@ import io.github.nuke.oss.runtime.FeatureScope
 import io.github.nuke.oss.runtime.RuntimeFeature
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
+import java.util.concurrent.atomic.AtomicBoolean
 
 // Asks before a tap does its work. The chosen taps are held back and a dialog asks; confirming runs the same call again
 // with the same receiver and arguments, and only that call passes the hook. Only the receiver and arguments are kept
@@ -83,6 +84,9 @@ internal class ConfirmBeforeActions(
     override fun install(scope: FeatureScope) {
         val picked = events.filter { it.id in chosen }
         if (picked.isEmpty()) return
+        val active = AtomicBoolean(true)
+        prompts.install(scope)
+        scope.own(AutoCloseable { active.set(false) })
         prompts.install(scope)
         val found = resolver.methods(hostClassLoader, *picked.map { it.query }.toTypedArray())
         picked.zip(found).forEach { (event, anchor) ->
@@ -94,7 +98,7 @@ internal class ConfirmBeforeActions(
                 scope.hooks.install(method, HookSpec(
                     id = event.id.split('-').joinToString("", postfix = "$index") { it.replaceFirstChar(Char::uppercaseChar) },
                     requiredCapabilities = setOf(HookCapability.EARLY_RETURN),
-                    before = { call -> intercept(call, method, event, answer) },
+                    before = { call -> intercept(call, method, event, answer, active) },
                 ))
             }
         }
@@ -142,12 +146,15 @@ internal class ConfirmBeforeActions(
 
     private fun BeforeCall.argumentOrNull(index: Int): Any? = if (index < argumentCount) argument(index) else null
 
-    private fun intercept(call: BeforeCall, method: Method, event: Event, answer: Any?) {
+    private fun intercept(call: BeforeCall, method: Method, event: Event, answer: Any?, active: AtomicBoolean) {
         if (replaying.get() === method || !event.applies(call)) return
         val receiver = call.receiver
         val arguments = Array(call.argumentCount) { call.argument(it) }
         call.returnEarly(answer)
-        val proceed = { replay(method, receiver, arguments, event.id) }
+        val used = AtomicBoolean()
+        val proceed = {
+            if (active.get() && used.compareAndSet(false, true)) replay(method, receiver, arguments, event.id)
+        }
         prompts.confirm(R.string.host_confirm_title, event.message, emptyArray(), event.confirm, proceed, proceed)
     }
 

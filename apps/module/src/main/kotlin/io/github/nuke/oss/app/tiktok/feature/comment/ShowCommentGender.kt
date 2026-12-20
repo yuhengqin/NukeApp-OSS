@@ -3,14 +3,15 @@ package io.github.nuke.oss.app.tiktok.feature.comment
 import io.github.nuke.oss.app.shared.dex.DexResolver
 import io.github.nuke.oss.app.shared.dex.UsesDexQueries
 import io.github.nuke.oss.app.shared.dex.methodLists
+import io.github.nuke.oss.app.shared.reflect.FieldOverride
 import io.github.nuke.oss.app.shared.reflect.NamedField
 import io.github.nuke.oss.app.shared.reflect.NamedFieldAlias
+import io.github.nuke.oss.app.shared.reflect.temporaryField
 import io.github.nuke.oss.app.shared.registry.HookEntry
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeatureServices
 import io.github.nuke.oss.app.tiktok.query.CommentQueries
 import io.github.nuke.oss.core.Logger
-import io.github.nuke.oss.hook.api.HookSpec
 import io.github.nuke.oss.runtime.FeatureScope
 import io.github.nuke.oss.runtime.RuntimeFeature
 import java.util.concurrent.atomic.AtomicBoolean
@@ -46,11 +47,11 @@ internal class ShowCommentGender(
         logger.log("feature=$id installed steps=${hooks.size}")
         hooks.forEachIndexed { index, (method, argument) ->
             method.isAccessible = true
-            scope.hooks.install(method, HookSpec(id = "CommentGender$index", before = { call -> call.argument(argument)?.let(::mark) }))
+            scope.hooks.install(method, temporaryField("CommentGender$index") { call -> call.argument(argument)?.let(::mark) })
         }
     }
 
-    private fun mark(comment: Any) {
+    private fun mark(comment: Any): FieldOverride? {
         if (fired.compareAndSet(false, true)) logger.log("feature=$id step_fired")
         val field = label.of(comment)?.takeIf { it.type == String::class.java }
         if (field == null) return skip("no_label_field")
@@ -64,15 +65,16 @@ internal class ShowCommentGender(
             else -> return skip("gender_unknown commentUser=${genders[0]} user=${genders[1]}")
         }
         val current = field.get(comment) as? String ?: return skip("label_null")
-        if (current.endsWith(suffix)) return
-        field.set(comment, current + suffix)
+        if (current.endsWith(suffix)) return null
         if (marked.compareAndSet(false, true)) logger.log("feature=$id marked")
+        return FieldOverride(comment, field, current + suffix)
     }
 
     private fun genderOf(author: Any): Int? = gender.of(author)?.takeIf { it.type == Int::class.javaPrimitiveType }?.getInt(author)
 
-    private fun skip(reason: String) {
+    private fun skip(reason: String): FieldOverride? {
         if (unmarked.compareAndSet(false, true)) logger.log("feature=$id skipped $reason")
+        return null
     }
 
     companion object : TikTokFeature {

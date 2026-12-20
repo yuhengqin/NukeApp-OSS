@@ -26,7 +26,7 @@ class ScreenFeaturesTest : HookHarness() {
     class RoomModel(@JvmField var user_count: Long, @JvmField var room_view_stats: Any?)
     class AudienceWidget {
         val counts = ArrayList<List<Any?>>()
-        fun bind(model: RoomModel?) {}
+        fun bind(model: RoomModel?) = model?.room_view_stats
         fun onCount(count: Long, middle: String?, long: String?, hidden: Boolean) { counts += listOf(count, middle, long, hidden) }
     }
 
@@ -59,8 +59,11 @@ class ScreenFeaturesTest : HookHarness() {
     @Test fun `live room texts are rewritten from the exact viewer count`() {
         enable(counts(counts = false, live = true, shorten))
         val widget = AudienceWidget()
-        val stats = RoomStats()
-        backend.call(method(AudienceWidget::class.java, "bind", RoomModel::class.java), widget, RoomModel(12345L, stats))
+        val original = RoomStats()
+        val room = RoomModel(12345L, original)
+        val stats = backend.call(method(AudienceWidget::class.java, "bind", RoomModel::class.java), widget, room) as RoomStats
+        assertSame(original, room.room_view_stats)
+        assertEquals("1.2万", original.display_middle)
         assertEquals("12345在线观众", stats.display_long)
         assertEquals("12345", stats.display_middle)
         assertEquals("12345", stats.display_short)

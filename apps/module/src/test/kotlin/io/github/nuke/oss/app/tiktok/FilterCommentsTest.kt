@@ -11,9 +11,9 @@ import org.junit.Test
 class FilterCommentsTest : HookHarness() {
     class Comment(@JvmField val text: String)
     class Page(@JvmField val items: MutableList<Any?>)
-    class Old { fun handle(page: Page?, flag: Boolean) {} }
-    class New { fun handle(source: Any?, page: Page?) {}; fun handle(other: String?) {} }
-    class Reply { fun handle(page: Any?) {} }
+    class Old { fun handle(page: Page?, flag: Boolean) = page }
+    class New { fun handle(source: Any?, page: Page?) = page; fun handle(other: String?) {} }
+    class Reply { fun handle(page: Any?) = page }
     class Bare { fun handle(text: String?) {} }
 
     private fun page(vararg texts: String) = Page(texts.map { Comment(it) }.toMutableList<Any?>())
@@ -31,14 +31,14 @@ class FilterCommentsTest : HookHarness() {
     @Test fun `comments with a blocked word are removed on every kind of step`() {
         enable(feature(old, newer, reply))
         val a = page("nice", "buy spam now", "ads", "ok")
-        backend.call(old, Old(), a, true)
-        assertEquals(listOf("nice", "ok"), texts(a))
+        assertEquals(listOf("nice", "ok"), texts(backend.call(old, Old(), a, true) as Page))
+        assertTrue(texts(a).any { "spam" in it || "ads" in it })
         val b = page("x ads", "fine")
-        backend.call(newer, New(), Any(), b)
-        assertEquals(listOf("fine"), texts(b))
+        assertEquals(listOf("fine"), texts(backend.call(newer, New(), Any(), b) as Page))
+        assertTrue(texts(b).any { "spam" in it || "ads" in it })
         val c = page("spam", "keep")
-        backend.call(reply, Reply(), c)
-        assertEquals(listOf("keep"), texts(c))
+        assertEquals(listOf("keep"), texts(backend.call(reply, Reply(), c) as Page))
+        assertTrue(texts(c).any { "spam" in it || "ads" in it })
     }
 
     @Test fun `an untyped step leaves arguments that are not pages alone`() {
@@ -49,6 +49,20 @@ class FilterCommentsTest : HookHarness() {
 
     @Test fun `a step that takes no page fails the install`() {
         failsToInstall(feature(method(Bare::class.java, "handle", String::class.java)), "None of the")
+    }
+
+    @Test fun `a reused page follows the next complete word list and clearing restores all rows`() {
+        val source = page("first", "second", "both")
+        fun delivered() = texts(backend.call(old, Old(), source, true) as Page)
+        enable(feature(old, words = ""))
+        assertEquals(texts(source), delivered())
+        assertTrue(manager.replace(feature(old, words = "first")))
+        assertEquals(listOf("second", "both"), delivered())
+        assertTrue(manager.replace(feature(old, words = "second")))
+        assertEquals(listOf("first", "both"), delivered())
+        assertTrue(manager.replace(feature(old, words = "")))
+        assertEquals(listOf("first", "second", "both"), delivered())
+        assertTrue(failures.isEmpty())
     }
 
     @Test fun `without words nothing is hooked`() {

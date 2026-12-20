@@ -8,7 +8,11 @@ import org.junit.Test
 
 // Contract tests for trimming the comment long-press menu, with stand-ins for the provider, its groups and entries.
 class TrimCommentPanelTest : HookHarness() {
-    class SparseArray(private val lists: List<MutableList<Any?>>) {
+    class SparseArray(rows: List<MutableList<Any?>>) {
+        private val lists = rows.toMutableList()
+        fun clone() = SparseArray(lists)
+        @Suppress("UNCHECKED_CAST")
+        fun setValueAt(index: Int, value: Any?) { lists[index] = value as MutableList<Any?> }
         fun size() = lists.size
         fun valueAt(index: Int) = lists[index]
     }
@@ -38,13 +42,16 @@ class TrimCommentPanelTest : HookHarness() {
         val first = mutableListOf<Any?>(Entry("copy"), Entry("reply"))
         val second = mutableListOf<Any?>(Entry("report"), Entry("save"))
         val provider = Provider().apply { groups = listOf(Group(SparseArray(listOf(first))), Group(SparseArray(listOf(second)))) }
-        backend.call(build, provider, true)
-        assertEquals(listOf("reply"), names(first))
-        assertEquals(listOf("save"), names(second))
+        val menu = (backend.call(build, provider, true) as List<*>).filterIsInstance<Group>()
+        assertEquals(listOf("reply"), names(menu.first().rows.valueAt(0)))
+        assertEquals(listOf("save"), names(menu.last().rows.valueAt(0)))
+        assertEquals(listOf("copy", "reply"), names(first))
+        assertEquals(listOf("report", "save"), names(second))
         val third = mutableListOf<Any?>(Entry("copy"))
         provider.groups = listOf(Group(SparseArray(listOf(third))))
-        backend.call(buildAll, provider)
-        assertEquals(emptyList<String>(), names(third))
+        val trimmed = (backend.call(buildAll, provider) as List<*>).single() as Group
+        assertEquals(emptyList<String>(), names(trimmed.rows.valueAt(0)))
+        assertEquals(listOf("copy"), names(third))
     }
 
     @Test fun `every tag is logged once with whether it is hidden`() {

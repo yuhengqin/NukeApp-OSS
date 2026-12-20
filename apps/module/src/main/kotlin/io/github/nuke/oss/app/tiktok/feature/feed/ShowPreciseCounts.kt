@@ -5,7 +5,10 @@ import io.github.nuke.oss.app.shared.dex.DexResolver
 import io.github.nuke.oss.app.shared.dex.UsesDexQueries
 import io.github.nuke.oss.app.shared.dex.methodLists
 import io.github.nuke.oss.app.shared.dex.methods
+import io.github.nuke.oss.app.shared.reflect.FieldOverride
 import io.github.nuke.oss.app.shared.reflect.NamedField
+import io.github.nuke.oss.app.shared.reflect.copyHostModel
+import io.github.nuke.oss.app.shared.reflect.temporaryField
 import io.github.nuke.oss.app.shared.registry.HookEntry
 import io.github.nuke.oss.app.shared.settings.OptionValues
 import io.github.nuke.oss.app.shared.settings.ToggleOption
@@ -69,7 +72,7 @@ internal class ShowPreciseCounts(
             }
             room.isAccessible = true
             viewers.isAccessible = true
-            scope.hooks.install(room, HookSpec(id = "ExactRoomViewers", before = { call -> call.argument(0)?.let(::exactRoomStats) }))
+            scope.hooks.install(room, temporaryField("ExactRoomViewers") { call -> call.argument(0)?.let(::exactRoomStats) })
             scope.hooks.install(viewers, HookSpec(
                 id = "ExactViewerCount",
                 requiredCapabilities = setOf(HookCapability.ARGUMENT_REWRITE),
@@ -87,14 +90,16 @@ internal class ShowPreciseCounts(
     }
 
     // The room model carries the exact viewer count next to the stats object holding the texts the widget shows.
-    private fun exactRoomStats(model: Any) {
-        val countField = userCount.of(model)?.takeIf { it.type == LONG } ?: return
-        val holder = stats.of(model)?.get(model) ?: return
+    private fun exactRoomStats(model: Any): FieldOverride? {
+        val countField = userCount.of(model)?.takeIf { it.type == LONG } ?: return null
+        val field = stats.of(model) ?: return null
+        val holder = copyHostModel(field.get(model) ?: return null)
         val count = countField.getLong(model)
         val (long, middle, short) = displayTexts.map { it.of(holder)?.takeIf(Field::isText) }
         long?.set(holder, exactCountText(long.get(holder) as String?, count))
         middle?.set(holder, count.toString())
         short?.set(holder, count.toString())
+        return FieldOverride(model, field, holder)
     }
 
     companion object : TikTokFeature {

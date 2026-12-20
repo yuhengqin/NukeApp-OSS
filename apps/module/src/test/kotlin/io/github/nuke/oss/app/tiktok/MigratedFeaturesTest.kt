@@ -61,8 +61,8 @@ class MigratedFeaturesTest {
 
     class EmojiFeed {
         var fed = 0
-        fun feed(items: MutableList<String>) { fed++ }
-        fun feed(items: List<String>, big: Boolean) { fed++ }
+        fun feed(items: MutableList<String>) { fed += items.size }
+        fun feed(items: List<String>, big: Boolean) { fed += items.size }
         fun feed(count: Int) { fed++ }
     }
 
@@ -352,7 +352,7 @@ class MigratedFeaturesTest {
         assertEquals(1, notifier.sent)
     }
 
-    @Test fun `ad entries are removed from the episode list in place`() {
+    @Test fun `ad entries are removed only from the delivered episode list`() {
         val onLoaded = method(DramaLoader::class.java, "onLoaded", MutableList::class.java, Boolean::class.javaPrimitiveType!!)
         val feature = SkipShortDramaAds(resolver(FeedQueries.SHORT_DRAMA_FEED to listOf(onLoaded)), loader)
         enable(feature)
@@ -362,11 +362,10 @@ class MigratedFeaturesTest {
         val items = mutableListOf<Any?>(DramaItem(true), keep, null, DramaItem(true), plain)
         backend.call(onLoaded, loaderFake, items, true)
         assertEquals(listOf(keep, null, plain), loaderFake.received.single())
-        assertEquals(listOf(keep, null, plain), items)
+        assertEquals(5, items.size)
         disable(feature)
-        val untouched = mutableListOf<Any?>(DramaItem(true))
-        backend.call(onLoaded, loaderFake, untouched, true)
-        assertEquals(1, loaderFake.received.last().size)
+        backend.call(onLoaded, loaderFake, items, true)
+        assertEquals(items, loaderFake.received.last())
     }
 
     @Test fun `the splash ad screen opens the main screen`() {
@@ -390,7 +389,7 @@ class MigratedFeaturesTest {
         val fake = EmojiFeed()
         val items = mutableListOf("a", "b")
         backend.call(feed, fake, items)
-        assertTrue(items.isEmpty())
+        assertEquals(listOf("a", "b"), items)
         assertEquals(0, fake.fed)
         val sized = method(EmojiFeed::class.java, "feed", List::class.java, Boolean::class.javaPrimitiveType!!)
         backend.call(sized, fake, mutableListOf("c"), true)
@@ -415,11 +414,10 @@ class MigratedFeaturesTest {
         )
         enable(feature)
         val response = EmojiResponse()
-        backend.call(entries, response)
-        assertEquals(listOf(0, 0), response.items.filterIsInstance<EmojiEntry>().map { it.hide })
+        val visible = backend.call(entries, response) as List<*>
+        assertEquals(listOf(0, 0), visible.filterIsInstance<EmojiEntry>().map { it.hide })
         disable(feature)
-        response.items.filterIsInstance<EmojiEntry>().forEach { it.hide = 1 }
-        backend.call(entries, response)
+        assertSame(response.items, backend.call(entries, response))
         assertEquals(listOf(1, 1), response.items.filterIsInstance<EmojiEntry>().map { it.hide })
     }
 

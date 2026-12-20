@@ -57,6 +57,18 @@ class FeedEventFeaturesTest : HookHarness() {
         loader,
     )
 
+    @Test fun `editing the long video threshold keeps the first event and last post checks`() {
+        fun limit(minutes: Long) = values(LongVideoNotice.ID, LongVideoNotice.OPTIONS, "minutes" to minutes)
+        val feature = LongVideoNotice(events(), prompts, limit(10))
+        enable(feature)
+        val player = Player()
+        backend.call(change, player, Aweme("first", 300_000), "")
+        feature.update(limit(3))
+        backend.call(change, player, Aweme("first", 300_000), "")
+        backend.call(change, player, Aweme("second", 360_000), "")
+        assertEquals(listOf(R.string.host_notice_long_video to listOf<Any>("6:00")), prompts.toasts)
+    }
+
     @Test fun `a long video is announced once and the first video is not checked`() {
         val feature = LongVideoNotice(events(), prompts, values(LongVideoNotice.ID, LongVideoNotice.OPTIONS, "minutes" to 10L))
         enable(feature)

@@ -43,11 +43,17 @@ class SettingsActivationTest : HookHarness() {
             "OpenExternalLinks", "AlwaysShowProgress", "CleanShareLink",
             "BlockEmptyCommentInput", "BlockNotificationPrompts", "AllowCaptionCopy",
             "DownloadOriginalVideo", "CommentOriginalImage", "BypassListenFilter",
-            "HideTeenModeDialog",
+            "HideTeenModeDialog", "ForceHighVideoQuality", "BlockReadStatusUpload", "CustomPlaybackSpeed",
+            "OfflineCacheCount", "ShowPreciseCounts", "LongVideoNotice", "ConfirmBeforeActions", "CommentPreciseTime",
+            "CustomCommentStyle",
         )
         val rebind = setOf(
             "HideFeedAvatarFollow", "HideMessageTopFriends", "HideRelatedRecommendations",
             "AllowAnyForward", "HideCommentSearch", "AutoOriginalMedia",
+            "RemoveShortDramaAds", "HideChatQuickEmoji", "ShowHiddenEmoji", "DanmakuBlockWords", "FilterFeedVideos",
+            "TrimProfileTabs", "HideAvatarRings", "TrimLongPressPanel", "PortraitVideoSize", "TrimSharePanel",
+            "SetVideoQuality", "CustomChatBubble", "CustomStreakDays", "KeepProfileTab", "FilterComments",
+            "ShowCommentGender", "TrimCommentPanel", "HideCommentTabs", "ColorfulDanmaku", "AllowFeedDownloads",
         )
         assertEquals(emptySet<String>(), (nextEvent + rebind) - rows.map { it.id }.toSet())
         for (feature in rows) {
@@ -58,11 +64,25 @@ class SettingsActivationTest : HookHarness() {
                 "SkipMinorCheck", "SkipMiniAppRealName", "SkipMiniAppRewardAds", "SkipMiniAppInterstitialAds" -> ActivationTiming.NEW_PROCESS
                 else -> ActivationTiming.RESTART
             }
-            assertEquals(feature.id, expected, defaults.single { it.id == feature.id }.policy.timing)
-            if (!expected.needsRestart) assertTrue(feature.id, feature.options.isEmpty())
+            val policy = defaults.single { it.id == feature.id }.policy
+            assertEquals(feature.id, expected, policy.timing)
+            for (entry in feature.options) {
+                val timing = when ("${feature.id}/${entry.option.key}") {
+                    "HideAvatarRings/daily" -> ActivationTiming.NEXT_EVENT
+                    "ShowPreciseCounts/live" -> ActivationTiming.REBIND
+                    else -> expected
+                }
+                assertEquals(feature.id, timing, policy.resolve(false, setOf(entry.option.key)))
+            }
+            if (!expected.needsRestart && feature.options.isNotEmpty()) {
+                val all = feature.options.map { it.option.key }.toSet()
+                assertFalse(feature.id, policy.resolve(false, all).needsRestart)
+            }
             assertEquals(feature.id, if (expected.needsRestart) expected else ActivationTiming.IMMEDIATE, feature.timing)
             for (entry in feature.options) assertNotNull(optionLabel(feature.id, entry.option.key))
         }
+        val live = rows.filter { it.id in nextEvent || it.id in rebind }
+        println("Live coverage: ${live.size} features, ${live.sumOf { it.options.size }} keys")
         println("Settings coverage: ${rows.size} features, ${registry.features().size} configurable, ${rows.sumOf { it.options.size }} keys")
     }
 
@@ -96,6 +116,7 @@ class SettingsActivationTest : HookHarness() {
         reject("AutoPetFeed", "allow-paid" to true, "max-price" to 2)
         reject("AutoSparkClaim", "friends" to listOf("invalid"))
         reject("AutoStreak", "friends" to listOf("123"), "mode" to "hitokoto", "hitokoto-url" to "invalid")
+        reject("HideCommentTabs", "page-types" to listOf("3", "x"))
         reject("FilterComments", "words" to listOf("bad\u0000word"))
         controller.setOptions("CustomDpi", mapOf("dpi" to 170))
         assertEquals("170", store.read("CustomDpi", "dpi"))

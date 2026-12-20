@@ -30,12 +30,14 @@ internal class HideCommentTabs(
     private val pageName: String = PAGE,
 ) : RuntimeFeature, UsesDexQueries {
     override val id = ID
-    override val dexQueries = listOf(CommentQueries.PANEL_TABS)
     private val hidden = options.lines(PAGE_TYPES).mapNotNull { it.trim().toIntOrNull() }.toSet()
     private val pageType = NamedCall("getPageType")
     private val seen: MutableSet<Int> = ConcurrentHashMap.newKeySet()
 
+    override val dexQueries = if (hidden.isNotEmpty()) listOf(CommentQueries.PANEL_TABS) else emptyList()
+
     override fun install(scope: FeatureScope) {
+        if (hidden.isEmpty()) return
         val anchor = resolver.methods(hostClassLoader, CommentQueries.PANEL_TABS).single()
         val ask = anchor.declaringClass.resolve().optional(silent = true).method {
             returnType = Boolean::class

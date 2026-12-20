@@ -5,12 +5,14 @@ import com.highcapable.kavaref.extension.toClass
 import io.github.nuke.oss.app.shared.dex.DexResolver
 import io.github.nuke.oss.app.shared.dex.UsesDexQueries
 import io.github.nuke.oss.app.shared.dex.methods
+import io.github.nuke.oss.app.shared.reflect.copyHostModel
 import io.github.nuke.oss.app.shared.registry.HookEntry
 import io.github.nuke.oss.app.shared.settings.LinesOption
 import io.github.nuke.oss.app.shared.settings.OptionValues
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeatureServices
 import io.github.nuke.oss.app.tiktok.query.OptionQueries
+import io.github.nuke.oss.hook.api.HookCapability
 import io.github.nuke.oss.hook.api.HookSpec
 import io.github.nuke.oss.runtime.FeatureScope
 import io.github.nuke.oss.runtime.RuntimeFeature
@@ -25,8 +27,9 @@ internal class DanmakuBlockWords(
     private val configBeanName: String = CONFIG_BEAN,
 ) : RuntimeFeature, UsesDexQueries {
     override val id = ID
-    override val dexQueries = listOf(OptionQueries.DANMAKU_CONFIG)
     private val words = options.lines(WORDS)
+
+    override val dexQueries = if (words.isNotEmpty()) listOf(OptionQueries.DANMAKU_CONFIG) else emptyList()
 
     override fun install(scope: FeatureScope) {
         if (words.isEmpty()) return
@@ -42,13 +45,17 @@ internal class DanmakuBlockWords(
         check(list.type == String::class.java) { "${beanType.name}.$LIST_FIELD is ${list.type.name}, expected String" }
         receivers.forEachIndexed { index, method ->
             method.isAccessible = true
-            scope.hooks.install(method, HookSpec(id = "AddWords$index", before = { call ->
+            scope.hooks.install(method, HookSpec(id = "AddWords$index", requiredCapabilities = setOf(HookCapability.ARGUMENT_REWRITE), before = { call ->
                 val bean = call.argument(0)
                 if (bean != null) {
                     val current = list.get(bean) as String?
                     val existing = if (current.isNullOrEmpty()) emptyList() else StringArrayJson.decode(current)
                     // A list in a shape this does not know is left as the host wrote it.
-                    if (existing != null) list.set(bean, StringArrayJson.encode((existing + words).distinct()))
+                    if (existing != null) {
+                        val copy = copyHostModel(bean)
+                        list.set(copy, StringArrayJson.encode((existing + words).distinct()))
+                        call.setArgument(0, copy)
+                    }
                 }
             }))
         }

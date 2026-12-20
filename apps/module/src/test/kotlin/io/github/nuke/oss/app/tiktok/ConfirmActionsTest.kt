@@ -72,6 +72,20 @@ class ConfirmActionsTest : HookHarness() {
         assertEquals(2, prompts.confirms.size)
     }
 
+    @Test fun `a pending confirmation cannot replay twice or after the selection changes`() {
+        val host = Follower()
+        enable(confirm(ConfirmBeforeActions.FOLLOW, targets = arrayOf(ConfirmQueries.FOLLOW to listOf(follow))))
+        backend.call(follow, host, "one")
+        prompts.confirms.single().third()
+        prompts.unavailable.single()()
+        backend.call(follow, host, "two")
+        assertTrue(manager.replace(confirm(targets = emptyArray())))
+        prompts.confirms.last().third()
+        assertEquals(listOf<String?>("one"), host.followed)
+        backend.call(follow, host, "three")
+        assertEquals(listOf<String?>("one", "three"), host.followed)
+    }
+
     @Test fun `when no dialog can be shown the tap goes through`() {
         enable(confirm(ConfirmBeforeActions.FOLLOW, targets = arrayOf(ConfirmQueries.FOLLOW to listOf(follow))))
         val host = Follower()

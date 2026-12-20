@@ -9,6 +9,7 @@ import io.github.nuke.oss.app.shared.registry.HookEntry
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeatureServices
 import io.github.nuke.oss.app.tiktok.query.FeedQueries
+import io.github.nuke.oss.hook.api.HookCapability
 import io.github.nuke.oss.hook.api.HookSpec
 import io.github.nuke.oss.runtime.FeatureScope
 import io.github.nuke.oss.runtime.RuntimeFeature
@@ -34,16 +35,18 @@ internal class SkipShortDramaAds(
         check(listReceivers.isNotEmpty()) { "No (List, boolean) receiver in ${loader.declaringClass.name}" }
         listReceivers.forEachIndexed { index, method ->
             method.isAccessible = true
-            scope.hooks.install(method, HookSpec(id = "DropAds$index", before = { call -> dropAds(call.argument(0)) }))
-        }
-    }
-
-    @Suppress("UNCHECKED_CAST")
-    private fun dropAds(argument: Any?) {
-        val items = argument as? MutableList<Any?> ?: return
-        items.removeAll { item ->
-            val flag = item?.let(adFlag::of)?.takeIf { it.type == Boolean::class.javaPrimitiveType }
-            flag != null && flag.getBoolean(item)
+            scope.hooks.install(method, HookSpec(
+                id = "DropAds$index",
+                requiredCapabilities = setOf(HookCapability.ARGUMENT_REWRITE),
+                before = { call ->
+                    val items = call.argument(0) as? List<*> ?: return@HookSpec
+                    val kept = items.filterNotTo(ArrayList()) { item ->
+                        val flag = item?.let(adFlag::of)?.takeIf { it.type == Boolean::class.javaPrimitiveType }
+                        flag != null && flag.getBoolean(item)
+                    }
+                    if (kept.size != items.size) call.setArgument(0, kept)
+                },
+            ))
         }
     }
 

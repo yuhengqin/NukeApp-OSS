@@ -56,7 +56,9 @@ internal fun optionsHint(feature: HostFeature): String = when (feature.display()
         val names = feature.options.filter { it.pending }.map { optionTitle(feature.id, it.option) }
         stringResource(R.string.host_options_pending_hint, names.joinToString(", "))
     }
-    FeatureDisplay.ACTIVE -> stringResource(R.string.host_options_save_hint)
+    FeatureDisplay.ACTIVE -> stringResource(
+        if (feature.timing.needsRestart) R.string.host_options_save_hint else R.string.host_options_live_hint,
+    )
     else -> activationText(feature)
 }
 

@@ -8,12 +8,13 @@ import io.github.nuke.oss.app.shared.settings.TextOption
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeatureServices
 import io.github.nuke.oss.hook.api.CallOutcome
+import io.github.nuke.oss.hook.api.HookCapability
 import io.github.nuke.oss.hook.api.HookSpec
 import io.github.nuke.oss.runtime.FeatureScope
 import io.github.nuke.oss.runtime.RuntimeFeature
 
 // Dresses your own chat messages in the bubble with the given ID. The message model's extension map carries the
-// bubble under "a:chat_bubble" when the host has one to send; the entry is rewritten in place for messages you sent.
+// bubble under "a:chat_bubble" when the host has one to send; the returned copy overrides that entry for messages you sent.
 // Nothing is added to messages that carry no bubble, so a chat without bubbles stays as it is.
 @HookEntry
 internal class CustomChatBubble(
@@ -26,22 +27,22 @@ internal class CustomChatBubble(
 
     override fun install(scope: FeatureScope) {
         if (bubbleId.isEmpty()) return
-        check(BUBBLE_PATTERN.matches(bubbleId)) { "The bubble ID must be digits only: $bubbleId" }
+        check(BUBBLE_PATTERN.matches(bubbleId)) { "The bubble ID must be digits only" }
         val message = messageName.toClass(hostClassLoader)
         val getExt = message.declaredMethodNamed("getExt")
         val isSelf = message.declaredMethodNamed("isSelf")
-        check(Map::class.java.isAssignableFrom(getExt.returnType)) { "$messageName.getExt returns ${getExt.returnType.name}" }
+        check(Map::class.java.isAssignableFrom(getExt.returnType) && getExt.returnType.isAssignableFrom(LinkedHashMap::class.java)) { "$messageName.getExt returns ${getExt.returnType.name}" }
         check(isSelf.returnType == Boolean::class.javaPrimitiveType && isSelf.parameterCount == 0) { "$messageName.isSelf is not a boolean check" }
         val entry = """{"bubble_id":"$bubbleId","bubble_source":"0"}"""
         scope.hooks.install(getExt, HookSpec(
             id = "WriteBubble",
+            requiredCapabilities = setOf(HookCapability.OUTCOME_REWRITE),
             after = { call ->
                 val outcome = call.outcome
-                val map = (outcome as? CallOutcome.Returned)?.value as? MutableMap<*, *>
+                val map = (outcome as? CallOutcome.Returned)?.value as? Map<*, *>
                 val sender = call.receiver
                 if (map != null && sender != null && map.containsKey(BUBBLE_KEY) && isSelf.invoke(sender) == true) {
-                    @Suppress("UNCHECKED_CAST")
-                    try { (map as MutableMap<String, String>)[BUBBLE_KEY] = entry } catch (_: UnsupportedOperationException) { }
+                    call.returnValue(LinkedHashMap<Any?, Any?>(map).apply { put(BUBBLE_KEY, entry) })
                 }
             },
         ))

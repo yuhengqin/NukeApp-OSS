@@ -1,18 +1,20 @@
 package io.github.nuke.oss.app.tiktok.feature.chat
 
+import com.highcapable.kavaref.KavaRef.Companion.resolve
 import com.highcapable.kavaref.extension.toClass
 import io.github.nuke.oss.app.shared.dex.DexResolver
 import io.github.nuke.oss.app.shared.dex.UsesDexQueries
 import io.github.nuke.oss.app.shared.dex.methodLists
-import io.github.nuke.oss.app.shared.reflect.NamedCall
 import io.github.nuke.oss.app.shared.registry.HookEntry
 import io.github.nuke.oss.app.shared.settings.ChoiceOption
 import io.github.nuke.oss.app.shared.settings.ConversationsOption
 import io.github.nuke.oss.app.shared.settings.OptionValues
+import io.github.nuke.oss.app.tiktok.feature.LiveRule
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeatureServices
 import io.github.nuke.oss.app.tiktok.query.ChatQueries
 import io.github.nuke.oss.app.tiktok.sdk.chat.ChatMessageFinder
+import io.github.nuke.oss.hook.api.BeforeCall
 import io.github.nuke.oss.hook.api.HookCapability
 import io.github.nuke.oss.hook.api.HookSpec
 import io.github.nuke.oss.runtime.FeatureScope
@@ -44,12 +46,32 @@ internal class BlockReadStatusUpload(
     private val hostClassLoader: ClassLoader,
     options: OptionValues,
     private val conversationName: String = CONVERSATION,
-) : RuntimeFeature, UsesDexQueries {
+) : RuntimeFeature, UsesDexQueries, LiveRule {
     override val id = ID
     override val dexQueries = listOf(ChatQueries.MARK_READ_BY_INDEX, ChatQueries.MARK_READ_REQUEST)
-    private val mode = ReadReceiptMode.of(options.choice(MODE))
-    private val chats = options.conversations(CHATS).toSet()
-    private val conversationId = NamedCall("getConversationId")
+    private val initial = options
+    @Volatile private var policy: Policy? = null
+
+    private fun interface Policy { fun blocks(call: BeforeCall): Boolean }
+
+    override fun update(options: OptionValues) {
+        val mode = ReadReceiptMode.of(options.choice(MODE))
+        if (mode == ReadReceiptMode.ALL) {
+            policy = Policy { true }
+            return
+        }
+        val type = conversationName.toClass(hostClassLoader)
+        val getter = type.resolve().firstMethod { name = "getConversationId"; emptyParameters(); superclass() }.self
+        check(getter.returnType == String::class.java) { "Conversation ID is not a string" }
+        getter.isAccessible = true
+        val finder = ChatMessageFinder(type)
+        val chats = options.conversations(CHATS).toSet()
+        policy = Policy { call ->
+            val conversation = (0 until call.argumentCount).firstNotNullOfOrNull { finder.find(call.argument(it)) }
+            val id = conversation?.let { getter.invoke(it) as? String }
+            mode.blocks(id != null && id in chats)
+        }
+    }
 
     override fun install(scope: FeatureScope) {
         val methods = resolver.methodLists(hostClassLoader, *dexQueries.toTypedArray()).flatten()
@@ -57,24 +79,17 @@ internal class BlockReadStatusUpload(
         for (method in methods) {
             check(method.returnType == Void.TYPE) { "${method.declaringClass.name}.${method.name} returns ${method.returnType.name}, expected void" }
         }
-        val finder = if (mode == ReadReceiptMode.ALL) null else ChatMessageFinder(conversationName.toClass(hostClassLoader))
+        if (policy == null) update(initial)
         methods.forEachIndexed { index, method ->
             method.isAccessible = true
             scope.hooks.install(method, HookSpec(
                 id = "Answer$index",
                 requiredCapabilities = setOf(HookCapability.EARLY_RETURN),
                 before = { call ->
-                    if (blocks(finder, (0 until method.parameterCount).map { call.argument(it) })) call.returnEarly(null)
+                    if (checkNotNull(policy).blocks(call)) call.returnEarly(null)
                 },
             ))
         }
-    }
-
-    private fun blocks(finder: ChatMessageFinder?, arguments: List<Any?>): Boolean {
-        if (finder == null) return true
-        val conversation = arguments.firstNotNullOfOrNull { finder.find(it) }
-        val id = conversation?.let { conversationId.of(it)?.invoke(it) as? String }
-        return mode.blocks(id != null && id in chats)
     }
 
     companion object : TikTokFeature {

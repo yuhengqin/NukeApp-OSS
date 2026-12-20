@@ -24,7 +24,12 @@ class DefaultHookService(
 
     val diagnosticSinkFailures: Int get() = sinkFailures.get()
 
-    override fun install(owner: HookOwner, target: Executable, spec: HookSpec): HookHandle = synchronized(lock) {
+    private val order = compareByDescending<Subscription> { it.spec.priority }
+        .thenBy { it.key.owner.featureId }
+        .thenBy { it.key.owner.generationId }
+        .thenBy { it.key.id }
+
+    private fun prepare(target: Executable, spec: HookSpec): TargetEntry {
         check(!closed && acceptingCallbacks) { "Hook service is not accepting subscriptions" }
         require(!Modifier.isAbstract(target.modifiers)) { "Abstract targets have no implementation" }
         if (target is Constructor<*>) {
@@ -34,29 +39,72 @@ class DefaultHookService(
             requireAvailable(target, HookCapability.METHOD_BEFORE_AFTER)
         }
         spec.requiredCapabilities.forEach { requireAvailable(target, it) }
-        val key = SubscriptionKey(owner, spec.id)
-        val entry = targets[target] ?: TargetEntry(target).also {
+        return targets[target] ?: TargetEntry(target).also {
             // Do not publish a successful registration if backend installation fails.
             it.binding = backend.attach(target, it)
             targets[target] = it
         }
-        require(entry.subscriptions.none { it.key == key }) { "Duplicate Hook subscription: $key" }
-        entry.subscriptions = (entry.subscriptions + Subscription(key, spec)).sortedWith(
-            compareByDescending<Subscription> { it.spec.priority }
-                .thenBy { it.key.owner.featureId }
-                .thenBy { it.key.owner.generationId }
-                .thenBy { it.key.id },
-        )
-        object : HookHandle {
-            override val id = spec.id
-            override val owner = owner
-            private val released = AtomicBoolean()
-            override fun close() {
-                if (!released.compareAndSet(false, true)) return
-                synchronized(lock) {
-                    entry.subscriptions = entry.subscriptions.filterNot { it.key == key }
+    }
+
+    override fun install(owner: HookOwner, target: Executable, spec: HookSpec): HookHandle = synchronized(lock) {
+        val entry = prepare(target, spec)
+        val next = Subscription(SubscriptionKey(owner, spec.id), spec)
+        require(entry.subscriptions.none { it.key == next.key }) { "Duplicate Hook subscription: ${next.key}" }
+        entry.subscriptions = (entry.subscriptions + next).sortedWith(order)
+        handle(entry, next)
+    }
+
+    // Two scopes of the same feature have equal keys. A retired handle must only remove its own subscription.
+    private fun handle(entry: TargetEntry, subscription: Subscription) = object : HookHandle {
+        override val id = subscription.key.id
+        override val owner = subscription.key.owner
+        private val released = AtomicBoolean()
+        override fun close() {
+            if (!released.compareAndSet(false, true)) return
+            synchronized(lock) {
+                entry.subscriptions = entry.subscriptions.filterNot { it === subscription }
+            }
+        }
+    }
+
+    // Attach only requested targets, without exposing any candidate callbacks until all targets are ready.
+    // Publication and call entry use the same lock. Already entered calls keep the original pair.
+    internal inner class Replacement(private val incoming: HookOwner) : HookService {
+        private val pending = mutableMapOf<TargetEntry, MutableList<Subscription>>()
+        private var published = false
+
+        override fun install(owner: HookOwner, target: Executable, spec: HookSpec): HookHandle = synchronized(lock) {
+            require(owner === incoming)
+            if (published) return@synchronized this@DefaultHookService.install(owner, target, spec)
+            val entry = prepare(target, spec)
+            val next = Subscription(SubscriptionKey(owner, spec.id), spec)
+            val batch = pending.getOrPut(entry) { mutableListOf() }
+            require(batch.none { it.key == next.key }) { "Duplicate Hook subscription: ${next.key}" }
+            batch += next
+            val handle = handle(entry, next)
+            object : HookHandle by handle {
+                override fun close() {
+                    synchronized(lock) {
+                        if (published) handle.close() else batch.remove(next)
+                    }
                 }
             }
+        }
+
+        fun publish(previous: HookOwner?) = synchronized(lock) {
+            check(!published && !closed && acceptingCallbacks)
+            val changes = mutableMapOf<TargetEntry, List<Subscription>>()
+            for (entry in targets.values) {
+                val current = entry.subscriptions
+                val added = pending[entry].orEmpty()
+                if (added.isEmpty() && current.none { it.key.owner === previous }) continue
+                val kept = current.filterNot { it.key.owner === previous }
+                require(added.none { next -> kept.any { it.key == next.key } }) { "Conflicting Hook subscription" }
+                changes[entry] = (kept + added).sortedWith(order)
+            }
+            changes.forEach { (entry, subscriptions) -> entry.subscriptions = subscriptions }
+            published = true
+            pending.clear()
         }
     }
 
@@ -91,7 +139,7 @@ class DefaultHookService(
     }
 
     private data class SubscriptionKey(val owner: HookOwner, val id: String)
-    private data class Subscription(val key: SubscriptionKey, val spec: HookSpec)
+    private class Subscription(val key: SubscriptionKey, val spec: HookSpec)
 
     private inner class TargetEntry(val target: Executable) : BackendCallbacks {
         lateinit var binding: BackendBinding

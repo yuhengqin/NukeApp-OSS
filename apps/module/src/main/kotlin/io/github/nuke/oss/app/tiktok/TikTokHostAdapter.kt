@@ -1,5 +1,6 @@
 package io.github.nuke.oss.app.tiktok
 
+import io.github.nuke.oss.app.tiktok.feature.LiveRule
 import io.fastkv.FastKV
 import io.github.nuke.oss.app.shared.init.ManualRescan
 import io.github.nuke.oss.app.shared.settings.load
@@ -187,7 +188,7 @@ class TikTokHostAdapter internal constructor(
         val locked = recorder.locked()
         val safeMode = host.diagnostics.safeMode()
         if (safeMode || locked.isNotEmpty()) environment.logger.log("features_held safe_mode=$safeMode locked=${locked.size}")
-        // Options are read here once, like the switches; the registry remembers what each feature was built with.
+        // Register the initial options once. Live candidates receive the entire validated draft instead.
         val switches = ShortcutSwitches(host.switches, host.options)
         val optionRegistry = OptionRegistry(host.options)
         // Read all switches at registration. The matching settings screen uses the same defaults.
@@ -256,20 +257,44 @@ class TikTokHostAdapter internal constructor(
                 else -> FeatureHold.LOCKED
             }
         }) { change ->
-            // Unlocking or leaving safe mode still requires the normal recovery restart. A live
-            // switch can only reuse an instance with no constructor options to replace.
-            if (change.saved != null || safeMode || change.id in held) return@FeatureActivationCoordinator ActivationResult.RESTART
-            val feature = byId.getValue(change.id).feature
-            if (change.enabled && feature is UsesDexQueries && !host.resolver.ready(feature)) {
-                recorder.report(change.id, FailurePhase.INSTALL, DexQueryUnavailable("Missing cached adaptation for ${change.id}"))
-                return@FeatureActivationCoordinator ActivationResult.RESTART
-            }
+            if (safeMode || change.id in held) return@FeatureActivationCoordinator ActivationResult.RESTART
+            val built = byId.getValue(change.id)
+            val saved = change.saved
+            val original = built.feature
+            val current = { change.isCurrent() && !host.diagnostics.safeMode() && !recorder.hasReported(change.id) }
             val state = try {
-                manager.setEnabled(change.id, change.enabled) {
-                    change.isCurrent() && !host.diagnostics.safeMode() && !recorder.hasReported(change.id)
-                }.state
-            } catch (_: LinkageError) {
-                // The manager already rolled back the scope and recorded the missing host dependency.
+                if (change.enabled && saved != null && original !is LiveRule) {
+                    // Share this generation's services. Only single-ID entries opt into this path.
+                    val candidate = built.entry.create(services.copy(options = { id, _ ->
+                        check(id == change.id) { "Unexpected sibling options for $id" }
+                        saved
+                    })).single()
+                    check(candidate.id == change.id)
+                    if (candidate is UsesDexQueries && !host.resolver.ready(candidate)) {
+                        return@FeatureActivationCoordinator ActivationResult.MISSING_TARGET
+                    }
+                    val applied = manager.replace(candidate, current)
+                    return@FeatureActivationCoordinator if (applied) ActivationResult.APPLIED else ActivationResult.FAILED
+                }
+                if (change.enabled && original is UsesDexQueries && !host.resolver.ready(original)) {
+                    if (saved != null) return@FeatureActivationCoordinator ActivationResult.MISSING_TARGET
+                    recorder.report(change.id, FailurePhase.INSTALL, DexQueryUnavailable("Missing cached adaptation for ${change.id}"))
+                    return@FeatureActivationCoordinator ActivationResult.RESTART
+                }
+                var allowed = false
+                val status = manager.setEnabled(change.id, change.enabled) {
+                    if (!current()) return@setEnabled false
+                    allowed = true
+                    if (change.enabled && original is LiveRule) original.update(checkNotNull(saved))
+                    true
+                }
+                if (!allowed) return@FeatureActivationCoordinator ActivationResult.RESTART
+                status.state
+            } catch (failure: LinkageError) {
+                environment.logger.log("feature=${change.id} activation_failed ${failure.javaClass.simpleName}")
+                return@FeatureActivationCoordinator ActivationResult.FAILED
+            } catch (failure: Exception) {
+                environment.logger.log("feature=${change.id} activation_failed ${failure.javaClass.simpleName}")
                 return@FeatureActivationCoordinator ActivationResult.FAILED
             }
             val requested = if (change.enabled) FeatureState.ACTIVE else FeatureState.DISABLED

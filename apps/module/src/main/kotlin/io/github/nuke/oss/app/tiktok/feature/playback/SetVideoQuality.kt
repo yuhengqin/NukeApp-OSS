@@ -8,10 +8,12 @@ import io.github.nuke.oss.app.shared.dex.methods
 import io.github.nuke.oss.app.shared.reflect.ClassCache
 import io.github.nuke.oss.app.shared.reflect.NamedCall
 import io.github.nuke.oss.app.shared.reflect.NamedField
+import io.github.nuke.oss.app.shared.reflect.copyHostModel
 import io.github.nuke.oss.app.shared.registry.HookEntry
 import io.github.nuke.oss.app.shared.settings.ChoiceOption
 import io.github.nuke.oss.app.shared.settings.NumberOption
 import io.github.nuke.oss.app.shared.settings.OptionValues
+import io.github.nuke.oss.app.tiktok.feature.LiveRule
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeatureServices
 import io.github.nuke.oss.app.tiktok.query.OptionQueries
@@ -19,6 +21,9 @@ import io.github.nuke.oss.hook.api.CallOutcome
 import io.github.nuke.oss.hook.api.HookSpec
 import io.github.nuke.oss.runtime.FeatureScope
 import io.github.nuke.oss.runtime.RuntimeFeature
+import java.lang.ref.ReferenceQueue
+import java.lang.ref.WeakReference
+import java.lang.reflect.Field
 import java.lang.reflect.Modifier
 
 // One playable rendition of a video: its pixel size and file size.
@@ -48,12 +53,21 @@ internal class SetVideoQuality(
     options: OptionValues,
     private val awemeName: String = AWEME,
     private val itemListName: String = FEED_ITEM_LIST,
-) : RuntimeFeature, UsesDexQueries {
+) : RuntimeFeature, UsesDexQueries, LiveRule {
     override val id = ID
     override val dexQueries = listOf(OptionQueries.FEED_ADAPTER_CHANGED, OptionQueries.FEED_RESULT)
-    private val level = options.choice(LEVEL)
-    private val maxSeconds = options.number(SKIP_LONGER_THAN)
-    private val maxBytes = options.number(SKIP_LARGER_THAN) * 1024 * 1024
+    private class Policy(options: OptionValues) {
+        val level = options.choice(LEVEL)
+        val maxSeconds = options.number(SKIP_LONGER_THAN)
+        val maxBytes = options.number(SKIP_LARGER_THAN) * 1024 * 1024
+    }
+
+    @Volatile private var policy = Policy(options)
+
+    override fun update(options: OptionValues) {
+        policy = Policy(options)
+    }
+
     private val getVideo = NamedCall("getVideo")
     private val getItems = NamedCall("getItems")
     private val duration = NamedField("duration")
@@ -65,7 +79,22 @@ internal class SetVideoQuality(
     private val height = NamedField("height")
     private val dataSize = NamedField("data_size")
 
-    private class Address(val model: Any, val urls: MutableList<Any?>, val rendition: Rendition)
+    private class Address(val urls: List<*>, val rendition: Rendition)
+
+    // Host models can have mutable, value-based equality. Never keep a feed alive or share a
+    // saved list between two distinct videos with equal contents.
+    private class Owner(owner: Any, queue: ReferenceQueue<Any>? = null) : WeakReference<Any>(owner, queue) {
+        private val hash = System.identityHashCode(owner)
+        override fun hashCode() = hash
+        override fun equals(other: Any?) = this === other ||
+            (other is Owner && get()?.let { it === other.get() } == true)
+    }
+
+    private class RateChange(val field: Field, val original: List<*>, val selected: List<*>) {
+        fun restore(owner: Any) {
+            if (field.get(owner) === selected) field.set(owner, original)
+        }
+    }
 
     override fun install(scope: FeatureScope) {
         val aweme = awemeName.toClass(hostClassLoader)
@@ -78,58 +107,101 @@ internal class SetVideoQuality(
             isSynthetic = false
         }.map { it.self }
         for (method in listOf(adapterChanged) + resultMethods) method.isAccessible = true
-        scope.hooks.install(setItems, HookSpec(id = "QualitySetItems", before = { call -> applyAll(call.argument(0), aweme) }))
+        val selection = scope.own(Selection())
+        scope.hooks.install(setItems, HookSpec(id = "QualitySetItems", before = { call -> selection.applyAll(call.argument(0), aweme, policy) }))
         scope.hooks.install(adapterChanged, HookSpec(id = "QualityAdapter", after = { call ->
+            val rules = policy
             val adapter = call.receiver
-            if (call.outcome is CallOutcome.Returned && adapter != null) applyAll(getItems.of(adapter)?.invoke(adapter), aweme)
+            if (call.outcome is CallOutcome.Returned && adapter != null) selection.applyAll(getItems.of(adapter)?.invoke(adapter), aweme, rules)
         }))
         resultMethods.forEachIndexed { index, method ->
             scope.hooks.install(method, HookSpec(id = "QualityResult$index", after = { call ->
+                if (call.outcome !is CallOutcome.Returned) return@HookSpec
+                val rules = policy
                 val list = findItemList(call.argument(0), itemList, HashSet(), 0)
-                if (list != null) for (field in publicListFields(list.javaClass)) applyAll(field.get(list), aweme)
+                if (list != null) for (field in publicListFields(list.javaClass)) selection.applyAll(field.get(list), aweme, rules)
             }))
         }
     }
 
-    private fun applyAll(items: Any?, aweme: Class<*>) {
-        val videos = (items as? List<*>)?.let(::ArrayList) ?: return
-        for (video in videos) if (video != null && aweme.isInstance(video)) apply(video)
-    }
+    private inner class Selection : AutoCloseable {
+        private val expired = ReferenceQueue<Any>()
+        private val overrides = HashMap<Owner, RateChange>()
+        private var closed = false
 
-    private fun apply(aweme: Any) {
-        val seconds = (duration.of(aweme)?.get(aweme) as? Int ?: 0) / 1000L
-        if (maxSeconds > 0 && seconds > maxSeconds) return
-        val video = getVideo.of(aweme)?.invoke(aweme) ?: return
-        val found = addressesOf(video)
-        val chosen = chooseRendition(found.map { it.rendition }, level) ?: return
-        if (maxBytes > 0 && chosen.size > maxBytes) return
-        val source = found.first { it.rendition == chosen }
-        val chosenUrls = ArrayList(source.urls)
-        for (address in found) {
-            width.of(address.model)?.setInt(address.model, chosen.width)
-            height.of(address.model)?.setInt(address.model, chosen.height)
-            dataSize.of(address.model)?.setLong(address.model, chosen.size)
-            address.urls.clear()
-            address.urls.addAll(chosenUrls)
+        fun applyAll(items: Any?, aweme: Class<*>, rules: Policy) {
+            if (items !is List<*>) return
+            for (item in items.toList()) {
+                if (item == null || !aweme.isInstance(item)) continue
+                val seconds = (duration.of(item)?.get(item) as? Int)?.div(1000L)
+                val video = getVideo.of(item)?.invoke(item) ?: continue
+                apply(video, seconds, rules)
+            }
+        }
+
+        @Synchronized
+        private fun apply(video: Any, seconds: Long?, rules: Policy) {
+            if (closed) return
+            while (true) overrides.remove(expired.poll() as? Owner ?: break)
+            val owners = listOf(video) + addresses.mapNotNull { it.of(video)?.get(video) }
+            // Restore only our own lists. A host refresh can replace any one of them independently.
+            for (owner in owners) overrides.remove(Owner(owner))?.restore(owner)
+            if (rules.maxSeconds > 0 && (seconds == null || seconds > rules.maxSeconds)) return
+            val lists = owners.mapNotNull { owner ->
+                val field = bitRate.of(owner) ?: return@mapNotNull null
+                val entries = field.get(owner) as? List<*> ?: return@mapNotNull null
+                Triple(owner, field, entries)
+            }
+            val found = lists.flatMap { (_, _, entries) ->
+                entries.filterNotNull().flatMap { entry -> entryAddresses.mapNotNull { it.of(entry)?.get(entry)?.let(::address) } }
+            }
+            val chosen = chooseRendition(found.map { it.rendition }, rules.level) ?: return
+            if (rules.maxBytes > 0 && chosen.size > rules.maxBytes) return
+            val source = found.first { it.rendition == chosen }
+            val changes = lists.mapNotNull { (owner, field, entries) ->
+                if (entries.isEmpty()) return@mapNotNull null
+                val selected = entries.mapTo(ArrayList()) { entry -> entry?.let { selectRate(it, source) } }
+                owner to RateChange(field, entries, selected)
+            }
+            for ((owner, change) in changes) {
+                if (change.field.get(owner) !== change.original) continue
+                change.field.set(owner, change.selected)
+                overrides[Owner(owner, expired)] = change
+            }
+        }
+
+        @Synchronized
+        override fun close() {
+            closed = true
+            for ((owner, change) in overrides) owner.get()?.let(change::restore)
+            overrides.clear()
         }
     }
 
-    // The bitrate entries of the video itself and of each of its play addresses, each with up to three addresses.
-    private fun addressesOf(video: Any): List<Address> {
-        val entries = ArrayList<Any?>(bitRates(video))
-        for (field in addresses) field.of(video)?.get(video)?.let { entries.addAll(bitRates(it)) }
-        return entries.filterNotNull().flatMap { entry -> entryAddresses.mapNotNull { it.of(entry)?.get(entry)?.let(::address) } }
+    // Preserve per-address host metadata, isolating both the models and their URL lists.
+    private fun selectRate(entry: Any, source: Address): Any {
+        var copy: Any? = null
+        for (name in entryAddresses) {
+            val slot = name.of(entry) ?: continue
+            val model = slot.get(entry) ?: continue
+            if (address(model) == null) continue
+            val selected = copyHostModel(model)
+            checkNotNull(width.of(model)).setInt(selected, source.rendition.width)
+            checkNotNull(height.of(model)).setInt(selected, source.rendition.height)
+            checkNotNull(dataSize.of(model)).setLong(selected, source.rendition.size)
+            checkNotNull(urlList.of(model)).set(selected, ArrayList(source.urls))
+            if (copy == null) copy = copyHostModel(entry)
+            slot.set(copy, selected)
+        }
+        return copy ?: entry
     }
 
-    private fun bitRates(owner: Any): List<Any?> = bitRate.of(owner)?.get(owner) as? List<*> ?: emptyList()
-
-    @Suppress("UNCHECKED_CAST")
     private fun address(model: Any): Address? {
-        val urls = urlList.of(model)?.get(model) as? MutableList<Any?> ?: return null
+        val urls = (urlList.of(model)?.get(model) as? List<*>)?.takeIf { it.isNotEmpty() } ?: return null
         val w = width.of(model)?.takeIf { it.type == Int::class.javaPrimitiveType } ?: return null
         val h = height.of(model)?.takeIf { it.type == Int::class.javaPrimitiveType } ?: return null
         val size = dataSize.of(model)?.takeIf { it.type == Long::class.javaPrimitiveType } ?: return null
-        return Address(model, urls, Rendition(w.getInt(model), h.getInt(model), size.getLong(model)))
+        return Address(urls, Rendition(w.getInt(model), h.getInt(model), size.getLong(model)))
     }
 
     // The coroutine result holds the feed list somewhere in its public fields; the search is bounded and never revisits.

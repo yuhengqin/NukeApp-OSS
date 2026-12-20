@@ -155,6 +155,102 @@ class TikTokHostAdapterTest {
         else -> method
     }).serialize())
 
+    @Test fun `disabled presets and zero crossings change the cache limit without scanning or reattaching`() {
+        val page = OptionFeaturesTest.CachePage()
+        val count = page.javaClass.getDeclaredMethod("cacheCount")
+        val id = "OfflineCacheCount"
+        val model = settings(services(enabled = { _, _ -> false }, written = stored, lookup = {
+            Result.success(DexMethod(if (it == "OptionQueries.CACHE_COUNT") count else method).serialize())
+        }))
+        fun edit(value: Int) = assertTrue(model.setOptions(id, mapOf("count" to value)))
+        edit(9)
+        assertEquals(5, backend.call(count, page))
+        assertEquals(FeatureDisplay.NEXT_EVENT, model.switch(id, true))
+        assertEquals(9, backend.call(count, page))
+        val attached = backend.attachments.get()
+        for (value in listOf(7, 0, 12)) {
+            edit(value)
+            assertEquals(if (value == 0) 5 else value, backend.call(count, page))
+            assertEquals(if (value == 0) 0 else 1, hooks.snapshot().single { it.target == count.toString() }.subscriptions)
+        }
+        model.switch(id, false)
+        edit(19)
+        assertEquals(5, backend.call(count, page))
+        model.switch(id, true)
+        assertEquals(19, backend.call(count, page))
+        assertEquals(attached, backend.attachments.get())
+        assertFalse(model.state.value.restartNeeded)
+        assertEquals(0, searches)
+    }
+
+    @Test fun `host speed can be enabled without a target and adding the first speed checks adaptation`() {
+        val id = "CustomPlaybackSpeed"
+        val model = settings(services(enabled = { _, _ -> false }, written = stored, lookup = {
+            if (it == "OptionQueries.PLAYER_PREPARE") Result.failure(IllegalStateException("missing"))
+            else Result.success(DexMethod(method).serialize())
+        }))
+        assertEquals(FeatureDisplay.NEXT_EVENT, model.switch(id, true))
+        assertTrue(model.setOptions(id, mapOf("speed" to "2")))
+        val missing = model.state.value.features.single { it.id == id }
+        assertEquals(FeatureDisplay.MISSING_ADAPTATION, missing.display())
+        assertEquals("host", missing.options.single().running)
+        assertTrue(model.setOptions(id, mapOf("speed" to "host")))
+        assertEquals(FeatureDisplay.ACTIVE, model.state.value.features.single { it.id == id }.display())
+        assertEquals(0, searches)
+        assertFalse(model.state.value.restartNeeded)
+    }
+
+    @Test fun `a later target failure keeps the original formatter until a valid replacement succeeds`() {
+        val id = "ShowPreciseCounts"
+        val short = ScreenFeaturesTest.CountFormat::class.java.getDeclaredMethod("shorten", Long::class.javaPrimitiveType)
+        val model = settings(services(enabled = { _, _ -> false }, written = stored, lookup = {
+            Result.success(DexMethod(if (it == "OptionQueries.COUNT_FORMATTERS") short else method).serialize())
+        }))
+        assertTrue(model.setOptions(id, mapOf("live" to false)))
+        assertEquals(FeatureDisplay.NEXT_EVENT, model.switch(id, true))
+        assertEquals("15000", backend.call(short, null, 15000L))
+        assertTrue(model.setOptions(id, mapOf("live" to true)))
+        val rejected = model.state.value.features.single { it.id == id }
+        assertEquals(FeatureDisplay.FAILED, rejected.display())
+        assertEquals(FeatureState.ACTIVE, rejected.state)
+        assertEquals(false, rejected.options.single { it.option.key == "live" }.running)
+        assertEquals(true, rejected.options.single { it.option.key == "live" }.saved)
+        assertEquals("15000", backend.call(short, null, 15000L))
+        assertEquals(1, hooks.snapshot().single { it.target == short.toString() }.subscriptions)
+        assertTrue(model.setOptions(id, mapOf("counts" to false, "live" to false)))
+        assertEquals("1.2w", backend.call(short, null, 15000L))
+        assertEquals(0, searches)
+        assertFalse(model.state.value.restartNeeded)
+    }
+
+    @Test fun `a missing new kind dependency keeps the accepted feed rules and permits correction`() {
+        val panel = FilterFeedVideosTest.Panel()
+        val refresh = panel.javaClass.getDeclaredMethod("refresh", List::class.java, Boolean::class.javaPrimitiveType)
+        val id = "FilterFeedVideos"
+        val model = settings(services(enabled = { _, _ -> false }, written = stored, lookup = {
+            when (it) {
+                "FeedQueries.AWEME_KIND" -> Result.failure(IllegalStateException("missing kind"))
+                "FeedQueries.FEED_RESULTS" -> Result.success(DexMethod(refresh).serialize())
+                else -> Result.success(DexMethod(method).serialize())
+            }
+        }))
+        assertEquals(FeatureDisplay.REBIND, model.switch(id, true))
+        assertTrue(model.setOptions(id, mapOf("images" to true, "ads" to false)))
+        val row = model.state.value.features.single { it.id == id }
+        assertEquals(FeatureDisplay.MISSING_ADAPTATION, row.display())
+        assertEquals(true, row.options.single { it.option.key == "ads" }.running)
+        assertEquals(false, row.options.single { it.option.key == "ads" }.saved)
+        val plain = FilterFeedVideosTest.Aweme()
+        val items = listOf(FilterFeedVideosTest.Aweme(is_ads = true), plain)
+        backend.call(refresh, panel, items, true)
+        assertEquals(listOf(plain), panel.received.last())
+        assertTrue(model.setOptions(id, mapOf("images" to false)))
+        backend.call(refresh, panel, items, true)
+        assertEquals(items, panel.received.last())
+        assertFalse(model.state.value.restartNeeded)
+        assertEquals(0, searches)
+    }
+
     @Test fun `both gesture switch orders take effect on the next tap without duplicate callbacks`() {
         val model = settings(services(lookup = ::gestures, enabled = { _, _ -> false }, written = stored))
         val initial = backend.attachments.get()

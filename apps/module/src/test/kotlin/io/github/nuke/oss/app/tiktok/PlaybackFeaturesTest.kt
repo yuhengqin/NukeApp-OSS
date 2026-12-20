@@ -150,6 +150,10 @@ class PlaybackFeaturesTest : HookHarness() {
         FakeAweme::class.java.name, FakeItemList::class.java.name,
     )
 
+    private fun Video.selected(): List<UrlModel> = bit_rate!!.filterIsInstance<BitRate>().flatMap { rate ->
+        listOfNotNull(rate.play_addr, rate.play_addr_265, rate.play_addr_264).filterIsInstance<UrlModel>()
+    }
+
     @Test fun `every address of a video points at the chosen rendition`() {
         enable(quality(SetVideoQuality.HIGHEST))
         val low = url("low", 540, 960, 10)
@@ -159,11 +163,18 @@ class PlaybackFeaturesTest : HookHarness() {
         val video = Video(listOf(BitRate(low), BitRate(high, play_addr_265 = highSmall)), main)
         val items = FakeItemList()
         backend.call(method(FakeItemList::class.java, "setItems", List::class.java), items, listOf<Any?>(FakeAweme(video), "not a video"))
-        for (model in listOf(low, high, highSmall)) {
+        assertEquals(listOf<Any?>("low"), low.url_list)
+        assertEquals(540, low.width)
+        assertEquals(10L, low.data_size)
+        assertEquals(3, video.selected().size)
+        for (model in video.selected()) {
             assertEquals(listOf<Any?>("high"), model.url_list)
             assertEquals(1080, model.width)
             assertEquals(50L, model.data_size)
         }
+        video.selected().first().url_list!!.clear()
+        assertEquals(listOf<Any?>("high"), high.url_list)
+        assertEquals(listOf<Any?>("high"), video.selected().last().url_list)
         // The video's own play address carries no bitrate list of its own here, so it is not one of the renditions.
         assertEquals(listOf<Any?>("main"), main.url_list)
     }
@@ -175,16 +186,62 @@ class PlaybackFeaturesTest : HookHarness() {
         val high = url("big", 1080, 1920, 5)
         val huge = url("huge", 540, 960, 2L * 1024 * 1024)
         val bigger = url("bigger", 1080, 1920, 3L * 1024 * 1024)
-        val adapter = FeedAdapter(listOf(longVideo, FakeAweme(Video(listOf(BitRate(high), BitRate(low)))), FakeAweme(Video(listOf(BitRate(huge), BitRate(bigger))))))
+        val eligible = Video(listOf(BitRate(high), BitRate(low)))
+        val oversized = Video(listOf(BitRate(huge), BitRate(bigger)))
+        val adapter = FeedAdapter(listOf(longVideo, FakeAweme(eligible), FakeAweme(oversized)))
         backend.call(method(FeedAdapter::class.java, "notifyChanged"), adapter)
         assertEquals(listOf<Any?>("a"), ((longVideo.getVideo()!!.bit_rate!![0] as BitRate).play_addr as UrlModel).url_list)
-        assertEquals(listOf<Any?>("small"), high.url_list)
-        assertEquals(listOf<Any?>("bigger"), bigger.url_list)
+        assertEquals(listOf("small", "small"), eligible.selected().map { it.url_list!!.first() })
+        assertEquals(listOf(huge, bigger), oversized.selected())
         val small = url("tiny", 540, 960, 2)
         val other = url("other", 1080, 1920, 3)
-        val holder = FeedResultHolder().apply { list = FakeItemList().apply { items = listOf(FakeAweme(Video(listOf(BitRate(small), BitRate(other))))) } }
+        val result = Video(listOf(BitRate(small), BitRate(other)))
+        val holder = FeedResultHolder().apply { list = FakeItemList().apply { items = listOf(FakeAweme(result)) } }
         backend.call(method(FeedStep::class.java, "invokeSuspend", Any::class.java), FeedStep(), holder)
-        assertEquals(listOf<Any?>("tiny"), other.url_list)
+        assertEquals(listOf("tiny", "tiny"), result.selected().map { it.url_list!!.first() })
+    }
+
+    @Test fun `repeated changes use the original candidates and never restore over host replacements`() {
+        val feature = quality(SetVideoQuality.HIGHEST)
+        enable(feature)
+        val low = url("low", 540, 960, 7)
+        val high = url("high", 1080, 1920, 2L * 1024 * 1024)
+        val original = listOf(BitRate(low), BitRate(high))
+        val video = Video(original)
+        val items = FakeItemList()
+        val submit = method(FakeItemList::class.java, "setItems", List::class.java)
+        fun reload(vararg expected: String) {
+            backend.call(submit, items, listOf(FakeAweme(video)))
+            assertEquals(expected.toList(), video.selected().map { it.url_list!!.first() })
+            assertSame(low, original.first().play_addr)
+            assertSame(high, original.last().play_addr)
+            assertEquals(540, low.width)
+            assertEquals(2L * 1024 * 1024, high.data_size)
+            assertTrue(failures.isEmpty())
+        }
+        fun change(level: String, mb: Long = 0, seconds: Long = 0) {
+            feature.update(values(SetVideoQuality.ID, SetVideoQuality.OPTIONS,
+                "level" to level, "skip-larger-than" to mb, "skip-longer-than" to seconds))
+        }
+        reload("high", "high")
+        change(SetVideoQuality.LOWEST)
+        reload("low", "low")
+        change(SetVideoQuality.HIGHEST, mb = 1)
+        reload("low", "high")
+        change(SetVideoQuality.HIGHEST)
+        reload("high", "high")
+        change(SetVideoQuality.LOWEST, seconds = 20)
+        reload("low", "high")
+        change(SetVideoQuality.LOWEST)
+        reload("low", "low")
+        disable(feature)
+        assertSame(original, video.bit_rate)
+        manager.setEnabled(feature.id, true)
+        reload("low", "low")
+        val fresh = listOf(BitRate(high))
+        video.bit_rate = fresh
+        disable(feature)
+        assertSame(fresh, video.bit_rate)
     }
 
     @Test fun `renditions are ranked by area and the largest file of a size wins`() {

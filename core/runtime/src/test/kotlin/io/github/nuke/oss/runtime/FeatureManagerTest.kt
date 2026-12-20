@@ -15,6 +15,47 @@ class FeatureManagerTest {
     private val manager = FeatureManager("g", hooks, Logger {})
     private val target = ContractTargets::class.java.getMethod("echo", String::class.java)
 
+    @Test fun `staged replacement switches the entire owner once and rolls back rejected candidates`() {
+        val events = mutableListOf<String>()
+        fun version(name: String, prepare: () -> Unit = {}) = object : RuntimeFeature {
+            override val id = "feature"
+            override fun install(scope: FeatureScope) {
+                scope.own(AutoCloseable { events += "close $name" })
+                scope.hooks.install(target, HookSpec("rule", priority = 1, before = {
+                    events += "enter $name"
+                }, after = { events += "exit $name" }))
+                prepare()
+            }
+        }
+        manager.register(version("old"))
+        manager.setEnabled("feature", true)
+        val call = { backend.call(target, null, "original") }
+        assertThrows(IllegalStateException::class.java) {
+            manager.replace(version("broken") { call(); error("missing target") })
+        }
+        var current = true
+        assertFalse(manager.replace(version("stale") { current = false }) { current })
+        call()
+        assertEquals(listOf("enter old", "exit old", "close broken", "close stale", "enter old", "exit old"), events)
+        events.clear()
+        var swap = true
+        val other = hooks.install(HookOwner("other", "g"), target, HookSpec("rule", before = {
+            events += "other"
+            if (swap) {
+                swap = false
+                check(manager.replace(version("new")))
+            }
+        }))
+        call()
+        call()
+        assertEquals(listOf("enter old", "other", "close old", "exit old", "enter new", "other", "exit new"), events)
+        assertEquals(1, backend.attachments.get())
+        assertEquals(2, hooks.snapshot().single().subscriptions)
+        other.close()
+        manager.setEnabled("feature", false)
+        assertEquals(0, hooks.snapshot().single().subscriptions)
+    }
+
     @Test fun `failed feature installation rolls back earlier subscriptions`() {
         manager.register(object : RuntimeFeature {
             override val id = "feature"

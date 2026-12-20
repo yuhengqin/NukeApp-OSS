@@ -5,6 +5,7 @@ import io.github.nuke.oss.core.*
 import io.github.nuke.oss.hook.api.HookFailure
 import io.github.nuke.oss.hook.api.HookOwner
 import io.github.nuke.oss.hook.api.HookService
+import io.github.nuke.oss.hook.runtime.DefaultHookService
 
 interface RuntimeFeature {
     val id: String
@@ -29,7 +30,7 @@ class FeatureManager(
     private val recovering: Boolean = false,
 ) : AutoCloseable {
     private data class Entry(
-        val feature: RuntimeFeature,
+        var feature: RuntimeFeature,
         var status: FeatureStatus,
         var scope: FeatureScope? = null,
     )
@@ -117,6 +118,49 @@ class FeatureManager(
         logger.log("feature=$id state=${entry.status.state} ${entry.status.reason.orEmpty()}")
         entry.status
     } }
+
+    // For features whose install only prepares scoped callbacks and resources. No background work or
+    // irreversible effects may start during preparation. A rejected candidate leaves the old scope active.
+    @Suppress("DEPRECATION")
+    fun replace(feature: RuntimeFeature, ifCurrent: () -> Boolean = { true }): Boolean =
+        checkNotNull(lifetime.begin("feature_change")) { "Runtime is not accepting feature changes" }.use {
+            val id = feature.id
+            val previous = synchronized(lock) {
+                check(!closed)
+                val status = entries.getValue(id).status
+                if (status.state !in setOf(FeatureState.ACTIVE, FeatureState.DISABLED) || !ifCurrent()) return false
+                status
+            }
+            val owner = HookOwner(id, generationId)
+            val batch = checkNotNull(service as? DefaultHookService) { "Hook service cannot stage subscriptions" }.Replacement(owner)
+            val candidate = FeatureScope(owner, batch, lifetime, recovering && !lifetime.recovered)
+            var accepted = false
+            try {
+                feature.install(candidate)
+                val retired = synchronized(lock) {
+                    val entry = entries.getValue(id)
+                    if (closed || entry.status !== previous || !ifCurrent()) return false
+                    val old = entry.scope
+                    batch.publish(old?.owner)
+                    entry.feature = feature
+                    entry.scope = candidate
+                    entry.status = FeatureStatus(id, FeatureState.ACTIVE)
+                    lifetime.expect(id)
+                    accepted = true
+                    old
+                }
+                // The new subscriptions are already live. A cleanup failure cannot roll them back.
+                try {
+                    retired?.close()
+                } catch (error: Throwable) {
+                    reportFailure(id, FailurePhase.UNINSTALL, error)
+                    if (error is VirtualMachineError || error is ThreadDeath) throw error
+                }
+                true
+            } finally {
+                if (!accepted) candidate.close()
+            }
+        }
 
     fun snapshot(): List<FeatureStatus> = synchronized(lock) { entries.values.map { it.status } }
 

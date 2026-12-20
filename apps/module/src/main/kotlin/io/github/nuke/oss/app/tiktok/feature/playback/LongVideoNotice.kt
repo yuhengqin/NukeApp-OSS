@@ -7,6 +7,7 @@ import io.github.nuke.oss.app.shared.reflect.NamedField
 import io.github.nuke.oss.app.shared.registry.HookEntry
 import io.github.nuke.oss.app.shared.settings.NumberOption
 import io.github.nuke.oss.app.shared.settings.OptionValues
+import io.github.nuke.oss.app.tiktok.feature.LiveRule
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeatureServices
 import io.github.nuke.oss.app.tiktok.sdk.clockText
@@ -22,10 +23,16 @@ internal class LongVideoNotice(
     private val events: FeedEvents,
     private val prompts: HostPrompts,
     options: OptionValues,
-) : RuntimeFeature, UsesDexQueries {
+) : RuntimeFeature, UsesDexQueries, LiveRule {
     override val id = ID
     override val dexQueries = FeedEvents.VIDEO_CHANGED
-    private val limitMillis = options.number(MINUTES) * 60_000
+    @Volatile private var limitMillis = options.number(MINUTES) * 60_000
+
+    // Keep both the first-event flag and the feed listener's last video ID across threshold edits.
+    override fun update(options: OptionValues) {
+        limitMillis = options.number(MINUTES) * 60_000
+    }
+
     private val duration = NamedField("duration")
 
     override fun install(scope: FeatureScope) {

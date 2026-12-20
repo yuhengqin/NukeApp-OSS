@@ -4,12 +4,13 @@ import com.highcapable.kavaref.KavaRef.Companion.asResolver
 import io.github.nuke.oss.app.shared.dex.DexResolver
 import io.github.nuke.oss.app.shared.dex.UsesDexQueries
 import io.github.nuke.oss.app.shared.dex.methods
+import io.github.nuke.oss.app.shared.reflect.FieldOverride
 import io.github.nuke.oss.app.shared.reflect.NamedField
+import io.github.nuke.oss.app.shared.reflect.temporaryField
 import io.github.nuke.oss.app.shared.registry.HookEntry
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeatureServices
 import io.github.nuke.oss.app.tiktok.query.FeedQueries
-import io.github.nuke.oss.hook.api.HookSpec
 import io.github.nuke.oss.runtime.FeatureScope
 import io.github.nuke.oss.runtime.RuntimeFeature
 
@@ -35,15 +36,15 @@ internal class KeepProfileTab(
             "${entry.declaringClass.name}.${entry.name} does not take a $userName"
         }
         entry.isAccessible = true
-        scope.hooks.install(entry, HookSpec(id = "ZeroBanType", before = { call -> call.argument(0)?.let(::clearBanType) }))
+        scope.hooks.install(entry, temporaryField("ZeroBanType") { call -> call.argument(0)?.let(::clearBanType) })
     }
 
-    private fun clearBanType(user: Any) {
+    private fun clearBanType(user: Any): FieldOverride? {
         val info = tabInfo.of(user)?.get(user)
         val reminder = info?.asResolver()?.optional(silent = true)?.firstFieldOrNull { type { it.name == remindName } }?.get()
             ?: punishInfo.of(user)?.get(user)
-            ?: return
-        banType.of(reminder)?.takeIf { it.type == Int::class.javaPrimitiveType }?.setInt(reminder, 0)
+            ?: return null
+        return banType.of(reminder)?.takeIf { it.type == Int::class.javaPrimitiveType }?.let { FieldOverride(reminder, it, 0) }
     }
 
     companion object : TikTokFeature {

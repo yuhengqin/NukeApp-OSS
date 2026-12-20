@@ -3,12 +3,14 @@ package io.github.nuke.oss.app.tiktok.feature.playback
 import io.github.nuke.oss.app.shared.dex.DexResolver
 import io.github.nuke.oss.app.shared.dex.UsesDexQueries
 import io.github.nuke.oss.app.shared.dex.methods
+import io.github.nuke.oss.app.shared.reflect.copyHostModel
 import io.github.nuke.oss.app.shared.registry.HookEntry
 import io.github.nuke.oss.app.shared.settings.ChoiceOption
 import io.github.nuke.oss.app.shared.settings.OptionValues
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeatureServices
 import io.github.nuke.oss.app.tiktok.query.OptionQueries
+import io.github.nuke.oss.hook.api.HookCapability
 import io.github.nuke.oss.hook.api.HookSpec
 import io.github.nuke.oss.runtime.FeatureScope
 import io.github.nuke.oss.runtime.RuntimeFeature
@@ -23,8 +25,9 @@ internal class CustomPlaybackSpeed(
     options: OptionValues,
 ) : RuntimeFeature, UsesDexQueries {
     override val id = ID
-    override val dexQueries = listOf(OptionQueries.PLAYER_PREPARE)
     private val speed = options.choice(SPEED).toFloatOrNull()
+
+    override val dexQueries = if (speed != null) listOf(OptionQueries.PLAYER_PREPARE) else emptyList()
 
     override fun install(scope: FeatureScope) {
         val chosen = speed ?: return
@@ -41,7 +44,11 @@ internal class CustomPlaybackSpeed(
         prepare.isAccessible = true
         scope.hooks.install(prepare, HookSpec(
             id = "SetSpeed",
-            before = { call -> call.argument(0)?.let { speedField.setFloat(it, chosen) } },
+            requiredCapabilities = setOf(HookCapability.ARGUMENT_REWRITE),
+            before = { call ->
+                val data = call.argument(0) ?: return@HookSpec
+                call.setArgument(0, copyHostModel(data).also { speedField.setFloat(it, chosen) })
+            },
         ))
     }
 

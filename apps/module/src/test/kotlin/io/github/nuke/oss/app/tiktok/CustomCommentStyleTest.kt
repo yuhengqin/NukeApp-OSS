@@ -4,12 +4,14 @@ import io.github.nuke.oss.app.tiktok.feature.comment.CustomCommentStyle
 import io.github.nuke.oss.app.tiktok.query.CommentQueries
 import io.github.nuke.oss.core.Logger
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 // Contract tests for the comment markup styles, with stand-ins for the publish request and the text extras.
 class CustomCommentStyleTest : HookHarness() {
     class Extra { @JvmField var type = 0; @JvmField var start = 0; @JvmField var end = 0; @JvmField var userId: String? = null }
+    class PlainExtra { @JvmField var type = 0; @JvmField var start = 0; @JvmField var end = 0 }
     class Publish(@JvmField var text: CharSequence?, @JvmField val extras: MutableList<Any?>)
     class Sender { fun publish(request: Publish?, scene: String?) {} }
     class TwoTexts(@JvmField val a: String, @JvmField val b: String, @JvmField val list: MutableList<Any?>)
@@ -48,6 +50,20 @@ class CustomCommentStyleTest : HookHarness() {
         assertEquals("hi@", request.text.toString())
         assertEquals(listOf(0, 0, 3), listOf(existing.type, existing.start, existing.end))
         assertEquals("u1", existing.userId)
+    }
+
+    @Test fun `only mentions require the account field and failure keeps the previous style`() {
+        fun plain(kind: String) = CustomCommentStyle(
+            resolver(CommentQueries.COMMENT_SEND to listOf(publish)), loader, Logger {},
+            values(CustomCommentStyle.ID, CustomCommentStyle.OPTIONS, "style" to kind),
+            { error("Account should not be read") }, PlainExtra::class.java.name,
+        )
+        enable(plain("location"))
+        assertThrows(IllegalStateException::class.java) { manager.replace(plain("mention")) }
+        val request = Publish("here", mutableListOf())
+        backend.call(publish, Sender(), request, "scene")
+        assertEquals("[位置]here", request.text)
+        assertEquals(33, (request.extras.single() as PlainExtra).type)
     }
 
     @Test fun `the location style puts the marker in front and covers all of it`() {

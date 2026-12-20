@@ -4,11 +4,13 @@ import com.highcapable.kavaref.KavaRef.Companion.resolve
 import io.github.nuke.oss.app.shared.dex.DexResolver
 import io.github.nuke.oss.app.shared.dex.UsesDexQueries
 import io.github.nuke.oss.app.shared.dex.methods
+import io.github.nuke.oss.app.shared.reflect.copyHostModel
 import io.github.nuke.oss.app.shared.registry.HookEntry
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeatureServices
 import io.github.nuke.oss.app.tiktok.query.FeedQueries
 import io.github.nuke.oss.hook.api.CallOutcome
+import io.github.nuke.oss.hook.api.HookCapability
 import io.github.nuke.oss.hook.api.HookSpec
 import io.github.nuke.oss.runtime.FeatureScope
 import io.github.nuke.oss.runtime.RuntimeFeature
@@ -37,9 +39,15 @@ internal class ShowHiddenEmoji(
             getter.isAccessible = true
             scope.hooks.install(getter, HookSpec(
                 id = "ShowHidden$index",
+                requiredCapabilities = setOf(HookCapability.OUTCOME_REWRITE),
                 after = { call ->
                     val items = (call.outcome as? CallOutcome.Returned)?.value as? List<*>
-                    items?.forEach { if (entryType.isInstance(it)) hide.setInt(it, 0) }
+                    if (items != null && items.any { entryType.isInstance(it) && hide.getInt(it) != 0 }) {
+                        call.returnValue(items.mapTo(ArrayList()) { item ->
+                            if (item == null || !entryType.isInstance(item) || hide.getInt(item) == 0) item
+                            else copyHostModel(item).also { hide.setInt(it, 0) }
+                        })
+                    }
                 },
             ))
         }

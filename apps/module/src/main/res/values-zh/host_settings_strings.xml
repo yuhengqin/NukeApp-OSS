@@ -19,6 +19,8 @@
     <string name="host_settings_invalid_description">本页面已与宿主失去联系，例如宿主重启后恢复了页面。请从宿主设置页中的 NukeApp-OSS 入口重新打开。</string>
     <string name="host_feature_options_pending">功能正在运行，重启抖音后使用新参数</string>
     <string name="host_feature_preset">已保存，开启后使用</string>
+    <string name="host_options_missing_kept">新设置缺少适配，仍在使用原设置。可改回原设置或到模块调试页重新适配</string>
+    <string name="host_options_missing_stopped">设置已保存，缺少适配，功能未运行。可修改参数或到模块调试页重新适配</string>
     <string name="host_feature_missing">缺少适配，请在模块调试页重新适配</string>
     <string name="host_feature_locked">故障已锁定，请在模块调试页查看原因并解锁</string>
     <string name="host_feature_applying">正在应用</string>
@@ -36,6 +38,7 @@
     <string name="host_options_blocked">功能当前不可用，未保存。请到模块调试页查看原因。</string>
     <string name="host_options_failed">保存失败，原设置未变。请检查可用存储空间后重试。</string>
     <string name="host_options_incomplete">保存失败，部分设置未能恢复。请重新打开设置核对后再重启。</string>
+    <string name="host_options_live_hint">保存后可在功能列表查看新参数何时生效。</string>
     <string name="host_options_save_hint">保存后重启抖音，功能将使用新参数。</string>
     <string name="host_option_selected_count">已选 %1$d 项</string>
     <string name="host_option_entry_count">%1$d 条</string>
@@ -669,17 +672,17 @@
     <string name="host_feature_trim_comment_panel">精简评论长按面板</string>
     <string name="host_feature_trim_comment_panel_description">去掉长按评论时弹出的面板里指定的条目。</string>
     <string name="host_option_trim_comment_panel_hidden">隐藏的条目</string>
-    <string name="host_option_trim_comment_panel_hidden_description">每行一个标签；标签第一次出现时会写入模块日志。</string>
+    <string name="host_option_trim_comment_panel_hidden_description">每行一个标签。设置规则后，首次出现的标签会写入模块日志。</string>
     <string name="host_feature_hide_comment_search">隐藏评论区相关搜索</string>
     <string name="host_feature_hide_comment_search_description">去掉评论区里的相关搜索条。</string>
     <string name="host_feature_hide_comment_tabs">隐藏评论区标签页</string>
     <string name="host_feature_hide_comment_tabs_description">按页面类型隐藏评论区里的标签页。</string>
     <string name="host_option_hide_comment_tabs_types">页面类型</string>
-    <string name="host_option_hide_comment_tabs_types_description">每行一个数字；每个页面第一次被询问时，数字会写入模块日志。</string>
+    <string name="host_option_hide_comment_tabs_types_description">每行一个数字。设置规则后，首次出现的页面类型会写入模块日志。</string>
     <string name="host_feature_danmaku_more_info">弹幕详情</string>
     <string name="host_feature_danmaku_more_info_description">在弹幕的菜单里加“更多”，查看弹幕详情并复制发送者 ID。</string>
     <string name="host_feature_colorful_danmaku">彩色弹幕</string>
-    <string name="host_feature_colorful_danmaku_description">把弹幕画成随机的浅色，四分之一保持白色。重启抖音后生效。</string>
+    <string name="host_feature_colorful_danmaku_description">新生成的弹幕样式使用随机浅色，约四分之一保持白色。</string>
     <string name="host_danmaku_more">更多</string>
     <string name="host_danmaku_title">弹幕</string>
     <string name="host_danmaku_info">%1$s</string>

@@ -5,12 +5,14 @@ import io.github.nuke.oss.app.shared.dex.DexResolver
 import io.github.nuke.oss.app.shared.dex.UsesDexQueries
 import io.github.nuke.oss.app.shared.dex.methodLists
 import io.github.nuke.oss.app.shared.reflect.NamedField
+import io.github.nuke.oss.app.shared.reflect.copyHostModel
 import io.github.nuke.oss.app.shared.registry.HookEntry
 import io.github.nuke.oss.app.shared.settings.LinesOption
 import io.github.nuke.oss.app.shared.settings.OptionValues
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeatureServices
 import io.github.nuke.oss.app.tiktok.query.CommentQueries
+import io.github.nuke.oss.hook.api.HookCapability
 import io.github.nuke.oss.hook.api.HookSpec
 import io.github.nuke.oss.runtime.FeatureScope
 import io.github.nuke.oss.runtime.RuntimeFeature
@@ -28,10 +30,11 @@ internal class FilterComments(
     private val pageName: String = PAGE,
 ) : RuntimeFeature, UsesDexQueries {
     override val id = ID
-    override val dexQueries = listOf(CommentQueries.LOADED_PAGES)
     private val words = options.lines(WORDS).map { it.trim() }.filter { it.isNotEmpty() }
     private val items = NamedField("items")
     private val text = NamedField("text")
+
+    override val dexQueries = if (words.isNotEmpty()) listOf(CommentQueries.LOADED_PAGES) else emptyList()
 
     override fun install(scope: FeatureScope) {
         if (words.isEmpty()) return
@@ -45,8 +48,16 @@ internal class FilterComments(
         plans.forEachIndexed { index, (method, argument) ->
             method.isAccessible = true
             val untyped = method.parameterTypes[argument] == Any::class.java
-            scope.hooks.install(method, HookSpec(id = "FilterPage$index", before = { call ->
-                call.argument(argument)?.let { filter(it, untyped) }
+            scope.hooks.install(method, HookSpec(id = "FilterPage$index", requiredCapabilities = setOf(HookCapability.ARGUMENT_REWRITE), before = { call ->
+                val page = call.argument(argument) ?: return@HookSpec
+                if (untyped && page.javaClass.name != pageName) return@HookSpec
+                val field = items.of(page) ?: return@HookSpec
+                val list = field.get(page) as? List<*> ?: return@HookSpec
+                val kept = list.filterNotTo(ArrayList()) { comment ->
+                    val body = comment?.let { text.of(it)?.get(it) as? String }
+                    body != null && words.any { it in body }
+                }
+                if (kept.size != list.size) call.setArgument(argument, copyHostModel(page).also { field.set(it, kept) })
             }))
         }
     }
@@ -63,15 +74,6 @@ internal class FilterComments(
         }
         if (typed >= 0) return typed
         return method.parameterTypes.indexOfFirst { it == Any::class.java }.takeIf { it >= 0 && method.parameterCount == 1 }
-    }
-
-    private fun filter(page: Any, untyped: Boolean) {
-        if (untyped && page.javaClass.name != pageName) return
-        val list = items.of(page)?.get(page) as? MutableList<*> ?: return
-        for (comment in list.toList()) {
-            val body = comment?.let { text.of(it)?.get(it) as? String } ?: continue
-            if (words.any { it in body }) list.remove(comment)
-        }
     }
 
     companion object : TikTokFeature {

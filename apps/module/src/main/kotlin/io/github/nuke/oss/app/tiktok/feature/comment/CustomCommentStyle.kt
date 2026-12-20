@@ -17,6 +17,7 @@ import io.github.nuke.oss.core.Logger
 import io.github.nuke.oss.hook.api.HookSpec
 import io.github.nuke.oss.runtime.FeatureScope
 import io.github.nuke.oss.runtime.RuntimeFeature
+import java.lang.reflect.Constructor
 import java.lang.reflect.Field
 import java.lang.reflect.Modifier
 
@@ -55,10 +56,16 @@ internal class CustomCommentStyle(
         val lists = fields.filter { List::class.java.isAssignableFrom(it.type) }
         val extrasField = (lists.singleOrNull() ?: lists.filter { Modifier.isFinal(it.modifiers) }.also { check(it.size == 1) { "Expected one list field in ${request.name}, found ${lists.size}" } }.single())
         val extra = extraName.toClass(hostClassLoader)
-        val members = listOf("type", "start", "end", "userId").associateWith { name ->
+        val keys = listOf("type", "start", "end") + if (style == MENTION) listOf("userId") else emptyList()
+        val members = keys.associateWith { name ->
             extra.resolve().optional(silent = true).firstFieldOrNull { this.name = name; superclass() }?.self
                 ?: error("$extraName has no $name")
         }
+        for ((name, field) in members) {
+            val expected = if (name == "userId") String::class.java else Int::class.javaPrimitiveType
+            check(!Modifier.isStatic(field.modifiers) && field.type == expected) { "Unexpected $extraName.$name" }
+        }
+        val createExtra = extra.getDeclaredConstructor().apply { isAccessible = true }
         check(style in STYLES) { "$style is not a comment style" }
         listOf(textField, extrasField).plus(members.values).forEach { it.isAccessible = true }
         send.isAccessible = true
@@ -72,7 +79,7 @@ internal class CustomCommentStyle(
                     if (style == MENTION && userId == null) {
                         logger.log("feature=$ID user_unavailable")
                     } else {
-                        restyle(published, textField, extrasField, extra, members, userId)
+                        restyle(published, textField, extrasField, createExtra, members, userId)
                     }
                 } catch (failure: ReflectiveOperationException) {
                     logger.log("feature=$ID restyle_failed ${failure.javaClass.simpleName}")
@@ -81,7 +88,7 @@ internal class CustomCommentStyle(
         }))
     }
 
-    private fun restyle(published: Any, textField: Field, extrasField: Field, extra: Class<*>, members: Map<String, Field>, userId: String?) {
+    private fun restyle(published: Any, textField: Field, extrasField: Field, createExtra: Constructor<*>, members: Map<String, Field>, userId: String?) {
         var text = textField.get(published) as? CharSequence ?: return
         if (text.isEmpty()) return
         text = when (style) {
@@ -89,10 +96,10 @@ internal class CustomCommentStyle(
             MENTION -> "$text@"
             else -> text
         }
-        if (style != HASHTAG) textField.set(published, text)
         @Suppress("UNCHECKED_CAST")
         val extras = extrasField.get(published) as? MutableList<Any?> ?: return
-        if (extras.isEmpty()) extras += extra.resolve().firstConstructor { emptyParameters() }.create()
+        if (extras.isEmpty()) extras += createExtra.newInstance()
+        if (style != HASHTAG) textField.set(published, text)
         for (item in extras) {
             if (item == null) continue
             when (style) {
