@@ -347,6 +347,47 @@ class Libxposed102EntryTest {
         assertNull(saved)
     }
 
+    @Test fun `rejected preflight keeps runtime and reports installed resource mismatch before close`() {
+        var mismatch: String? = "degraded(installed=new,loaded=old)"
+        var blocker: String? = "media_write"
+        var failClose = false
+        var closed = 0
+        val framework = TestModernFramework()
+        val entry = Libxposed102Entry(TestProfile, { 42 to 10001 }, {
+            object : RuntimeBootstrap {
+                override fun accept(event: LoadEvent, services: BootstrapServices) = BootstrapResult.Started(object : RuntimeSessionView {
+                    override fun snapshot() = io.github.nuke.oss.core.RuntimeSnapshot(event.build, event.process, "test", services.backend.id, emptyList())
+                    override fun prepareReload() = blocker
+                    override fun installedResourceMismatch() = mismatch
+                    override fun close() { closed++; if (failClose) error("cleanup timed out") }
+                })
+            }
+        }, { true }, { false }, { "owner" })
+        entry.attachFramework(framework, Runnable {})
+        entry.onModuleLoaded(loaded())
+        entry.onPackageReady(ready())
+        var saved: Any? = null
+        val param = object : HotReloadingParam {
+            override fun getExtras(): android.os.Bundle? = null
+            override fun setSavedInstanceState(outState: Any?) { saved = outState }
+        }
+        assertFalse(entry.onHotReloading(param))
+        assertEquals(0, closed)
+        assertNull(saved)
+        assertTrue(framework.logs.any { "status=REJECTED" in it && "resources=degraded" in it })
+        mismatch = null
+        assertFalse(entry.onHotReloading(param))
+        assertTrue(framework.logs.any { "status=REJECTED" in it && "resources=compatible" in it })
+        blocker = null
+        failClose = true
+        assertFalse(entry.onHotReloading(param))
+        assertEquals(1, closed)
+        assertNull(saved)
+        assertTrue(framework.logs.any { "status=RESTART_REQUIRED phase=close" in it })
+        assertFalse(entry.onHotReloading(param))
+        assertEquals(1, closed)
+    }
+
     @Test fun `hot reload hands off ownership, replaces matching hooks atomically and unhooks stale ones`() {
         val properties = Properties()
         val oldGate = ProcessEntryGate(properties)
@@ -365,7 +406,7 @@ class Libxposed102EntryTest {
                     override fun accept(event: LoadEvent, services: BootstrapServices): BootstrapResult {
                         oldServicesSeen += services
                         return BootstrapResult.Started(object : RuntimeSessionView {
-                            override fun snapshot() = error("unused")
+                            override fun snapshot() = io.github.nuke.oss.core.RuntimeSnapshot(event.build, event.process, "test", services.backend.id, emptyList())
                             override fun close() { sessionClosed++ }
                         })
                     }
@@ -439,6 +480,8 @@ class Libxposed102EntryTest {
         assertEquals(1, oldFramework.attaches.get() - 1)
         assertTrue(oldFramework.registrations.containsKey(keepMethod))
         assertFalse(oldFramework.registrations.containsKey(dropMethod))
+        assertTrue(oldFramework.logs.any { "status=RESTART_REQUIRED phase=bootstrap" in it && "reason=ignored" in it })
+        assertFalse(oldFramework.logs.any { "status=READY_FOR_VERIFICATION" in it })
         assertFalse(ProcessEntryGate(properties).claim("xposed82"))
         assertFalse(ProcessEntryGate(properties).claim("zygisk"))
     }

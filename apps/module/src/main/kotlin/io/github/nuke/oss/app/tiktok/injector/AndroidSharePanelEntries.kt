@@ -4,13 +4,12 @@ import android.app.Activity
 import android.app.Dialog
 import android.content.Context
 import android.content.ContextWrapper
-import android.os.Handler
-import android.os.Looper
 import com.android.dx.stock.ProxyBuilder
 import com.highcapable.kavaref.KavaRef.Companion.asResolver
 import com.highcapable.kavaref.KavaRef.Companion.resolve
 import com.highcapable.kavaref.condition.type.Modifiers
 import com.highcapable.kavaref.extension.toClass
+import io.github.nuke.oss.app.shared.activity.onMainForCleanup
 import io.github.nuke.oss.app.shared.dex.DexResolver
 import io.github.nuke.oss.app.shared.dex.methods
 import io.github.nuke.oss.app.tiktok.feature.sharing.SharePanel
@@ -103,10 +102,9 @@ internal class AndroidSharePanelEntries(
         val active = AtomicBoolean(true)
         // Values never keep their weak keys, an Activity or the post.
         val panels = WeakHashMap<Dialog, WeakReference<Any>>()
-        val main = Handler(Looper.getMainLooper())
         scope.own(AutoCloseable {
             active.set(false)
-            main.post { panels.keys.toList().forEach { runCatching { if (it.isShowing) it.dismiss() } }; panels.clear() }
+            onMainForCleanup { panels.keys.toList().forEach { runCatching { if (it.isShowing) it.dismiss() } }; panels.clear() }
         })
         scope.hooks.install(bind, HookSpec(
             id = "${entry.key}:Rows",

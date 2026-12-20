@@ -20,6 +20,7 @@ import android.widget.Toast
 import io.github.nuke.oss.R
 import io.github.nuke.oss.app.shared.activity.ModulePackage
 import io.github.nuke.oss.app.shared.activity.ResumedActivity
+import io.github.nuke.oss.app.shared.activity.onMainForCleanup
 import io.github.nuke.oss.app.tiktok.feature.playback.AutoPlayButton
 import io.github.nuke.oss.app.tiktok.feature.playback.KeepAutoPlayOn
 import io.github.nuke.oss.core.BuildIdentity
@@ -83,7 +84,7 @@ internal class AndroidAutoPlayButton(private val build: BuildIdentity, private v
                 (bar as? LinearLayout)?.takeIf { it.orientation == LinearLayout.VERTICAL }
             } else activity.findViewById<ViewGroup>(android.R.id.content)
             if (parent == null) return@post unavailable()
-            switches.firstOrNull { it.parent === parent }?.let {
+            switches.firstOrNull { it.parent === parent && it.bars.isNotEmpty() }?.let {
                 it.bars += bar
                 it.show(active())
                 return@post
@@ -117,8 +118,10 @@ internal class AndroidAutoPlayButton(private val build: BuildIdentity, private v
         // Modifying the child list during detach can break the host's traversal.
         for (view in switches.toList()) if (view.bars.remove(bar) && view.bars.isEmpty()) {
             view.setOnClickListener(null)
-            switches.remove(view)
-            main.post { (view.parent as? ViewGroup)?.removeView(view) }
+            main.post {
+                (view.parent as? ViewGroup)?.removeView(view)
+                switches.remove(view)
+            }
         }
     }
 
@@ -128,7 +131,8 @@ internal class AndroidAutoPlayButton(private val build: BuildIdentity, private v
 
     override fun close() {
         closed = true
-        main.post {
+        main.removeCallbacksAndMessages(null)
+        onMainForCleanup {
             bars.forEach { it.removeOnAttachStateChangeListener(this) }
             bars.clear()
             switches.toList().forEach {

@@ -3,6 +3,7 @@ package io.github.nuke.oss.app.tiktok.injector
 import android.os.Handler
 import android.os.Looper
 import android.view.View
+import io.github.nuke.oss.app.shared.activity.onMainForCleanup
 import io.github.nuke.oss.app.tiktok.feature.feed.HideFeedComponents
 import io.github.nuke.oss.app.tiktok.feature.feed.RightButtons
 import io.github.nuke.oss.app.tiktok.sdk.screen.planRightButtons
@@ -30,7 +31,8 @@ internal class AndroidRightButtons(private val logger: Logger) : RightButtons {
 
     override fun close() {
         closed = true
-        main.post {
+        main.removeCallbacksAndMessages(null)
+        onMainForCleanup {
             for ((bar, binding) in bindings) {
                 bar.removeOnLayoutChangeListener(binding)
                 bar.removeOnAttachStateChangeListener(binding)

@@ -4,7 +4,7 @@ import io.fastkv.FastKV
 import java.io.File
 
 // Stores descriptors in the host's private directory. A different scope clears the store, so stale builds never accumulate.
-class FastKvDexCache(directory: File, private val scope: String) : DexCache {
+class FastKvDexCache(directory: File, private val scope: String) : DexCache, AutoCloseable {
     private val store: FastKV
 
     init {
@@ -28,6 +28,8 @@ class FastKvDexCache(directory: File, private val scope: String) : DexCache {
         store.clear()
         store.putString(SCOPE_KEY, scope)
     }
+
+    override fun close() = store.close()
 
     private companion object {
         const val SCOPE_KEY = "scope"

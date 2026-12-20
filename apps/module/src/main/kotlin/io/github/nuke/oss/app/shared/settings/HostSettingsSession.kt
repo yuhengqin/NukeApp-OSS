@@ -36,7 +36,18 @@ internal class HostSettingsSession(
     val mcp: McpConsole? = null,
     val rescan: ManualRescan? = null,
     val directories: MediaDirectories? = null,
+    private val lifetime: io.github.nuke.oss.runtime.RuntimeLifetime? = null,
 ) {
+    private val use = java.util.concurrent.atomic.AtomicReference<AutoCloseable?>()
+    fun reserveLaunch(): Boolean {
+        val owner = lifetime ?: return true
+        val permit = owner.begin("settings_activity") ?: return false
+        if (use.compareAndSet(null, permit)) return true
+        permit.close()
+        return false
+    }
+    fun attachActivity(): Boolean = use.get() != null || reserveLaunch()
+    fun releaseActivity() { use.getAndSet(null)?.close() }
     val promptKeywords get() = controller.promptKeywords
     fun environment(version: ModuleVersion): EnvironmentInfo = readEnvironment(version)
     fun account(): HostAccount = readAccount()

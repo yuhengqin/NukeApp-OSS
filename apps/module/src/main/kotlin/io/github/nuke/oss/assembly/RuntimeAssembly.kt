@@ -1,6 +1,8 @@
 package io.github.nuke.oss.assembly
 
 import io.github.nuke.oss.app.shared.activity.HostPromptsFactory
+import io.github.nuke.oss.app.shared.activity.focusedHostActivity
+import io.github.nuke.oss.app.shared.activity.onMainAndWait
 import io.github.nuke.oss.app.shared.integrity.ModuleSignature
 import io.github.nuke.oss.app.tiktok.TikTokHostAdapter
 import io.github.nuke.oss.common.closeAll
@@ -45,15 +47,27 @@ class RuntimeAssembly(
             val phase = if (it.phase == "before") FailurePhase.BEFORE_CALLBACK else FailurePhase.AFTER_CALLBACK
             failures?.reportFailure(it.owner.featureId, phase, it.error)
         })
-        val manager = FeatureManager(event.build.generationId, hooks, services.logger).also { failures = it }
+        val lifetime = RuntimeLifetime(event.process.packageName)
+        val manager = FeatureManager(event.build.generationId, hooks, services.logger, lifetime, event.reloading).also { failures = it }
         try {
-            adapter.register(HostEnvironment(event, services.backend.id, services.logger), manager)
-            val created = Session(event, adapter.descriptor.id, services.backend, manager, hooks)
+            adapter.register(HostEnvironment(event, services.backend.id, services.logger, lifetime), manager)
+            if (event.reloading) onMainAndWait(ReloadDeadline(5_000)) {
+                if (event.process.processName == event.process.packageName) lifetime.activityRestored = focusedHostActivity(event.process.packageName) != null
+                lifetime.recoverCurrentState()
+            }
+            val created = Session(event, adapter.descriptor.id, services.backend, manager, hooks, lifetime, services.logger)
             session = created
-            services.logger.log("runtime_ready host=${adapter.descriptor.id} backend=${services.backend.id}")
+            val active = manager.snapshot().filter { it.state == io.github.nuke.oss.core.FeatureState.ACTIVE }.map { it.id }
+            if (!event.reloading) created.recordReload(ReloadObservation(1, "RUNTIME_READY", "cold_start", created.reloadState(), active.toSet()))
+            services.logger.log("runtime_ready host=${adapter.descriptor.id} backend=${services.backend.id} pid=${event.process.pid} build=${event.build.buildId} pending=${lifetime.pendingAdaptation} expected=${lifetime.expectedFeatures().sorted().joinToString(",")} active=${active.sorted().joinToString(",")}")
             BootstrapResult.Started(created)
         } catch (error: Throwable) {
-            try { listOf(hooks, manager).asReversed().closeAll() } catch (cleanup: Throwable) {
+            try {
+                val deadline = ReloadDeadline(10_000)
+                listOf<AutoCloseable>(AutoCloseable { lifetime.close(deadline) }, hooks, AutoCloseable {
+                    if (event.reloading) onMainAndWait(deadline) { manager.close() } else manager.close()
+                }).asReversed().closeAll()
+            } catch (cleanup: Throwable) {
                 if (cleanup !== error) error.addSuppressed(cleanup)
             }
             throw error
@@ -66,11 +80,62 @@ class RuntimeAssembly(
         val backend: HookBackend,
         private val manager: FeatureManager,
         private val hooks: DefaultHookService,
+        private val lifetime: RuntimeLifetime,
+        private val logger: Logger,
     ) : RuntimeSessionView {
         val closed = AtomicBoolean()
         override fun snapshot() = RuntimeSnapshot(event.build, event.process, hostId, backend.id, manager.snapshot())
+        override fun reloadState() = ReloadState(lifetime.pendingAdaptation, lifetime.expectedFeatures(), lifetime.activityRestored)
+        override fun recordReload(observation: ReloadObservation) {
+            if (!io.github.nuke.oss.BuildConfig.DEBUG || event.process.processName != event.process.packageName || event.loaderId != "libxposed102") return
+            val directory = java.io.File(event.hostPaths?.dataDir ?: return, "no_backup/nuke")
+            val target = java.io.File(directory, "dev-reload.json")
+            val temporary = java.io.File(directory, "dev-reload.json.tmp")
+            try {
+                val json = io.github.nuke.oss.app.shared.data.MiniJson.write(mapOf(
+                    "timeMillis" to System.currentTimeMillis(), "pid" to event.process.pid, "process" to event.process.processName,
+                    "build" to event.build.buildId, "generation" to observation.generation, "status" to observation.status,
+                    "phase" to observation.phase, "pending" to observation.state.pending,
+                    "expected" to observation.state.expected.sorted(), "active" to observation.active.sorted(),
+                    "activity" to observation.state.activityRestored, "reused" to observation.reused,
+                    "retired" to observation.retired, "replacementFailures" to observation.replacementFailures, "reason" to observation.reason,
+                ))
+                temporary.outputStream().use { output -> output.write(json.toByteArray()); output.fd.sync() }
+                if (!temporary.renameTo(target)) throw java.io.IOException("Cannot publish runtime observation")
+            } catch (_: java.io.IOException) {
+                logger.log("reload_observation_write_failed")
+            } finally { temporary.delete() }
+        }
+        override fun prepareReload(): String? {
+            lifetime.prepare()?.let { return it }
+            if (!hooks.tryPauseCallbacks()) {
+                lifetime.resume()
+                return "hook_callbacks_in_flight"
+            }
+            return null
+        }
+
+        override fun installedResourceMismatch(): String? = try {
+            val app = Class.forName("android.app.ActivityThread").getMethod("currentApplication").invoke(null) as? android.app.Application
+            val installed = app?.packageManager?.getPackageInfo(event.build.moduleId, 0)?.versionName
+            when {
+                installed == null -> "compatibility_unknown"
+                installed != event.build.buildId -> "degraded(installed=$installed,loaded=${event.build.buildId},reload_or_restart_required)"
+                else -> null
+            }
+        } catch (_: ReflectiveOperationException) {
+            "compatibility_unknown"
+        } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
+            "degraded(module_unavailable,reload_or_restart_required)"
+        }
+
+        override fun closeForReload(deadline: ReloadDeadline) {
+            if (!closed.compareAndSet(false, true)) return
+            listOf<AutoCloseable>(AutoCloseable { lifetime.close(deadline) }, hooks,
+                AutoCloseable { onMainAndWait(deadline) { manager.close() } }).asReversed().closeAll()
+        }
         override fun close() {
-            if (closed.compareAndSet(false, true)) listOf<AutoCloseable>(hooks, manager).asReversed().closeAll()
+            if (closed.compareAndSet(false, true)) listOf<AutoCloseable>(AutoCloseable { lifetime.close(ReloadDeadline(10_000)) }, hooks, manager).asReversed().closeAll()
         }
     }
 }

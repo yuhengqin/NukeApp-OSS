@@ -7,6 +7,7 @@ import android.view.HapticFeedbackConstants
 import android.view.View
 import android.widget.Toast
 import io.github.nuke.oss.app.shared.activity.ResumedActivity
+import io.github.nuke.oss.app.shared.activity.onMainForCleanup
 import io.github.nuke.oss.app.tiktok.feature.feed.TextCopier
 import io.github.nuke.oss.runtime.FeatureScope
 import java.util.WeakHashMap
@@ -16,12 +17,17 @@ import java.util.WeakHashMap
 internal class AndroidTextCopier : TextCopier {
     private val activities = ResumedActivity()
     private val originals = WeakHashMap<View, Boolean>()
+    @Volatile private var installed = false
 
     override fun install(scope: FeatureScope, featureId: String) {
         activities.install(scope, featureId)
+        installed = true
         scope.own(AutoCloseable {
-            val views = synchronized(originals) { originals.entries.map { it.key to it.value }.also { originals.clear() } }
-            views.forEach { (view, original) -> view.post { view.isLongClickable = original } }
+            val views = synchronized(originals) {
+                installed = false
+                originals.entries.map { it.key to it.value }.also { originals.clear() }
+            }
+            onMainForCleanup { views.forEach { (view, original) -> view.isLongClickable = original } }
         })
     }
 
@@ -36,8 +42,11 @@ internal class AndroidTextCopier : TextCopier {
 
     override fun makeLongClickable(view: Any) {
         val target = view as? View ?: return
-        synchronized(originals) { if (!originals.containsKey(target)) originals[target] = target.isLongClickable }
-        target.isLongClickable = true
+        synchronized(originals) {
+            if (!installed) return
+            if (!originals.containsKey(target)) originals[target] = target.isLongClickable
+            target.isLongClickable = true
+        }
     }
 
     override fun confirmLongPress(view: Any) {

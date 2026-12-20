@@ -132,7 +132,7 @@ internal class AndroidSystemBars(private val bars: WindowBars) : SystemBars {
         installed = true
         scope.own(AutoCloseable {
             installed = false
-            main.post { release() }
+            onMainForCleanup { release() }
         })
     }
 

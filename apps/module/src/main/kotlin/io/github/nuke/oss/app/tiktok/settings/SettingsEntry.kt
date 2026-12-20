@@ -93,15 +93,30 @@ internal class SettingsEntry(
             "newActivity", ClassLoader::class.java, String::class.java, Intent::class.java,
         )
         val activityHook = ModuleActivityHook(newActivity, ::createSettingsActivity, logger, ID).also { it.install(scope) }
+        val injected = java.util.WeakHashMap<Activity, Unit>()
+        val active = java.util.concurrent.atomic.AtomicBoolean(true)
+        scope.own(AutoCloseable {
+            active.set(false)
+            io.github.nuke.oss.app.shared.activity.onMainForCleanup {
+                injected.keys.toList().forEach(layout::removeGroup)
+                injected.clear()
+            }
+        })
+        fun injectIfReady(host: Activity) {
+            if (!active.get() || host.isFinishing || host.isDestroyed) return
+            val type = activities.firstOrNull { it.isInstance(host) } ?: return
+            inject(host, layout, layout.fieldsOf(type), activityHook, contacts, scope.lifetime)
+            if (layout.isInserted(host)) injected[host] = Unit
+        }
+        io.github.nuke.oss.app.shared.activity.ResumedActivity().install(scope, ID, resumedActivity = ::injectIfReady)
         for (activity in activities) {
-            val fields = layout.fieldsOf(activity)
             val onCreate = activity.resolve().firstMethod { name = "onCreate"; parameters(Bundle::class) }.self
             scope.hooks.install(onCreate, HookSpec(
                 id = "InjectEntry:${activity.simpleName}",
                 after = { call ->
                     val host = call.receiver as? Activity
                     if (call.outcome is CallOutcome.Returned && host != null && !host.isFinishing && !host.isDestroyed) {
-                        inject(host, layout, fields, activityHook, contacts)
+                        injectIfReady(host)
                     }
                 },
             ))
@@ -111,9 +126,14 @@ internal class SettingsEntry(
     // Only a launch that carries this process's session becomes the module Activity; any other start of the stub
     // is the host's own screen.
     private fun createSettingsActivity(launchIntent: Any?): Any? {
-        if (HostSettingsHandoff.sessionOf(launchIntent as? Intent) == null) return null
-        return HostSettingsHandoff.ACTIVITY.toClass(SettingsEntry::class.java.classLoader, initialize = true).resolve()
-            .firstConstructor { emptyParameters() }.create()
+        val session = HostSettingsHandoff.sessionOf(launchIntent as? Intent) ?: return null
+        return try {
+            HostSettingsHandoff.ACTIVITY.toClass(SettingsEntry::class.java.classLoader, initialize = true).resolve()
+                .firstConstructor { emptyParameters() }.create()
+        } catch (error: Throwable) {
+            session.releaseActivity()
+            throw error
+        }
     }
 
     private fun inject(
@@ -122,6 +142,7 @@ internal class SettingsEntry(
         fields: SettingsLayout.Fields,
         activityHook: ModuleActivityHook,
         contacts: HostContacts,
+        lifetime: io.github.nuke.oss.runtime.RuntimeLifetime,
     ) {
         if (layout.isInserted(activity)) return
         val module = moduleContext(activity) ?: return
@@ -153,6 +174,7 @@ internal class SettingsEntry(
             mcp = mcp,
             rescan = rescan,
             directories = directories,
+            lifetime = lifetime,
         )
         // A debug build is reinstalled under the same version name, so a host process still running the earlier code can
         // find the installed resources renumbered; the row is skipped then rather than failing the host's screen.
@@ -178,12 +200,15 @@ internal class SettingsEntry(
 
     // Runs from a host click listener, outside Hook callback protection, so a failed launch must not escape.
     private fun open(activity: Activity, session: HostSettingsSession) {
+        if (!session.reserveLaunch()) return
         val stub = Intent().setComponent(activity.componentName)
         try {
             activity.startActivity(HostSettingsHandoff.intent(stub, session))
         } catch (error: ActivityNotFoundException) {
+            session.releaseActivity()
             logger.log("feature=$ID open_failed $error")
         } catch (error: SecurityException) {
+            session.releaseActivity()
             logger.log("feature=$ID open_failed $error")
         }
     }

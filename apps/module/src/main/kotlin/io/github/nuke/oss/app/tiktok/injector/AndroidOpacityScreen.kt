@@ -1,10 +1,9 @@
 package io.github.nuke.oss.app.tiktok.injector
 
 import android.graphics.Rect
-import android.os.Handler
-import android.os.Looper
 import android.view.View
 import io.github.nuke.oss.app.shared.activity.ResumedActivity
+import io.github.nuke.oss.app.shared.activity.onMainForCleanup
 import io.github.nuke.oss.app.tiktok.feature.screen.OpacityScreen
 import io.github.nuke.oss.app.tiktok.sdk.screen.CleanNode
 import io.github.nuke.oss.hook.api.HookCapability
@@ -78,7 +77,7 @@ internal class AndroidOpacityScreen(private val loader: ClassLoader, private val
         alphas.onControlsRestored = refresh
         scope.own(AutoCloseable {
             alphas.onControlsRestored = null
-            Handler(Looper.getMainLooper()).post { if (alphas.onControlsRestored == null) alphas.bind(emptyMap()) }
+            onMainForCleanup { if (alphas.onControlsRestored == null) alphas.bind(emptyMap()) }
         })
         if (!capTitle) return
         val title = loader.loadClass("com.ss.android.ugc.aweme.homepage.tab.top.ui.titlebar.MainTitleBarContainer")

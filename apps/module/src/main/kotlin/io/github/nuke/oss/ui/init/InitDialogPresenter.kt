@@ -1,12 +1,10 @@
 package io.github.nuke.oss.ui.init
 
 import android.app.Activity
-import android.app.Instrumentation
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.highcapable.kavaref.KavaRef.Companion.resolve
 import io.github.nuke.oss.app.shared.activity.ModulePackage
 import io.github.nuke.oss.app.shared.activity.ModuleResourcesContext
 import io.github.nuke.oss.app.shared.activity.restartHost
@@ -15,7 +13,6 @@ import io.github.nuke.oss.app.shared.init.InitPresenter
 import io.github.nuke.oss.app.shared.init.InitStage
 import io.github.nuke.oss.core.BuildIdentity
 import io.github.nuke.oss.core.Logger
-import io.github.nuke.oss.hook.api.HookSpec
 import io.github.nuke.oss.runtime.FeatureScope
 import io.github.nuke.oss.ui.overlay.HostOverlay
 import java.util.concurrent.atomic.AtomicBoolean
@@ -33,22 +30,15 @@ internal class InitDialogPresenter(private val build: BuildIdentity, private val
     private class Shown(val activity: Activity, val overlay: HostOverlay)
 
     override fun install(scope: FeatureScope, init: HostInit) {
-        val type = Instrumentation::class.resolve()
-        scope.hooks.install(type.firstMethod { name = "callActivityOnResume"; parameters(Activity::class) }.self, HookSpec(
-            id = "${init.id}:ActivityResumed",
-            after = { call -> (call.argument(0) as? Activity)?.let { activity -> main.post { attach(activity, init) } } },
-        ))
-        scope.hooks.install(type.firstMethod { name = "callActivityOnPause"; parameters(Activity::class) }.self, HookSpec(
-            id = "${init.id}:ActivityPaused",
-            before = { call ->
-                val activity = call.argument(0)
-                main.post { if (shown?.activity === activity) detach() }
-            },
-        ))
         installed = true
+        io.github.nuke.oss.app.shared.activity.ResumedActivity().install(scope, init.id,
+            resumedActivity = { activity -> main.post { attach(activity, init) } },
+            pausedActivity = { activity -> main.post { if (shown?.activity === activity) detach() } },
+        )
         scope.own(AutoCloseable {
             installed = false
-            main.post(::detach)
+            main.removeCallbacksAndMessages(null)
+            io.github.nuke.oss.app.shared.activity.onMainForCleanup(::detach)
         })
     }
 

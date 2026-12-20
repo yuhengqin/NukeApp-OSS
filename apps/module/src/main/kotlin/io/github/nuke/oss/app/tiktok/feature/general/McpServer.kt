@@ -83,6 +83,8 @@ internal class McpServer(
     private val lock = Any()
     private var listener: Listener? = null
     private var failure: String? = null
+    private var lifetime: io.github.nuke.oss.runtime.RuntimeLifetime? = null
+    private val retiredWorkers = ArrayList<Thread>()
 
     private class Listener(val server: Long, val port: Int, val workers: List<Thread>)
 
@@ -96,6 +98,23 @@ internal class McpServer(
     // move the server to another port without a restart. A native library that does not load does fail it.
     override fun install(scope: FeatureScope) {
         NativeMcp.ensureLoaded()
+        if (lifetime == null) {
+            lifetime = scope.lifetime
+            scope.lifetime.participate(pause = {
+                synchronized(lock) {
+                    retiredWorkers.removeAll { !it.isAlive }
+                    val count = listener?.let { NativeMcp.pause(it.server) } ?: 0
+                    when {
+                        count < 0 -> "mcp_admission_unknown"
+                        count > 0 -> "mcp_active_requests=$count"
+                        retiredWorkers.isNotEmpty() -> "mcp_retiring_workers"
+                        else -> null
+                    }
+                }
+            }, resume = { synchronized(lock) {
+                listener?.let { check(NativeMcp.resume(it.server)) { "MCP admission could not resume" } }
+            } })
+        }
         synchronized(lock) {
             active.set(true)
             listen(stored())
@@ -117,10 +136,7 @@ internal class McpServer(
             return
         }
         val workers = List(WORKERS) { index ->
-            Thread({ NativeMcp.serve(server, host) }, "Nuke-MCP-$index").apply {
-                isDaemon = true
-                start()
-            }
+            checkNotNull(lifetime).startThread("Nuke-MCP-$index", Runnable { NativeMcp.serve(server, host) })
         }
         listener = Listener(server, (answer["port"] as? Long)?.toInt() ?: config.port, workers)
         failure = null
@@ -132,6 +148,7 @@ internal class McpServer(
     private fun close() {
         val closing = listener ?: return
         listener = null
+        retiredWorkers += closing.workers
         NativeMcp.close(closing.server)
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(STOP_WAIT_MILLIS)
         try {
@@ -139,7 +156,8 @@ internal class McpServer(
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         }
-        logger.log("feature=$ID stopped port=${closing.port}")
+        retiredWorkers.removeAll { !it.isAlive }
+        logger.log("feature=$ID ${if (retiredWorkers.isEmpty()) "stopped" else "stopping"} port=${closing.port} workers_alive=${retiredWorkers.size}")
     }
 
     private fun stored(): McpConfig = McpConfig.decode(memory.read(ID, CONFIG))

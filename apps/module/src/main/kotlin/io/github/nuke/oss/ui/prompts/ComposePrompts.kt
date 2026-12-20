@@ -36,6 +36,7 @@ import io.github.nuke.oss.app.shared.activity.InfoSheet
 import io.github.nuke.oss.app.shared.activity.ModulePackage
 import io.github.nuke.oss.app.shared.activity.ModuleResourcesContext
 import io.github.nuke.oss.app.shared.activity.ResumedActivity
+import io.github.nuke.oss.app.shared.activity.onMainForCleanup
 import io.github.nuke.oss.app.shared.settings.UiConfig
 import io.github.nuke.oss.core.BuildIdentity
 import io.github.nuke.oss.core.Logger
@@ -96,7 +97,7 @@ internal class ComposePrompts(
         installed = true
         scope.own(AutoCloseable {
             installed = false
-            main.post { shown.toList().forEach(Shown::close) }
+            onMainForCleanup { shown.toList().forEach(Shown::close) }
         })
     }
 
@@ -222,7 +223,7 @@ internal class ComposePrompts(
                 actions = { NukeDialogTextButton(stringResource(cancel), { dialog.finish(onCancel) }, Modifier.weight(1f)) },
             ) { NukeDialogBodyText(stringResource(message, left)) }
         }
-        return AutoCloseable { main.post(handle::close) }
+        return AutoCloseable { onMainForCleanup(handle::close) }
     }
 
     private fun dialog(onUnavailable: () -> Unit, handle: Shown = Shown(), content: @Composable (Shown) -> Unit) = onMain(onUnavailable) { activity ->

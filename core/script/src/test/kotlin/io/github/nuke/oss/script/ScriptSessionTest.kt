@@ -333,4 +333,91 @@ class ScriptSessionTest {
         assertNull(listener.awaitStop())
         patient.close()
     }
+
+    @Test fun stoppedNotificationDoesNotProveAsyncBindingHasExited() {
+        val listener = RecordingListener()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val module = TestModule("test:block") { context ->
+            context.asyncFunction("test_block") {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    entered.countDown()
+                    release.await()
+                }
+                null
+            }
+        }
+        val session = engine.run("""__nuke.on("go", async () => { await globalThis.__nk_test_block(); });""", listener, listOf(module))
+        session.awaitStart()
+        session.emit("go", null)
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        try {
+            session.close()
+            session.close()
+            assertNull(listener.awaitStop())
+            org.junit.Assert.assertThrows(java.util.concurrent.TimeoutException::class.java) { session.awaitClosed(30) }
+            assertFalse(session.isFullyClosed)
+        } finally { release.countDown() }
+        session.awaitClosed(5_000)
+        assertTrue(session.isFullyClosed)
+        assertEquals(1, listener.stops.size)
+    }
+
+    @Test fun failedResourceCleanupIsReportedEvenAfterTheSessionStops() {
+        val local = ScriptEngine()
+        val released = CountDownLatch(1)
+        val failure = IllegalStateException("release failed")
+        val session = local.run("", modules = listOf(TestModule("test:resources") { context ->
+            context.own(AutoCloseable { released.countDown() })
+            context.own(AutoCloseable { throw failure })
+        }))
+        session.awaitStart()
+        session.close()
+        org.junit.Assert.assertSame(failure, org.junit.Assert.assertThrows(IllegalStateException::class.java) { session.awaitClosed(5_000) })
+        assertTrue(released.await(1, TimeUnit.SECONDS))
+        org.junit.Assert.assertSame(failure, org.junit.Assert.assertThrows(IllegalStateException::class.java) { local.close() })
+    }
+
+    @Test fun startupCanRejectPauseAndAdmissionResumes() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val worker = Thread { engine.run("", modules = listOf(TestModule("test:startup") {
+            entered.countDown(); release.await()
+        })) }
+        worker.start()
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        try {
+            assertEquals("script_start_in_progress", engine.pause())
+            org.junit.Assert.assertThrows(IllegalStateException::class.java) { engine.run("") }
+            engine.resume()
+        } finally { release.countDown() }
+        worker.join(5_000)
+        assertFalse(worker.isAlive)
+        assertNull(engine.pause())
+        engine.resume()
+        engine.run("").awaitStart()
+    }
+
+    @Test fun closingDuringStartupWaitsForTheTrackedSession() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val worker = Thread { engine.run("", modules = listOf(TestModule("test:startup") {
+            entered.countDown(); release.await()
+        })) }
+        worker.start()
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        try {
+            org.junit.Assert.assertThrows(IllegalStateException::class.java) { engine.close(20) }
+            org.junit.Assert.assertThrows(IllegalStateException::class.java) { engine.run("") }
+        } finally { release.countDown() }
+        worker.join(5_000)
+        assertFalse(worker.isAlive)
+        engine.close()
+    }
+
+    @Test fun anEmptyEngineClosesItsWatchdogAndCannotStartAgain() {
+        engine.close()
+        engine.close()
+        org.junit.Assert.assertThrows(IllegalStateException::class.java) { engine.run("") }
+    }
 }

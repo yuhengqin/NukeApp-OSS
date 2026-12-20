@@ -18,12 +18,14 @@ class DefaultHookService(
     private val lock = Any()
     private val targets = LinkedHashMap<Executable, TargetEntry>()
     private var closed = false
+    private var acceptingCallbacks = true
+    private var activeInvocations = 0
     private val sinkFailures = AtomicInteger()
 
     val diagnosticSinkFailures: Int get() = sinkFailures.get()
 
     override fun install(owner: HookOwner, target: Executable, spec: HookSpec): HookHandle = synchronized(lock) {
-        check(!closed) { "Hook service is closed" }
+        check(!closed && acceptingCallbacks) { "Hook service is not accepting subscriptions" }
         require(!Modifier.isAbstract(target.modifiers)) { "Abstract targets have no implementation" }
         if (target is Constructor<*>) {
             require(spec.before == null) { "Constructors only support successful after observation" }
@@ -62,10 +64,19 @@ class DefaultHookService(
         targets.values.map { TargetSnapshot(it.target.toString(), it.subscriptions.size, it.calls.get()) }
     }
 
+    // A reload freezes new subscriptions only when no old business callback is in flight. Calls already entered
+    // retain their complete before/after pair. A rejected freeze leaves the dispatcher fully active.
+    fun tryPauseCallbacks(): Boolean = synchronized(lock) {
+        if (closed || !acceptingCallbacks || activeInvocations != 0) return false
+        acceptingCallbacks = false
+        true
+    }
+
     override fun close() {
         val bindings = synchronized(lock) {
             if (closed) return
             closed = true
+            acceptingCallbacks = false
             targets.values.forEach { it.subscriptions = emptyList() }
             targets.values.map { entry -> AutoCloseable { entry.binding.retire() } }
         }
@@ -95,7 +106,14 @@ class DefaultHookService(
             val token = Token(this, frame)
             calls.incrementAndGet()
             try {
-                val snapshot = subscriptions
+                val snapshot = synchronized(lock) {
+                    if (!acceptingCallbacks) emptyList() else subscriptions.also {
+                        if (it.isNotEmpty()) {
+                            activeInvocations++
+                            token.active = true
+                        }
+                    }
+                }
                 for (subscription in snapshot) {
                     token.entered += subscription
                     subscription.spec.before?.let { callback ->
@@ -107,6 +125,7 @@ class DefaultHookService(
                 token.submittedArguments = frame.arguments.copyOf()
                 return token
             } catch (error: Throwable) {
+                if (token.active) synchronized(lock) { activeInvocations-- }
                 calls.decrementAndGet()
                 throw error
             }
@@ -128,6 +147,7 @@ class DefaultHookService(
                     }
                 }
             } finally {
+                if (invocation.active) synchronized(lock) { activeInvocations-- }
                 calls.decrementAndGet()
             }
         }
@@ -165,6 +185,7 @@ class DefaultHookService(
         val entered = ArrayList<Subscription>()
         var submittedArguments: Array<Any?> = emptyArray()
         val finished = AtomicBoolean()
+        var active = false
     }
 
     private abstract inner class ViewGuard(val token: Token) {

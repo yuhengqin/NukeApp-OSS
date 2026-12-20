@@ -1,49 +1,105 @@
 package io.github.nuke.oss.script
 
-import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
 
-// Starts script sessions and watches them for tasks that never yield. Its owner closes it, which stops every session
-// it started.
+// Owns the sessions, including ones whose stopped notifications preceded native teardown.
 class ScriptEngine(private val limits: ScriptLimits = ScriptLimits()) : AutoCloseable {
-    private val sessions = CopyOnWriteArraySet<ScriptSession>()
+    private val lock = java.lang.Object()
+    private val sessions = LinkedHashSet<ScriptSession>()
+    private val starting = HashSet<ScriptSession>()
+    private var cleanupFailure: Throwable? = null
+    private var accepting = true
+    private var closed = false
+    @Volatile private var watchdogThread: Thread? = null
     private val watchdog = Executors.newSingleThreadScheduledExecutor { runnable ->
-        Thread(runnable, "nuke-script-watchdog").apply { isDaemon = true }
+        Thread(runnable, "nuke-script-watchdog").apply { isDaemon = true; watchdogThread = this }
     }
-    @Volatile private var closed = false
 
     init {
         watchdog.scheduleWithFixedDelay({
             val now = System.nanoTime()
-            sessions.forEach { it.checkBusy(now) }
+            val tracked = synchronized(lock) { sessions.filter { it !in starting } }
+            tracked.forEach { it.checkBusy(now) }
+            synchronized(lock) { reapClosed() }
         }, WATCH_MILLIS, WATCH_MILLIS, TimeUnit.MILLISECONDS)
     }
 
-    // Starts evaluating the entry module in the background; use ScriptSession.awaitStart to wait for it. Module names
-    // must be unique.
-    fun start(definition: ScriptDefinition, modules: List<ScriptModule>, listener: ScriptSessionListener): ScriptSession {
-        check(!closed) { "The script engine is closed" }
-        val tracked = AtomicReference<ScriptSession?>()
-        val tracking = object : ScriptSessionListener by listener {
-            override fun stopped(failure: ScriptException?) {
-                tracked.get()?.let(sessions::remove)
-                listener.stopped(failure)
-            }
-        }
-        val session = ScriptSession(definition, modules, limits, tracking)
-        sessions += session
-        tracked.set(session)
-        // A session that stopped before it was tracked could not remove itself.
-        if (session.isFinished) sessions.remove(session)
-        return session
+    // Pause is reversible until teardown begins. A startup in progress prevents reload.
+    fun pause(): String? = synchronized(lock) {
+        if (closed || !accepting) return "script_engine_unavailable"
+        accepting = false
+        if (starting.isNotEmpty()) "script_start_in_progress" else null
     }
 
-    override fun close() {
-        closed = true
-        sessions.forEach { it.close() }
-        watchdog.shutdownNow()
+    fun resume() = synchronized(lock) { if (!closed) accepting = true }
+
+    fun start(definition: ScriptDefinition, modules: List<ScriptModule>, listener: ScriptSessionListener): ScriptSession {
+        val session = synchronized(lock) {
+            check(accepting && !closed) { "The script engine is not accepting new sessions" }
+            ScriptSession(definition, modules, limits, listener).also { sessions += it; starting += it }
+        }
+        try {
+            session.start()
+            return session
+        } finally {
+            synchronized(lock) {
+                starting.remove(session)
+                if (closed) session.close()
+                lock.notifyAll()
+            }
+        }
+    }
+
+    private fun reapClosed() {
+        val completed = sessions.filter { it !in starting && it.isFullyClosed }
+        for (session in completed) {
+            try { session.awaitClosed(1) } catch (error: Throwable) {
+                if (cleanupFailure == null) cleanupFailure = error
+            }
+            sessions.remove(session)
+        }
+    }
+
+    override fun close() = close(10_000)
+
+    // A timed out close leaves its tracked sessions available for another wait. Cleanup errors remain fatal.
+    fun close(timeoutMillis: Long) {
+        val end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        fun remaining(): Long = TimeUnit.NANOSECONDS.toMillis(end - System.nanoTime()).coerceAtLeast(0)
+        val tracked = synchronized(lock) {
+            accepting = false
+            closed = true
+            watchdog.shutdownNow()
+            sessions.filter { it !in starting }.forEach { it.close() }
+            while (starting.isNotEmpty()) {
+                val time = remaining()
+                check(time > 0) { "Script startup did not stop before the deadline" }
+                lock.wait(time)
+            }
+            sessions.toList()
+        }
+        tracked.forEach { it.close() }
+        var failure: Throwable? = null
+        fun attempt(action: () -> Unit) {
+            try { action() } catch (error: Throwable) {
+                if (failure == null) failure = error else if (failure !== error) failure!!.addSuppressed(error)
+            }
+        }
+        tracked.forEach { session -> attempt { session.awaitClosed(remaining()) } }
+        attempt {
+            check(watchdog.awaitTermination(remaining(), TimeUnit.MILLISECONDS)) { "Script watchdog did not terminate" }
+            watchdogThread?.let { thread ->
+                val time = remaining()
+                if (thread.isAlive && time > 0) thread.join(time)
+                check(!thread.isAlive) { "Script watchdog thread is still alive" }
+            }
+        }
+        synchronized(lock) {
+            reapClosed()
+            cleanupFailure?.let { stored -> attempt { throw stored } }
+        }
+        failure?.let { throw it }
     }
 
     private companion object {

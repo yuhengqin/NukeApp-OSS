@@ -34,6 +34,9 @@ internal object NativeMcp {
     // The port, the record of tool calls and the last-used times as JSON; null for a handle that is not open.
     external fun snapshot(server: Long): String?
 
+    external fun pause(server: Long): Int
+    external fun resume(server: Long): Boolean
+
     // Workers return from serve on their own; the port is free once the last one has.
     external fun close(server: Long)
 

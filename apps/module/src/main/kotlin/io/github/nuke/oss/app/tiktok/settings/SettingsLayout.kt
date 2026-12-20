@@ -130,6 +130,12 @@ internal class SettingsLayout(hostClassLoader: ClassLoader) {
     fun isInserted(activity: Activity): Boolean =
         activity.findViewById<ViewGroup>(android.R.id.content)?.findViewWithTag<View>(TAG) != null
 
+    fun removeGroup(activity: Activity) {
+        val group = activity.findViewById<ViewGroup>(android.R.id.content)?.findViewWithTag<ViewGroup>(TAG) ?: return
+        for (index in 0 until group.childCount) group.getChildAt(index).setOnClickListener(null)
+        (group.parent as? ViewGroup)?.removeView(group)
+    }
+
     private fun Activity.dp(value: Float): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
 
     private companion object {

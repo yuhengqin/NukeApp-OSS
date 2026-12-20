@@ -15,6 +15,7 @@ import android.widget.PopupWindow
 import android.widget.TextView
 import io.github.nuke.oss.R
 import io.github.nuke.oss.app.shared.activity.HostPrompts
+import io.github.nuke.oss.app.shared.activity.onMainForCleanup
 import io.github.nuke.oss.app.shared.dex.DexResolver
 import io.github.nuke.oss.app.shared.dex.UsesDexQueries
 import io.github.nuke.oss.app.shared.dex.methodLists
@@ -194,7 +195,7 @@ private class StickerButtons(
     init {
         scope.own(AutoCloseable {
             active.set(false)
-            Handler(Looper.getMainLooper()).post { buttons.keys.toList().forEach(::clear) }
+            onMainForCleanup { buttons.keys.toList().forEach(::clear) }
         })
     }
 
@@ -228,7 +229,7 @@ private class StickerButtons(
             media.save(activity, MediaRequest(MediaKind.STICKER, urls))
         }
         if (hold) {
-            button.setOnClickListener { prompts.toast(R.string.host_sticker_hint) }
+            button.setOnClickListener { if (active.get()) prompts.toast(R.string.host_sticker_hint) }
             button.setOnLongClickListener { save(); true }
             // The popup has a fixed height. Reserve a row from the preview so the remove action stays intact.
             val preview = row.children.filterIsInstance<ImageView>().singleOrNull() ?: return
@@ -240,7 +241,7 @@ private class StickerButtons(
             // A popup can retain and reuse its content after dismissal. Do not hold its last cell or sticker.
             button.onPopupClosed = {
                 Handler(Looper.getMainLooper()).post {
-                    if (buttons[root]?.get() === button && !button.isAttachedToWindow) clear(root)
+                    if (active.get() && buttons[root]?.get() === button && !button.isAttachedToWindow) clear(root)
                 }
             }
             row.addView(button, LinearLayout.LayoutParams(-1, height))

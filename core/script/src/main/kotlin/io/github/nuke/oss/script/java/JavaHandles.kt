@@ -13,10 +13,12 @@ internal class JavaHandles(private val maxHandles: Int) {
     private val byValue = IdentityHashMap<Any, Long>()
     private var nextId = 1L
     private var exportsSinceCollection = 0
+    private var closed = false
 
     // Returns the id and whether enough exports piled up that a garbage collection should run.
     @Synchronized
     fun export(value: Any): Pair<Long, Boolean> {
+        check(!closed) { "Java handles are closed" }
         val existing = byValue[value]
         val id = if (existing != null) {
             byId.getValue(existing).references++
@@ -53,6 +55,7 @@ internal class JavaHandles(private val maxHandles: Int) {
 
     @Synchronized
     fun clear() {
+        closed = true
         byId.clear()
         byValue.clear()
     }

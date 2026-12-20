@@ -9,6 +9,7 @@ object TestProfile : LoaderProfile {
 
     override val applicationId = "io.github.nuke.oss"
     override val buildId = "test"
+    override val hotReloadEnabled = true
     override val hostPackages: Set<String> = setOf(HOST)
     override fun createBootstrap(): RuntimeBootstrap = error("Tests inject their own bootstrap")
 }

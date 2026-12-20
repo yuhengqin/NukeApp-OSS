@@ -65,7 +65,7 @@ class TikTokHostAdapterTest {
         pending: List<DexQuery> = emptyList(),
         entries: MutableMap<String, String> = HashMap(),
         written: MutableMap<String, Boolean>? = null,
-    ) = TikTokHostAdapter({ _ ->
+    ) = TikTokHostAdapter({ _, _ ->
         val cache = object : DexCache {
             override fun get(key: String) = entries[key]
             override fun put(key: String, descriptor: String) { entries[key] = descriptor }

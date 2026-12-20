@@ -51,6 +51,22 @@ pub struct Server {
     closed: AtomicBool,
     workers: AtomicUsize,
     state: Mutex<State>,
+    admission: Mutex<Admission>,
+}
+
+#[derive(Default)]
+struct Admission {
+    paused: bool,
+    active: usize,
+}
+
+struct Request<'a>(&'a Mutex<Admission>);
+
+impl Drop for Request<'_> {
+    fn drop(&mut self) {
+        let mut admission = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        admission.active -= 1;
+    }
 }
 
 struct State {
@@ -82,6 +98,7 @@ impl Server {
             reach,
             closed: AtomicBool::new(false),
             workers: AtomicUsize::new(0),
+            admission: Mutex::new(Admission::default()),
             state: Mutex::new(State {
                 config: Arc::new(config),
                 limiter: RateLimiter::default(),
@@ -112,6 +129,36 @@ impl Server {
         json!({ "port": self.port, "audit": state.audit, "lastUsed": state.last_used })
     }
 
+    /// Freezes admission before reporting active connections, including those still reading a request.
+    pub fn pause(&self) -> usize {
+        let mut admission = self
+            .admission
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        admission.paused = true;
+        admission.active
+    }
+
+    pub fn resume(&self) {
+        let mut admission = self
+            .admission
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        admission.paused = false;
+    }
+
+    fn admit(&self) -> Option<Request<'_>> {
+        let mut admission = self
+            .admission
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if admission.paused || self.closed.load(Ordering::SeqCst) {
+            return None;
+        }
+        admission.active += 1;
+        Some(Request(&self.admission))
+    }
+
     /// Answers connections on the calling thread until `close`. A request that panics loses its connection, not the
     /// worker.
     pub fn serve(&self, host: &mut dyn Host) {
@@ -129,6 +176,9 @@ impl Server {
             if !self.reach.admits(peer.ip()) {
                 continue;
             }
+            let Some(_request) = self.admit() else {
+                continue;
+            };
             let _ = catch_unwind(AssertUnwindSafe(|| self.answer(&stream, host)));
         }
     }
@@ -288,6 +338,18 @@ fn now_millis() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pause_counts_existing_connections_and_blocks_new_admission() {
+        let server = Server::open(0, Reach::Loopback, Config::parse("{}")).unwrap();
+        let request = server.admit().unwrap();
+        assert_eq!(server.pause(), 1);
+        assert!(server.admit().is_none());
+        drop(request);
+        assert_eq!(server.pause(), 0);
+        server.resume();
+        assert!(server.admit().is_some());
+    }
 
     #[test]
     fn each_reach_admits_only_its_addresses() {

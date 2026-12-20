@@ -9,13 +9,16 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
 import io.github.nuke.oss.core.Logger
+import io.github.nuke.oss.common.closeAll
 import io.github.nuke.oss.hook.api.HookCapability
 import io.github.nuke.oss.hook.api.HookSpec
 import io.github.nuke.oss.runtime.FeatureScope
+import io.github.nuke.oss.runtime.RuntimeLifetime
 import java.io.File
 import java.io.IOException
 import java.lang.reflect.Method
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicBoolean
 
 // Starts ACTION_OPEN_DOCUMENT from the Activity in front with a request code of this picker's own and takes the answer
 // out of Activity.dispatchActivityResult before the host sees it, whichever host Activity gets it (a recreated one
@@ -25,11 +28,16 @@ import java.util.concurrent.atomic.AtomicReference
 internal class AndroidFilePicker(
     private val directory: File,
     private val logger: Logger,
-    private val background: (() -> Unit) -> Unit = { task -> Thread(task, "nuke-file-picker").start() },
+    private val background: ((() -> Unit) -> Unit)? = null,
 ) : FilePicker {
     private val activities = ResumedActivity()
     private val main by lazy { Handler(Looper.getMainLooper()) }
-    private val pending = AtomicReference<((PickResult) -> Unit)?>()
+    private val pending = AtomicReference<Pick?>()
+    private val lock = Any()
+    private val queued = mutableSetOf<Pick>()
+    @Volatile private var closed = true
+    @Volatile private var installation: Any? = null
+    private lateinit var lifetime: RuntimeLifetime
     private var featureId = "file-picker"
     private var requestCode = BASE_REQUEST
     @Volatile private var maxBytes = 0L
@@ -37,7 +45,37 @@ internal class AndroidFilePicker(
     // Where one overload keeps the request code, the result code and the data.
     private class Delivery(val method: Method, val request: Int, val result: Int, val data: Int)
 
+    private inner class Pick(val done: (PickResult) -> Unit, val permit: AutoCloseable, val owner: Any?) {
+        private val completed = AtomicBoolean()
+        fun finish(result: PickResult, closing: Boolean = false) {
+            if (!completed.compareAndSet(false, true)) return
+            try {
+                if (closing || (!closed && installation === owner)) done(result)
+            } finally {
+                permit.close()
+            }
+        }
+    }
+
+    private fun runBackground(action: () -> Unit) {
+        if (background != null) background.invoke(action)
+        else lifetime.startThread("nuke-file-picker", Runnable(action))
+    }
+
+    private fun deliver(pick: Pick, action: () -> PickResult) {
+        try {
+            runBackground { try { pick.finish(action()) } finally { pick.permit.close() } }
+        } catch (failure: Throwable) {
+            pick.permit.close()
+            throw failure
+        }
+    }
+
     override fun install(scope: FeatureScope, featureId: String) {
+        lifetime = scope.lifetime
+        closed = false
+        val owner = Any()
+        installation = owner
         this.featureId = featureId
         // Lower 16 bits only: androidx Activities reject larger request codes.
         requestCode = BASE_REQUEST + (featureId.hashCode() and 0xFF)
@@ -48,23 +86,34 @@ internal class AndroidFilePicker(
         }
         check(deliveries.isNotEmpty()) { "Activity.dispatchActivityResult(…, int, int, Intent, …) is unavailable" }
         activities.install(scope, featureId)
-        scope.own(AutoCloseable { pending.getAndSet(null)?.invoke(PickResult.Failed("closed")) })
+        scope.own(AutoCloseable {
+            val abandoned = synchronized(lock) {
+                if (installation !== owner) return@synchronized emptyList()
+                closed = true
+                installation = null
+                (queued.toList() + listOfNotNull(pending.getAndSet(null))).also { queued.clear() }
+            }
+            val releases = abandoned.map { pick -> AutoCloseable { pick.finish(PickResult.Failed("closed"), closing = true) } }
+            releases.closeAll()
+        })
         deliveries.forEachIndexed { index, delivery ->
             scope.hooks.install(delivery.method, HookSpec(
                 id = "$featureId:Picked$index",
                 requiredCapabilities = setOf(HookCapability.EARLY_RETURN),
                 before = { call ->
                     if (call.argument(delivery.request) != requestCode) return@HookSpec
-                    val done = pending.getAndSet(null) ?: return@HookSpec
+                    val (pick, limit) = synchronized(lock) {
+                        (pending.getAndSet(null) ?: return@HookSpec) to maxBytes
+                    }
                     call.returnEarly(null)
                     val activity = call.receiver as? Activity
                     val uri = (call.argument(delivery.data) as? Intent)?.data
                     when {
-                        call.argument(delivery.result) != Activity.RESULT_OK || uri == null -> background { done(PickResult.Cancelled) }
-                        activity == null -> background { done(PickResult.Failed("no activity")) }
+                        call.argument(delivery.result) != Activity.RESULT_OK || uri == null -> deliver(pick) { PickResult.Cancelled }
+                        activity == null -> deliver(pick) { PickResult.Failed("no activity") }
                         else -> {
                             val resolver = activity.contentResolver
-                            background { done(copy(resolver, uri, maxBytes)) }
+                            deliver(pick) { copy(resolver, uri, limit) }
                         }
                     }
                 },
@@ -73,20 +122,35 @@ internal class AndroidFilePicker(
     }
 
     override fun pick(mimeTypes: List<String>, maxBytes: Long, done: (PickResult) -> Unit) {
-        main.post {
-            val activity = activities.get() ?: return@post background { done(PickResult.Failed("no activity in front")) }
-            if (!pending.compareAndSet(null, done)) return@post background { done(PickResult.Failed("another pick is open")) }
-            this.maxBytes = maxBytes
-            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                .setType(mimeTypes.singleOrNull() ?: "*/*")
-                .putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes.toTypedArray())
-            try {
-                activity.startActivityForResult(intent, requestCode)
-            } catch (failure: ActivityNotFoundException) {
-                pending.set(null)
-                logger.log("feature=$featureId picker_unavailable ${failure.javaClass.simpleName}")
-                background { done(PickResult.Failed("no document picker")) }
+        val pick = synchronized(lock) {
+            val permit = if (closed) null else lifetime.begin("file_picker")
+            permit?.let { Pick(done, it, installation).also(queued::add) }
+        } ?: return done(PickResult.Failed("closed"))
+        val posted = main.post {
+            synchronized(lock) {
+                if (!queued.remove(pick) || closed) return@post
+                val activity = activities.get() ?: return@post deliver(pick) { PickResult.Failed("no activity in front") }
+                if (!pending.compareAndSet(null, pick)) return@post deliver(pick) { PickResult.Failed("another pick is open") }
+                this.maxBytes = maxBytes
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType(mimeTypes.singleOrNull() ?: "*/*")
+                    .putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes.toTypedArray())
+                try {
+                    activity.startActivityForResult(intent, requestCode)
+                } catch (failure: ActivityNotFoundException) {
+                    pending.compareAndSet(pick, null)
+                    logger.log("feature=$featureId picker_unavailable ${failure.javaClass.simpleName}")
+                    deliver(pick) { PickResult.Failed("no document picker") }
+                } catch (failure: Throwable) {
+                    pending.compareAndSet(pick, null)
+                    pick.permit.close()
+                    throw failure
+                }
             }
+        }
+        if (!posted) {
+            synchronized(lock) { queued.remove(pick) }
+            pick.finish(PickResult.Failed("main thread unavailable"))
         }
     }
 

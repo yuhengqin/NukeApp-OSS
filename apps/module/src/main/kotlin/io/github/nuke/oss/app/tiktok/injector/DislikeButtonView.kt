@@ -12,6 +12,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import io.github.nuke.oss.R
 import io.github.nuke.oss.app.shared.activity.ModulePackage
+import io.github.nuke.oss.app.shared.activity.onMainForCleanup
 import io.github.nuke.oss.app.tiktok.feature.feed.AddDislikeButton
 import io.github.nuke.oss.app.tiktok.feature.feed.DislikeButton
 import io.github.nuke.oss.app.tiktok.feature.feed.DislikePlacement
@@ -35,7 +36,7 @@ internal class AndroidDislikeButton(private val build: BuildIdentity, private va
             if (closed || column in columns) return@post
             // A preloaded column can spend arbitrarily long without measured icons.
             val listener = View.OnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
-                if (view.findViewWithTag<View>(TAG) == null) main.post { attempt(view as LinearLayout, placement, onClick) }
+                if (!closed && view.findViewWithTag<View>(TAG) == null) main.post { attempt(view as LinearLayout, placement, onClick) }
             }
             columns[column] = listener
             column.addOnLayoutChangeListener(listener)
@@ -45,10 +46,13 @@ internal class AndroidDislikeButton(private val build: BuildIdentity, private va
 
     override fun close() {
         closed = true
-        main.post {
+        onMainForCleanup {
             for ((column, listener) in columns) {
                 column.removeOnLayoutChangeListener(listener)
-                column.findViewWithTag<View>(TAG)?.let { column.removeView(it) }
+                column.findViewWithTag<View>(TAG)?.let {
+                    it.setOnClickListener(null)
+                    column.removeView(it)
+                }
             }
             columns.clear()
         }

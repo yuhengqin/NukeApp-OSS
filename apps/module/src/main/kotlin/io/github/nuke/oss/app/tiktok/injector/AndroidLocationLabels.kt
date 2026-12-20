@@ -4,14 +4,13 @@ import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
-import android.os.Handler
-import android.os.Looper
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ReplacementSpan
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import io.github.nuke.oss.app.shared.activity.onMainForCleanup
 import io.github.nuke.oss.app.tiktok.feature.feed.LocationGradientText
 import io.github.nuke.oss.app.tiktok.feature.feed.LocationLabels
 import java.util.WeakHashMap
@@ -45,7 +44,7 @@ internal class AndroidLocationLabels : LocationLabels {
 
     override fun restoreAll() {
         val labels = synchronized(decorated) { decorated.keys.toList().also { decorated.clear() } }
-        Handler(Looper.getMainLooper()).post { labels.forEach(::clearGradient) }
+        onMainForCleanup { labels.forEach(::clearGradient) }
     }
 
     private fun textViews(root: View): List<TextView> = buildList {

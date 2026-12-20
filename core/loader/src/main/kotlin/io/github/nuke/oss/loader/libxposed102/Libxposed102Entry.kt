@@ -104,34 +104,66 @@ class Libxposed102Entry internal constructor(
         session = (result as? BootstrapResult.Started)?.session
     }
 
+    private fun reloadLog(status: String, phase: String, details: String = "", level: Int = Log.INFO) {
+        log(level, "NukeApp-OSS", "libxposed102_reload status=$status phase=$phase pid=${processIds().first} process=${processName.orEmpty()} gen=$generation $details")
+    }
+
+    private fun reject(reason: String): Boolean {
+        val mismatch = try { if (session == null) "compatibility_unknown" else session?.installedResourceMismatch() } catch (_: Exception) { "compatibility_unknown" }
+        try {
+            session?.let { current ->
+                current.recordReload(ReloadObservation(generation, "REJECTED", "preflight", current.reloadState(),
+                    current.snapshot().features.filter { it.state == io.github.nuke.oss.core.FeatureState.ACTIVE }.mapTo(linkedSetOf()) { it.id },
+                    reason = "$reason resources=${mismatch ?: "compatible"}"))
+            }
+        } catch (_: Exception) {
+            reloadLog("REJECTED", "observation", "reason=diagnostic_unavailable", Log.WARN)
+        }
+        reloadLog("REJECTED", "preflight", "reason=$reason resources=${mismatch ?: "compatible"}", Log.WARN)
+        return false
+    }
+
     @Synchronized override fun onHotReloading(param: HotReloadingParam): Boolean {
-        if (reloadingOut || !packageAttempted) return false
+        if (!profile.hotReloadEnabled) return reject("disabled_build")
+        if (reloadingOut || !packageAttempted) return reject("not_ready_or_already_reloading")
         val token = ownerToken()
-        val pkg = packageName ?: return false
-        val name = processName ?: return false
-        val paths = hostPaths ?: return false
-        if (token.isBlank()) return false
+        val pkg = packageName ?: return reject("missing_package")
+        val name = processName ?: return reject("missing_process")
+        val paths = hostPaths ?: return reject("missing_paths")
+        val outgoing = session ?: return reject("no_runtime")
+        if (token.isBlank()) return reject("missing_owner")
+        val active: List<String>
+        try {
+            active = outgoing.snapshot().features.filter { it.state == io.github.nuke.oss.core.FeatureState.ACTIVE }.map { it.id }
+            outgoing.prepareReload()?.let { return reject(it) }
+        } catch (error: Throwable) {
+            reloadLog("RESTART_REQUIRED", "preflight", "reason=${error.javaClass.simpleName}", Log.ERROR)
+            return false
+        }
         reloadingOut = true
+        val closingAt = System.nanoTime()
         // Preserve underlying HookHandles so the incoming generation can atomically replace them.
         backend?.prepareHotReload()
         try {
-            session?.close()
+            outgoing.closeForReload(ReloadDeadline(10_000))
+            // Only boot JDK types cross the module ClassLoader boundary between generations.
+            val state = HashMap<String, String>(7).apply {
+                put(STATE_OWNER_TOKEN, token)
+                put(STATE_GENERATION, (generation + 1L).toString())
+                put(STATE_PROCESS_NAME, name)
+                put(STATE_PACKAGE_NAME, pkg)
+                put(STATE_DATA_DIR, paths.dataDir)
+                put(STATE_APK_PATH, paths.apkPath)
+                put(STATE_ACTIVE, active.joinToString(","))
+            }
+            param.setSavedInstanceState(state)
         } catch (error: Throwable) {
-            log(Log.WARN, "NukeApp-OSS", "libxposed102_hot_reload_close_failed ${error.javaClass.name}: ${error.message}")
+            reloadLog("RESTART_REQUIRED", "close", "reason=${error.javaClass.simpleName} detail=${error.message.orEmpty().take(200)}", Log.ERROR)
+            return false
         } finally {
             session = null
         }
-        // Only boot JDK types cross the module ClassLoader boundary between generations.
-        val state = HashMap<String, String>(6).apply {
-            put(STATE_OWNER_TOKEN, token)
-            put(STATE_GENERATION, (generation + 1L).toString())
-            put(STATE_PROCESS_NAME, name)
-            put(STATE_PACKAGE_NAME, pkg)
-            put(STATE_DATA_DIR, paths.dataDir)
-            put(STATE_APK_PATH, paths.apkPath)
-        }
-        param.setSavedInstanceState(state)
-        log(Log.INFO, "NukeApp-OSS", "libxposed102_hot_reloading gen=$generation next=${generation + 1L}")
+        reloadLog("HANDOFF", "closed", "next=${generation + 1L} closeMillis=${(System.nanoTime() - closingAt) / 1_000_000} previousActive=${active.joinToString(",")}")
         return true
     }
 
@@ -161,16 +193,16 @@ class Libxposed102Entry internal constructor(
         val dataDir = state?.get(STATE_DATA_DIR) as? String
         val apkPath = state?.get(STATE_APK_PATH) as? String
         val nextGeneration = (state?.get(STATE_GENERATION) as? String)?.toLongOrNull() ?: 0L
-        if (previousToken.isNullOrBlank() || pkg.isNullOrBlank() || savedProcess != param.processName ||
+        if (!profile.hotReloadEnabled || previousToken.isNullOrBlank() || pkg.isNullOrBlank() || savedProcess != param.processName ||
             dataDir.isNullOrBlank() || apkPath.isNullOrBlank() || nextGeneration <= 1L
         ) {
-            log(Log.WARN, "NukeApp-OSS", "libxposed102_hot_reload_rejected invalid saved state")
+            reloadLog("RESTART_REQUIRED", "incoming_preflight", "reason=invalid_state_or_disabled_build", Log.WARN)
             retireAll()
             detach()
             return
         }
         if (!handoff(previousToken)) {
-            log(Log.WARN, "NukeApp-OSS", "libxposed102_hot_reload_rejected ownership handoff denied")
+            reloadLog("RESTART_REQUIRED", "ownership", "reason=handoff_denied", Log.WARN)
             retireAll()
             detach()
             return
@@ -190,8 +222,9 @@ class Libxposed102Entry internal constructor(
         generation = nextGeneration
         val hostLoader = hostClassLoaderProvider(oldHandles)
         if (hostLoader == null) {
-            val stale = createdBackend.retireUnusedOldHandles()
-            log(Log.ERROR, "NukeApp-OSS", "libxposed102_hot_reload_failed missing host ClassLoader retired=$stale")
+            try { createdBackend.retireUnusedOldHandles() } finally {
+                reloadLog("RESTART_REQUIRED", "classloader", "reason=host_loader_unavailable", Log.ERROR)
+            }
             return
         }
         try {
@@ -206,15 +239,32 @@ class Libxposed102Entry internal constructor(
                     paths,
                     moduleApkPath = moduleApkPath(),
                     framework = frameworkInfo(),
+                    reloading = true,
                 ),
                 createdServices,
             )
             session = (result as? BootstrapResult.Started)?.session
             val retired = createdBackend.retireUnusedOldHandles()
-            log(Log.INFO, "NukeApp-OSS", "libxposed102_hot_reloaded gen=$nextGeneration reused=${oldHandles.size - retired} retired=$retired")
+            if (result is BootstrapResult.Ignored) {
+                reloadLog("RESTART_REQUIRED", "bootstrap", "reason=ignored detail=${result.reason.take(160)} retired=$retired", Log.ERROR)
+                return
+            }
+            val current = requireNotNull(session)
+            val stateNow = current.reloadState()
+            val active = current.snapshot().features.filter { it.state == io.github.nuke.oss.core.FeatureState.ACTIVE }.mapTo(linkedSetOf()) { it.id }
+            val previous = (state?.get(STATE_ACTIVE) as? String).orEmpty().split(',').filter { it.isNotBlank() && it != "Init" }.toSet()
+            val missing = stateNow.expected - active
+            val status = when {
+                stateNow.pending > 0 -> "PENDING_ADAPTATION"
+                missing.isNotEmpty() || createdBackend.replacementFailures.get() != 0 || stateNow.activityRestored == false -> "PARTIAL"
+                else -> "READY_FOR_VERIFICATION"
+            }
+            current.recordReload(ReloadObservation(generation, status, "initialized", stateNow, active,
+                createdBackend.replacements.get(), retired, createdBackend.replacementFailures.get()))
+            reloadLog(status, "initialized", "pending=${stateNow.pending} expected=${stateNow.expected.sorted().joinToString(",")} active=${active.sorted().joinToString(",")} missing=${missing.sorted().joinToString(",")} previousMissing=${(previous - active).sorted().joinToString(",")} activity=${stateNow.activityRestored} reused=${createdBackend.replacements.get()} retired=$retired replacementFailures=${createdBackend.replacementFailures.get()}")
         } catch (error: Throwable) {
-            val retired = createdBackend.retireUnusedOldHandles()
-            log(Log.ERROR, "NukeApp-OSS", "libxposed102_hot_reload_failed gen=$nextGeneration retired=$retired ${error.javaClass.name}: ${error.message}")
+            try { createdBackend.retireUnusedOldHandles() } catch (cleanup: Throwable) { error.addSuppressed(cleanup) }
+            reloadLog("RESTART_REQUIRED", "bootstrap_or_retire", "reason=${error.javaClass.simpleName} detail=${error.message.orEmpty().take(200)}", Log.ERROR)
         }
     }
 
@@ -244,6 +294,7 @@ class Libxposed102Entry internal constructor(
         internal const val STATE_PACKAGE_NAME = "packageName"
         internal const val STATE_DATA_DIR = "dataDir"
         internal const val STATE_APK_PATH = "apkPath"
+        internal const val STATE_ACTIVE = "active"
 
         private fun resolveHostClassLoader(oldHandles: List<XposedInterface.HookHandle>): ClassLoader? {
             val bootLoader = Any::class.java.classLoader

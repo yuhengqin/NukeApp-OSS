@@ -138,10 +138,10 @@ internal class TikTokServices(
 // Hooks only the Douyin main process. Features install lazily through FeatureManager, so a failed Dex lookup
 // leaves that feature FAILED without blocking the others.
 class TikTokHostAdapter internal constructor(
-    private val services: (HostPaths) -> TikTokServices,
+    private val services: (HostPaths, RuntimeLifetime) -> TikTokServices,
     private val presenter: (BuildIdentity, Logger) -> InitPresenter,
     private val prompts: HostPromptsFactory,
-    private val diagnosticsWorker: Executor = diagnosticsWorker(),
+    private val diagnosticsWorker: Executor? = null,
 ) : HostAdapter {
     internal constructor(presenter: (BuildIdentity, Logger) -> InitPresenter, prompts: HostPromptsFactory) : this(::hostServices, presenter, prompts)
 
@@ -151,13 +151,14 @@ class TikTokHostAdapter internal constructor(
         val paths = checkNotNull(environment.event.hostPaths) { "The TikTok host needs the host data and APK paths" }
         val process = HostScope.processOf(environment.event.process.packageName, environment.event.process.processName)
         if (process != HostProcess.MAIN) return registerChild(environment, manager, paths, checkNotNull(process) { "The process is outside the host scope" })
-        val host = services(paths)
+        val host = services(paths, environment.lifetime)
+        val worker = diagnosticsWorker ?: diagnosticsWorker(environment.lifetime)
         (host.switches as? MirroredSwitches)?.onFailure = { environment.logger.log("process_mirror_failed ${it.javaClass.simpleName}") }
         val loader = environment.event.hostClassLoader
         // Failures are recorded from here on. A feature with a record stays off until it is unlocked on the debug
         // page, and safe mode keeps every feature off; both still register, so the settings list and status show them.
         val recorder = FailureRecorder(
-            host.diagnostics, setOf(SettingsEntry.ID, INIT_ID), { id -> manager.setEnabled(id, false) }, environment.logger, diagnosticsWorker,
+            host.diagnostics, setOf(SettingsEntry.ID, INIT_ID), { id -> manager.setEnabled(id, false) }, environment.logger, worker,
         )
         manager.failureSink = recorder
         val locked = recorder.locked()
@@ -177,6 +178,7 @@ class TikTokHostAdapter internal constructor(
         val features = generatedHookEntries.filter { HostProcess.MAIN in it.processes }
             .flatMap { entry -> entry.create(services).map { Built(it, entry.enabledByDefault, entry) } }
         val pending = host.resolver.pending()
+        environment.lifetime.pendingAdaptation = pending.size
         if (pending.isNotEmpty()) {
             // A new host or module build: like NukeCore, install nothing this launch and let the init ask its choices,
             // analyse every query and restart the host. The features are registered so their state is still reported.
@@ -191,8 +193,10 @@ class TikTokHostAdapter internal constructor(
                     template.copy(features = template.features.filterTo(LinkedHashSet()) { id -> features.any { it.feature.id == id } })
                 },
                 enable = { id -> host.switches.write(id, true) },
+                lifetime = environment.lifetime,
             )
             manager.register(init)
+            environment.lifetime.expect(INIT_ID)
             environment.logger.log("feature=$INIT_ID init_pending queries=${pending.size}")
             manager.setEnabled(INIT_ID, true)
             return
@@ -200,12 +204,14 @@ class TikTokHostAdapter internal constructor(
         val held = locked + holdUnlocated(features, host.resolver, recorder, locked, environment.logger)
         for ((feature, default) in features) {
             manager.register(feature)
-            if (safeMode || feature.id in held) continue
+            val enabled = !safeMode && host.switches.read(feature.id, default)
+            if (enabled) environment.lifetime.expect(feature.id)
+            if (!enabled || feature.id in held) continue
             // Switches are read once here; hook callbacks never touch storage.
-            if (host.switches.read(feature.id, default)) manager.setEnabled(feature.id, true)
+            manager.setEnabled(feature.id, true)
         }
         writeMirror(environment, host, features, safeMode, held)
-        val scripts = registerScripts(environment, manager, host, loader, paths, safeMode, locked)
+        val scripts = registerScripts(environment, manager, host, loader, paths, safeMode, locked, worker)
         val collector = EnvironmentCollector(
             environment.event.loaderId, environment.event.framework,
             ProcessFacts(environment.event.process.processName, environment.event.process.pid),
@@ -231,26 +237,29 @@ class TikTokHostAdapter internal constructor(
                 }.toMap()
         }, publish = { entries, locks ->
             publishMirror(host, features, host.diagnostics.safeMode(), locks, entries)
-        })
+        }, lifetime = environment.lifetime)
         manager.register(SettingsEntry(
             controller, host.ui, host.setup, host.diagnostics, host.config, host.resolver, loader, environment.event.build, collector,
             environment.logger, scripts, activity, protocol, File(paths.dataDir, FEATURE_FILES), pets, mcp, rescan, host.directories,
         ))
         manager.setEnabled(SettingsEntry.ID, true)
+        environment.lifetime.expect(SettingsEntry.ID)
     }
 
     // Installed scripts run in the main process as features of their own, held by safe mode and failure records like
     // the rest. A broken script store only costs the scripts, never the host's features.
     private fun registerScripts(
         environment: HostEnvironment, manager: FeatureManager, host: TikTokServices, loader: ClassLoader,
-        paths: HostPaths, safeMode: Boolean, locked: Set<String>,
+        paths: HostPaths, safeMode: Boolean, locked: Set<String>, worker: Executor,
     ): ScriptRuntime? {
         return try {
             val repository = ScriptRepository(host.scriptRoot, HostScope.TIKTOK, SCRIPT_API_VERSION)
             // Resolves its host targets on the first send, so a script that never sends needs none of them.
             val sender = HostContentSender(host.resolver, loader)
+            val engine = ScriptEngine()
+            environment.lifetime.own { deadline -> engine.close(deadline.remainingMillis()) }
             ScriptRuntime(
-                repository, host.scriptStates, ScriptLogs(), manager, loader, ScriptEngine(), diagnosticsWorker,
+                repository, host.scriptStates, ScriptLogs(), manager, loader, engine, worker,
                 hold = { id ->
                     when {
                         safeMode -> ScriptHold.SAFE_MODE
@@ -261,18 +270,26 @@ class TikTokHostAdapter internal constructor(
                 // ScriptApiContractTest builds the same list to check it against the SDK's types; keep them in step.
                 hostModules = { definition, scope ->
                     val featureId = ScriptManifest.featureIdOf(definition.id)
-                    val activities = ResumedActivity().also { it.install(scope, featureId) }
+                    val activities = ResumedActivity().also { it.install(scope, featureId, recoverImmediately = true) }
                     listOf(
                         HttpModule(),
                         FsModule(repository.dataDir(definition.id), File(paths.dataDir)),
-                        UiModule(AndroidScriptUi(activities)),
+                        UiModule(scope.own(AndroidScriptUi(activities))),
                         DouyinAccountModule(DouyinAccountReader(DouyinAccountReader.service(loader)) { error ->
                             environment.logger.log("feature=$featureId account_unavailable ${error.javaClass.simpleName}")
                         }),
                         DouyinImModule(sender, sender::text),
                     )
                 },
-            ).also { it.registerAll() }
+            ).also { runtime ->
+                try { runtime.registerAll() } catch (error: Exception) {
+                    engine.close()
+                    throw error
+                }
+                environment.lifetime.participate(engine::pause, engine::resume)
+                runtime.entries().filter { it.state.enabled && it.hold == ScriptHold.NONE }
+                    .forEach { environment.lifetime.expect(it.script.manifest.featureId) }
+            }
         } catch (error: IOException) {
             environment.logger.log("scripts_unavailable ${error.javaClass.simpleName}: ${error.message}")
             null
@@ -364,7 +381,10 @@ class TikTokHostAdapter internal constructor(
         for (entry in generatedHookEntries.filter { process in it.processes }) {
             for (feature in entry.create(services)) {
                 manager.register(feature)
-                if (state.switches[feature.id] == true && feature.id !in state.locked) manager.setEnabled(feature.id, true)
+                if (state.switches[feature.id] == true) {
+                    environment.lifetime.expect(feature.id)
+                    if (feature.id !in state.locked) manager.setEnabled(feature.id, true)
+                }
             }
         }
         logger.log("child_ready process=${environment.event.process.processName} kind=$process")
@@ -406,7 +426,7 @@ private fun featureServices(
     directories: MediaDirectories? = null,
 ): TikTokFeatureServices {
         val moduleStrings = AndroidModuleStrings(environment.event.build, environment.logger)
-        val media by lazy { AndroidMediaFiles(loader, directories, environment.event.build, environment.logger) }
+        val media by lazy { AndroidMediaFiles(loader, directories, environment.event.build, environment.logger, environment.lifetime) }
         val alphas = FeedAlphas()
         val bars = WindowBars()
         return TikTokFeatureServices(
@@ -452,14 +472,25 @@ private fun featureServices(
         )
 }
 
-private fun hostServices(paths: HostPaths): TikTokServices {
+private fun hostServices(paths: HostPaths, lifetime: RuntimeLifetime): TikTokServices {
     val directory = File(paths.dataDir, "no_backup/nuke")
     val scope = buildScope(paths)
     val mirror = ProcessMirror(File(directory, TikTokHostAdapter.MIRROR_FILE))
+    // FastKV's default cached executor keeps a thread in each old ClassLoader. The session owns its executor and files.
+    val storageWorker = java.util.concurrent.Executors.newCachedThreadPool { task ->
+        lifetime.track(Thread(task, "nuke-fastkv").apply { isDaemon = true })
+    }
+    io.fastkv.FastKVConfig.setExecutor(storageWorker)
+    lifetime.own { deadline ->
+        storageWorker.shutdown()
+        check(storageWorker.awaitTermination(deadline.remainingMillis(), java.util.concurrent.TimeUnit.MILLISECONDS)) { "FastKV worker is still running" }
+    }
     val dexCache = FastKvDexCache(directory, scope)
+    lifetime.own { dexCache.close() }
     val resolver = DexResolver(dexCache, scope, DexKitSearch(paths.apkPath), generatedDexQueries)
     mirror.read(scope)?.dex?.takeIf(resolver::complete)?.let(resolver::adopt)
     val store = FastKV.Builder(directory.path, "feature-state").build()
+    lifetime.own { store.close() }
     val background = File(directory, "home-background")
     // An absent switch takes the feature's default; the settings entry writes explicit values.
     val switches = MirroredSwitches(object : FeatureSwitches {

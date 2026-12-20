@@ -9,13 +9,12 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.drawable.Drawable
-import android.os.Handler
-import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.widget.EditText
 import android.widget.TextView
+import io.github.nuke.oss.app.shared.activity.onMainForCleanup
 import io.github.nuke.oss.app.tiktok.feature.comment.CommentPanelStyle
 import java.io.File
 import java.lang.ref.WeakReference
@@ -46,7 +45,7 @@ internal class AndroidCommentPanelStyle : CommentPanelStyle {
 
     override fun close() {
         closed = true
-        Handler(Looper.getMainLooper()).post {
+        onMainForCleanup {
             bindings.values.toList().forEach { it.get()?.close() }
             bindings.clear()
             cached = null

@@ -73,7 +73,8 @@ internal class HostInit(
     // features on, and only when the choices are confirmed, so it never touches a switch the user set later.
     templates: List<FeatureTemplate> = emptyList(),
     private val enable: (featureId: String) -> Unit = {},
-    private val background: (Runnable) -> Unit = ::analysisThread,
+    private val background: ((Runnable) -> Unit)? = null,
+    private val lifetime: io.github.nuke.oss.runtime.RuntimeLifetime = io.github.nuke.oss.runtime.RuntimeLifetime(),
 ) : RuntimeFeature {
     private val running = AtomicBoolean()
     private val mutableState = MutableStateFlow(InitState(
@@ -137,9 +138,10 @@ internal class HostInit(
     }
 
     private fun startAnalysis() {
-        if (!running.compareAndSet(false, true)) return
+        val job = lifetime.begin("dex_scan") ?: return
+        if (!running.compareAndSet(false, true)) { job.close(); return }
         setStage(STARTING)
-        runAnalysis(background, ::fail, { running.set(false) }) {
+        runAnalysis(background ?: { lifetime.startThread("NukeInit", it); Unit }, ::fail, { running.set(false); job.close() }) {
             val analysis = analyze { step, done, total -> setStage(InitStage.Analyzing(step, done, total)) }
             val failed = analysis.failures.keys
             logger.log("feature=$id init_analyzed searched=${analysis.searched} failed=${failed.size} " +

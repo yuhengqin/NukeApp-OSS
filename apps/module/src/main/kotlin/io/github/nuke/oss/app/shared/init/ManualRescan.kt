@@ -31,7 +31,8 @@ internal class ManualRescan(
     private val diagnostics: DiagnosticsStore,
     private val requirements: (Set<String>) -> Map<String, UsesDexQueries>,
     private val publish: (Map<String, String>, Set<String>) -> Unit,
-    private val background: (Runnable) -> Unit = ::analysisThread,
+    private val background: ((Runnable) -> Unit)? = null,
+    private val lifetime: io.github.nuke.oss.runtime.RuntimeLifetime = io.github.nuke.oss.runtime.RuntimeLifetime(),
 ) {
     private val current = MutableStateFlow<RescanState>(RescanState.Idle)
     val state = current.asStateFlow()
@@ -39,11 +40,12 @@ internal class ManualRescan(
     @Synchronized
     fun start() {
         if (current.value is RescanState.Running) return
+        val job = lifetime.begin("manual_dex_scan") ?: return
         current.value = RescanState.Running(InitStage.Analyzing(AnalysisStep.LOADING_NATIVE, 0, 0))
-        runAnalysis(background, { error ->
+        runAnalysis(background ?: { lifetime.startThread("NukeInit", it); Unit }, { error ->
             current.value = if (error is CancellationException) RescanState.Idle
             else RescanState.Failed(error.javaClass.simpleName, mirror = false)
-        }) {
+        }, { job.close() }) {
             val (entries, analysis) = resolver.rescan(::progress)
             synchronized(this) {
                 ensureRunning()

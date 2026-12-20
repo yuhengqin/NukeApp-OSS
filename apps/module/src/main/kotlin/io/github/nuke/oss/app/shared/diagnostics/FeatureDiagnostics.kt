@@ -80,8 +80,14 @@ internal interface FailureStore {
 
 // One daemon thread that writes records off the failing thread. It starts on the first failure and lives with the
 // process, like the runtime it serves.
-internal fun diagnosticsWorker(): Executor =
-    Executors.newSingleThreadExecutor { task -> Thread(task, "nuke-diagnostics").apply { isDaemon = true } }
+internal fun diagnosticsWorker(lifetime: io.github.nuke.oss.runtime.RuntimeLifetime): Executor {
+    val worker = Executors.newSingleThreadExecutor { task -> lifetime.track(Thread(task, "nuke-diagnostics").apply { isDaemon = true }) }
+    lifetime.own { deadline ->
+        worker.shutdown()
+        check(worker.awaitTermination(deadline.remainingMillis(), java.util.concurrent.TimeUnit.MILLISECONDS)) { "Diagnostics worker is still running" }
+    }
+    return worker
+}
 
 // The host's private storage for diagnostics: the failure records, and safe mode, under which no feature is installed
 // at start except the settings entry and the init, as NukeApp's security mode keeps only its core hooks.

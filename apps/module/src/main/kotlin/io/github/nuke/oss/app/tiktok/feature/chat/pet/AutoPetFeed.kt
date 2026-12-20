@@ -49,7 +49,7 @@ internal class AutoPetFeed(
     private val accountId: () -> Long,
     private val transport: (conversationId: Method, active: () -> Boolean) -> PetFeedTransport,
     private val clock: () -> Long = System::currentTimeMillis,
-    private val startWorker: (task: () -> Unit) -> AutoCloseable = ::daemon,
+    private val startWorker: ((task: () -> Unit) -> AutoCloseable)? = null,
 ) : RuntimeFeature, UsesDexQueries, PetConsole {
     override val id = ID
     override val dexQueries = listOf(ContactQueries.SINGLE_CONVERSATION_ID)
@@ -75,10 +75,14 @@ internal class AutoPetFeed(
         plan = chosen
         intervalMillis = options.number(INTERVAL_MINUTES) * 60_000L
         active = true
-        pets = transport(conversationId) { active }
-        val worker = startWorker(::run)
+        val installed = java.util.concurrent.atomic.AtomicBoolean(true)
+        pets = transport(conversationId) { installed.get() && active }
+        val worker = startWorker?.invoke(::run) ?: scope.lifetime.startThread("nuke-pet-feed", ::run).let { thread ->
+            AutoCloseable { thread.interrupt() }
+        }
         scope.own(AutoCloseable {
             active = false
+            installed.set(false)
             worker.close()
         })
     }
@@ -174,23 +178,17 @@ internal class AutoPetFeed(
         private const val MAX_SLEEP_MILLIS = 30_000L
         private const val SEC_UID_TIMEOUT_MILLIS = 5_000L
 
-        private fun daemon(task: () -> Unit): AutoCloseable {
-            val thread = Thread(task).apply { isDaemon = true; name = "nuke-pet-feed" }
-            thread.start()
-            return AutoCloseable { thread.interrupt() }
-        }
-
         override fun create(services: TikTokFeatureServices) = with(services) {
             val account = ImAccount(hostClassLoader)
             val reader = DouyinAccountReader(DouyinAccountReader.service(hostClassLoader)) { logger.log("feature=$ID account_unavailable ${it.javaClass.simpleName}") }
-            // The account service is read on the main thread; the worker waits for the answer.
-            val secUid = { expected: Long ->
-                val answer = ArrayBlockingQueue<Result<String?>>(1)
-                scheduler.schedule(0) { answer.offer(runCatching { reader.secUid(expected.toString()) }) }
-                answer.poll(SEC_UID_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)?.getOrThrow()
-            }
             // The pet journals sit beside the streak journals in the host's no_backup directory.
             listOf(AutoPetFeed(resolver, hostClassLoader, options(ID, OPTIONS), logger, streakDirectory.resolveSibling("pet"), account::id, { conversationId, active ->
+                // The account service is read on the main thread; the worker waits for the answer.
+                val secUid = { expected: Long ->
+                    val answer = ArrayBlockingQueue<Result<String?>>(1)
+                    scheduler.schedule(0) { answer.offer(runCatching { if (active()) reader.secUid(expected.toString()) else null }) }
+                    answer.poll(SEC_UID_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)?.getOrThrow()
+                }
                 HostPetFeedTransport(PetHost(hostClassLoader, account, ConversationModels(hostClassLoader), active, logger), conversationId, secUid)
             }))
         }

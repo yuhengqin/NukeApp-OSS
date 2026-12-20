@@ -38,9 +38,9 @@ class ScriptRuntimeTest {
         manager.failureSink = FeatureFailureSink { id, phase, error -> failures += Triple(id, phase, error) }
     }
 
-    private fun newRuntime() = ScriptRuntime(
+    private fun newRuntime(worker: Executor = Executor { it.run() }) = ScriptRuntime(
         ScriptRepository(root, "com.ss.android.ugc.aweme", 1), states, logs, manager, javaClass.classLoader!!, engine,
-        Executor { it.run() }, { hold(it) },
+        worker, { hold(it) },
     )
 
     @After
@@ -109,8 +109,9 @@ class ScriptRuntimeTest {
         manager.close()
 
         val fresh = FeatureManager("gen-2", DefaultHookService(FakeHookBackend()), Logger {})
+        val freshEngine = ScriptEngine()
         val again = ScriptRuntime(
-            ScriptRepository(root, "com.ss.android.ugc.aweme", 1), states, logs, fresh, javaClass.classLoader!!, engine,
+            ScriptRepository(root, "com.ss.android.ugc.aweme", 1), states, logs, fresh, javaClass.classLoader!!, freshEngine,
             Executor { it.run() }, { if (it == "script.com.example.hello") ScriptHold.LOCKED else ScriptHold.NONE },
         )
         again.registerAll()
@@ -119,6 +120,7 @@ class ScriptRuntimeTest {
         assertEquals(FeatureState.DISABLED, statuses["script.com.example.off"])
         assertEquals(ScriptHold.LOCKED, again.entries().single { it.script.manifest.id == "com.example.hello" }.hold)
         fresh.close()
+        freshEngine.close()
     }
 
     @Test
@@ -183,5 +185,19 @@ class ScriptRuntimeTest {
         assertTrue(runtime.entries().isEmpty())
         assertEquals(FeatureState.DISABLED, manager.snapshot().single { it.id == "script.com.example.hello" }.state)
         assertTrue(values.isEmpty())
+    }
+
+    @Test fun aLateFailureNotificationCannotDisableTheReplacement() {
+        val queued = java.util.concurrent.LinkedBlockingQueue<Runnable>()
+        val runtime = newRuntime(Executor { queued.add(it) })
+        val broken = runtime.stage(simplePackage("""setTimeout(() => { Promise.reject(new Error("old")); }, 1);""").inputStream())
+        runtime.commit(broken, grant = true, enable = true)
+        val oldFailure = checkNotNull(queued.poll(5, java.util.concurrent.TimeUnit.SECONDS))
+        val replacement = runtime.stage(simplePackage("""import { info } from "nuke:log"; info("replacement");""", versionCode = 2).inputStream())
+        runtime.commit(replacement, grant = true, enable = true)
+        awaitLog("replacement")
+        oldFailure.run()
+        assertTrue(runtime.entries().single().running)
+        assertTrue(failures.isEmpty())
     }
 }

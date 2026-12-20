@@ -8,6 +8,7 @@ import io.github.nuke.oss.runtime.RuntimeBootstrap
 object ApplicationLoaderProfile : LoaderProfile {
     override val applicationId = BuildConfig.APPLICATION_ID
     override val buildId = BuildConfig.BUILD_ID
+    override val hotReloadEnabled = BuildConfig.DEBUG
     override val hostPackages = HostScope.packages
     override fun isTargetProcess(packageName: String, processName: String) = HostScope.isTargetProcess(packageName, processName)
     override fun createBootstrap(): RuntimeBootstrap = RuntimeAssembly()

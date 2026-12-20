@@ -19,6 +19,9 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.runBlocking
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
@@ -58,7 +61,7 @@ sealed interface ScriptCallResult {
 // error the script catches itself stays inside the script.
 class ScriptSession internal constructor(
     val definition: ScriptDefinition,
-    modules: List<ScriptModule>,
+    private val modules: List<ScriptModule>,
     private val limits: ScriptLimits,
     private val listener: ScriptSessionListener,
 ) : AutoCloseable {
@@ -78,20 +81,23 @@ class ScriptSession internal constructor(
     private val moduleSources = modules.associate { it.name to it.source }
     @Volatile private var valueAdapter: ScriptValueAdapter? = null
     private val gcRequested = java.util.concurrent.atomic.AtomicBoolean(false)
-    private val quickJs: QuickJs
+    private lateinit var quickJs: QuickJs
+    private val closeResult = CompletableFuture<Unit>()
+    @Volatile private var closeThread: Thread? = null
+    private val jobLock = Any()
+    private val asyncJobs = HashSet<Job>()
 
-    init {
-        require(moduleSources.size == modules.size) { "Duplicate module names" }
-        quickJs = QuickJs.create(dispatcher, BuiltinModules(moduleSources))
+    internal fun start() {
         try {
+            require(moduleSources.size == modules.size) { "Duplicate module names" }
+            quickJs = QuickJs.create(dispatcher, BuiltinModules(moduleSources))
             quickJs.memoryLimit = limits.memoryBytes
             quickJs.maxStackSize = limits.stackBytes
             defineCore()
             val context = ModuleContext()
             modules.forEach { it.bind(context) }
         } catch (error: Throwable) {
-            quickJs.close()
-            executor.shutdownNow()
+            stop(error.asScriptException("The script could not be initialized"))
             throw error
         }
         events.trySend { evaluate(BOOTSTRAP_SOURCE, "bootstrap.js", module = false) }
@@ -205,28 +211,62 @@ class ScriptSession internal constructor(
             if (state.compareAndSet(current, target)) break
         }
         started.completeExceptionally(failure ?: ScriptException(ScriptException.STOPPED, "The script was stopped"))
-        events.close()
+        events.cancel()
         pending.clear()
-        timers.values.forEach { it.cancel() }
-        timers.clear()
-        val owned = synchronized(resourceLock) { resources.asReversed().toList().also { resources.clear() } }
-        try {
-            owned.closeAll()
-        } catch (error: Throwable) {
-            listener.log(ScriptLogLevel.ERROR, "Releasing script resources failed: $error")
-        }
-        // QuickJs.close interrupts running JavaScript and then waits for it, which the script thread cannot do for
-        // itself, so the runtime is always released from a thread of its own.
-        Thread({
-            try {
-                quickJs.close()
-            } catch (error: Throwable) {
-                listener.log(ScriptLogLevel.ERROR, "Closing the runtime failed: $error")
+        // A separate thread can interrupt evaluations and wait for asynchronous host bindings without waiting on itself.
+        val closer = Thread({
+            var cleanupError: Throwable? = null
+            fun attempt(action: () -> Unit) {
+                try { action() } catch (error: Throwable) {
+                    if (cleanupError == null) cleanupError = error else if (cleanupError !== error) cleanupError!!.addSuppressed(error)
+                }
             }
+            val owned = synchronized(resourceLock) { resources.asReversed().toList().also { resources.clear() } }
+            attempt { owned.closeAll() }
+            attempt { listener.stopped(failure) }
+            attempt { if (::quickJs.isInitialized) quickJs.interruptEvaluation() }
+            timers.values.forEach { it.cancel() }
+            timers.clear()
             scope.cancel()
+            val jobs = synchronized(jobLock) { asyncJobs.toList() }
+            jobs.forEach { it.cancel() }
+            attempt { runBlocking { jobs.joinAll(); scope.coroutineContext[Job]?.join() } }
+            attempt { if (::quickJs.isInitialized) quickJs.close() }
             executor.shutdown()
-        }, "nuke-script-close").apply { isDaemon = true }.start()
-        listener.stopped(failure)
+            attempt {
+                check(executor.awaitTermination(Long.MAX_VALUE, TimeUnit.MILLISECONDS)) { "Script executor did not terminate" }
+                executor.awaitThreadExit()
+            }
+            val error = cleanupError
+            if (error == null) closeResult.complete(Unit)
+            else closeResult.completeExceptionally(error)
+        }, "nuke-script-close").apply { isDaemon = true }
+        closeThread = closer
+        closer.start()
+    }
+
+    internal val isFullyClosed: Boolean get() = closeResult.isDone && closeThread?.isAlive == false
+
+    fun awaitClosed(timeoutMillis: Long) {
+        check(!executor.isScriptThread() && Thread.currentThread() !== closeThread) { "A script cannot wait for its own closure" }
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        var error: Throwable? = null
+        try { closeResult.get(timeoutMillis, TimeUnit.MILLISECONDS) }
+        catch (failed: ExecutionException) { error = failed.cause ?: failed }
+        val worker = checkNotNull(closeThread)
+        val remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
+        if (worker.isAlive && remaining > 0) worker.join(remaining)
+        check(!worker.isAlive) { "Script close worker is still alive: ${definition.id}" }
+        error?.let { throw it }
+    }
+
+    private suspend fun trackAsync() {
+        val job = checkNotNull(currentCoroutineContext()[Job])
+        synchronized(jobLock) {
+            if (isStopped) throw CancellationException("Script is stopping")
+            asyncJobs.add(job)
+            job.invokeOnCompletion { synchronized(jobLock) { asyncJobs.remove(job) } }
+        }
     }
 
     // Collects garbage between tasks so the FinalizationRegistry callbacks that release Java handles get to run.
@@ -294,6 +334,7 @@ class ScriptSession internal constructor(
 
     private fun defineCore() {
         quickJs.asyncFunction<Unit>("__nk_loop") {
+            trackAsync()
             supervisorScope {
                 for (event in events) launch {
                     try {
@@ -349,6 +390,7 @@ class ScriptSession internal constructor(
 
         override fun asyncFunction(name: String, block: suspend (List<Any?>) -> Any?) {
             quickJs.asyncFunction(nativeName(name)) { args ->
+                trackAsync()
                 try {
                     toJs(block(args.toList()))
                 } catch (error: CancellationException) {
@@ -391,6 +433,7 @@ class ScriptSession internal constructor(
     }
 
     private fun nativeCall(args: List<Any?>, block: (List<Any?>) -> Any?): Any? = try {
+        if (isStopped) throw ScriptException(ScriptException.STOPPED, "Script is stopping")
         toJs(block(args))
     } catch (error: Throwable) {
         errorResult(error)
@@ -445,6 +488,8 @@ private class ScriptExecutor(name: String) : ThreadPoolExecutor(
     }
 
     fun isScriptThread(): Boolean = Thread.currentThread() === thread
+
+    fun awaitThreadExit() { thread?.join() }
 
     fun busyMillis(now: Long): Long {
         val since = runningSince.get()

@@ -23,6 +23,8 @@ class FeatureManager(
     private val generationId: String,
     private val service: HookService,
     private val logger: Logger,
+    private val lifetime: RuntimeLifetime = RuntimeLifetime(),
+    private val recovering: Boolean = false,
 ) : AutoCloseable {
     private data class Entry(
         val feature: RuntimeFeature,
@@ -53,9 +55,12 @@ class FeatureManager(
     }
 
     @Suppress("DEPRECATION")
-    fun setEnabled(id: String, enabled: Boolean): FeatureStatus = synchronized(lock) {
+    fun setEnabled(id: String, enabled: Boolean, ifCurrent: () -> Boolean = { true }): FeatureStatus = checkNotNull(lifetime.begin("feature_change")) {
+        "Runtime is not accepting feature changes"
+    }.use { synchronized(lock) {
         check(!closed) { "Feature manager is closed" }
         val entry = entries[id] ?: error("Unknown feature: $id")
+        if (!ifCurrent()) return@synchronized entry.status
         check(entry.status.state != FeatureState.INSTALLING) { "Feature is already installing: $id" }
         if (!enabled) {
             val scope = entry.scope
@@ -69,7 +74,7 @@ class FeatureManager(
                 throw error
             }
         } else if (entry.scope == null) {
-            val scope = FeatureScope(HookOwner(id, generationId), service)
+            val scope = FeatureScope(HookOwner(id, generationId), service, lifetime, recovering)
             entry.status = FeatureStatus(id, FeatureState.INSTALLING)
             try {
                 entry.feature.install(scope)
@@ -87,7 +92,7 @@ class FeatureManager(
         }
         logger.log("feature=$id state=${entry.status.state} ${entry.status.reason.orEmpty()}")
         entry.status
-    }
+    } }
 
     fun snapshot(): List<FeatureStatus> = synchronized(lock) { entries.values.map { it.status } }
 

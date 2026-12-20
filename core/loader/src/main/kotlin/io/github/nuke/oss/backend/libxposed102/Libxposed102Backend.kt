@@ -7,6 +7,8 @@ import java.lang.reflect.Executable
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.util.ArrayDeque
+import io.github.nuke.oss.common.closeAll
+import java.util.concurrent.atomic.AtomicInteger
 
 // Maps the real API 102 Chain to the existing portable dispatcher. No legacy API fallback.
 class Libxposed102Backend(
@@ -17,6 +19,8 @@ class Libxposed102Backend(
     private val lock = Any()
     private val reusableHandles = HashMap<Executable, ArrayDeque<XposedInterface.HookHandle>>()
     @Volatile private var preservingForReload = false
+    internal val replacements = AtomicInteger()
+    internal val replacementFailures = AtomicInteger()
 
     init {
         require(framework.apiVersion >= 102) { "libxposed API 102 or newer is required" }
@@ -30,15 +34,11 @@ class Libxposed102Backend(
         preservingForReload = true
     }
 
-    internal fun retireUnusedOldHandles(): Int {
-        val stale = synchronized(lock) {
-            val all = ArrayList<XposedInterface.HookHandle>()
-            reusableHandles.values.forEach { all.addAll(it) }
-            reusableHandles.clear()
-            all
-        }
-        stale.forEach { it.unhook() }
-        return stale.size
+    internal fun retireUnusedOldHandles(): Int = synchronized(lock) {
+        val stale = reusableHandles.values.flatMap { it.toList() }
+        reusableHandles.clear()
+        stale.map { AutoCloseable { it.unhook() } }.closeAll()
+        stale.size
     }
 
     override fun support(target: Executable, capability: HookCapability): CapabilitySupport {
@@ -62,19 +62,26 @@ class Libxposed102Backend(
         val baseline = if (target is Constructor<*>) HookCapability.CONSTRUCTOR_OBSERVE_AFTER else HookCapability.METHOD_BEFORE_AFTER
         require(support(target, baseline).level == SupportLevel.AVAILABLE)
         val hooker = Hooker(target, callbacks)
-        val reusable = synchronized(lock) {
-            reusableHandles[target]?.let { queue ->
+        val handle = synchronized(lock) {
+            val reusable = reusableHandles[target]?.let { queue ->
                 val head = queue.pollFirst()
                 if (queue.isEmpty()) reusableHandles.remove(target)
                 head
             }
-        }
-        val handle = reusable?.replaceHook(hooker)
-            ?: framework.hook(target)
+            if (reusable != null) {
+                try {
+                    reusable.replaceHook(hooker).also { replacements.incrementAndGet() }
+                } catch (error: Throwable) {
+                    replacementFailures.incrementAndGet()
+                    reusableHandles.getOrPut(target) { ArrayDeque() }.addFirst(reusable)
+                    throw error
+                }
+            } else framework.hook(target)
                 .setPriority(XposedInterface.PRIORITY_DEFAULT)
                 // The dispatcher protects bad callbacks. Deliberate target exceptions must propagate.
                 .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
                 .intercept(hooker)
+        }
         return object : BackendBinding {
             private var retired = false
             @Synchronized override fun retire() {

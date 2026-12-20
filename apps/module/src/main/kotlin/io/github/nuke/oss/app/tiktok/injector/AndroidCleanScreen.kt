@@ -11,6 +11,7 @@ import android.widget.RelativeLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import io.github.nuke.oss.app.shared.activity.ResumedActivity
+import io.github.nuke.oss.app.shared.activity.onMainForCleanup
 import io.github.nuke.oss.app.tiktok.sdk.screen.CleanNode
 import io.github.nuke.oss.app.tiktok.sdk.screen.CleanPlan
 import io.github.nuke.oss.app.tiktok.sdk.screen.CleanScreen
@@ -30,10 +31,19 @@ internal class AndroidCleanScreen(private val alphas: FeedAlphas) : CleanScreen 
     private var faded = emptyList<Hidden>()
     private var gone = emptyList<Hidden>()
     private var transparent = false
+    @Volatile private var closed = false
 
     override fun install(scope: FeatureScope, featureId: String) {
         activities.install(scope, featureId, pausedActivity = { restoreNow() })
-        scope.own(AutoCloseable { restore() })
+        scope.own(AutoCloseable {
+            closed = true
+            main.removeCallbacksAndMessages(null)
+            onMainForCleanup {
+                val changed = gone.isNotEmpty() || faded.isNotEmpty()
+                restoreNow()
+                if (changed) alphas.onControlsRestored?.invoke()
+            }
+        })
     }
 
     override fun snapshot(): CleanNode? {
@@ -44,7 +54,7 @@ internal class AndroidCleanScreen(private val alphas: FeedAlphas) : CleanScreen 
     override fun hide(plan: CleanPlan, keepClickable: Boolean) {
         val root = activities.get()?.window?.decorView ?: return
         main.post {
-            if (activities.get()?.window?.decorView !== root) return@post
+            if (closed || activities.get()?.window?.decorView !== root) return@post
             restoreNow()
             transparent = keepClickable
             faded = plan.fade.filterIsInstance<View>().map(::Hidden)
@@ -56,6 +66,7 @@ internal class AndroidCleanScreen(private val alphas: FeedAlphas) : CleanScreen 
 
     override fun restore() {
         main.post {
+            if (closed) return@post
             val changed = gone.isNotEmpty() || faded.isNotEmpty()
             restoreNow()
             if (changed) alphas.onControlsRestored?.invoke()

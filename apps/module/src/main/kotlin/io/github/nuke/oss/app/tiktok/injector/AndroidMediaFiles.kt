@@ -22,6 +22,7 @@ import com.highcapable.kavaref.extension.toClass
 import com.shakster.gifkt.GifEncoder
 import io.github.nuke.oss.R
 import io.github.nuke.oss.app.shared.activity.ModulePackage
+import io.github.nuke.oss.app.shared.activity.onMainAndWait
 import io.github.nuke.oss.app.shared.reflect.callByName
 import io.github.nuke.oss.app.shared.settings.DirectoryUnavailable
 import io.github.nuke.oss.app.shared.settings.MediaCategory
@@ -40,6 +41,7 @@ import io.github.nuke.oss.app.tiktok.sdk.media.MediaTask
 import io.github.nuke.oss.app.tiktok.sdk.media.SaveStage
 import io.github.nuke.oss.core.BuildIdentity
 import io.github.nuke.oss.core.Logger
+import io.github.nuke.oss.runtime.RuntimeLifetime
 import java.io.File
 import java.io.InputStream
 import java.lang.ref.WeakReference
@@ -59,9 +61,19 @@ internal class AndroidMediaFiles(
     private val directories: MediaDirectories?,
     private val build: BuildIdentity,
     private val logger: Logger,
+    private val lifetime: RuntimeLifetime = RuntimeLifetime(),
 ) : MediaFiles {
     private val observers = WeakHashMap<Activity, WeakReference<AndroidMediaProgress>>()
     private val pending = ConcurrentHashMap.newKeySet<Triple<MediaKind, String?, Int?>>()
+
+    init {
+        lifetime.own { deadline ->
+            onMainAndWait(deadline) {
+                observers.values.forEach { it.get()?.close() }
+                observers.clear()
+            }
+        }
+    }
 
     override fun save(activity: Any, request: MediaRequest) {
         val owner = activity as? Activity ?: return
@@ -78,29 +90,46 @@ internal class AndroidMediaFiles(
             owner.requestPermissions(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE), REQUEST_CODE)
             return notify(R.string.host_notice_media_permission)
         }
-        if (!pending.add(request.key)) return notify(R.string.host_media_pending)
-        val observer = observers[owner]?.get() ?: AndroidMediaProgress(owner, strings).also { observers[owner] = WeakReference(it) }
-        val task = MediaTask(request.kind)
-        observer.observe(task)
-        val feedback = WeakReference(observer)
-        val main = Handler(Looper.getMainLooper())
-        Thread({
-            var location: String? = null
-            val message = try {
-                val (saved, type) = saveFile(host, request, directory, task)
-                location = saved
-                if (task.kind == MediaKind.STICKER && type.mime in setOf("image/heic", "image/jpeg", "image/png")) {
-                    R.string.host_sticker_static
-                } else R.string.host_media_saved
-            } catch (failure: Exception) {
-                val reason = failureReason(task, failure)
-                logger.log("media=${task.kind} stage=${task.progress.stage} reason=${failure.javaClass.simpleName}")
-                reason
-            } finally {
-                pending.remove(request.key)
-            }
-            main.post { feedback.get()?.finish(task, message, location) }
-        }, "nuke-media").start()
+        val permit = lifetime.begin("media_write") ?: return logger.log("media=${request.kind} stage=start reason=runtime_closed")
+        if (!pending.add(request.key)) {
+            permit.close()
+            return notify(R.string.host_media_pending)
+        }
+        var observed: Pair<AndroidMediaProgress, MediaTask>? = null
+        try {
+            val observer = observers[owner]?.get() ?: AndroidMediaProgress(owner, strings).also { observers[owner] = WeakReference(it) }
+            val task = MediaTask(request.kind)
+            observed = observer to task
+            observer.observe(task)
+            val feedback = WeakReference(observer)
+            val main = Handler(Looper.getMainLooper())
+            lifetime.startThread("nuke-media", Runnable {
+                try {
+                    var location: String? = null
+                    val message = try {
+                        val (saved, type) = saveFile(host, request, directory, task)
+                        location = saved
+                        if (task.kind == MediaKind.STICKER && type.mime in setOf("image/heic", "image/jpeg", "image/png")) {
+                            R.string.host_sticker_static
+                        } else R.string.host_media_saved
+                    } catch (failure: Exception) {
+                        val reason = failureReason(task, failure)
+                        logger.log("media=${task.kind} stage=${task.progress.stage} reason=${failure.javaClass.simpleName}")
+                        reason
+                    } finally {
+                        pending.remove(request.key)
+                    }
+                    main.post { feedback.get()?.finish(task, message, location) }
+                } finally {
+                    permit.close()
+                }
+            })
+        } catch (failure: Throwable) {
+            pending.remove(request.key)
+            permit.close()
+            observed?.let { (observer, task) -> observer.finish(task, R.string.host_media_write_failed, null) }
+            throw failure
+        }
     }
 
     private fun failureReason(task: MediaTask, failure: Exception): Int = when {
@@ -152,6 +181,11 @@ internal class AndroidMediaFiles(
     }
 
     override fun saveText(context: Any, name: String, text: String): String {
+        val permit = lifetime.begin("media_write") ?: error("Media writes are unavailable while the runtime is closing")
+        return permit.use { saveTextAdmitted(context, name, text) }
+    }
+
+    private fun saveTextAdmitted(context: Any, name: String, text: String): String {
         val host = (context as? Context)?.applicationContext ?: error("No host Context to save with")
         val filename = name.filter { it.isLetterOrDigit() || it == '_' || it == '-' || it == '.' }.take(100).ifEmpty { "details.txt" }
         if (Build.VERSION.SDK_INT >= 29) {
@@ -339,7 +373,7 @@ internal class AndroidMediaFiles(
 
     private fun download(url: String, target: File, task: MediaTask, attempt: Int) {
         val connection = network { URL(url).openConnection() as HttpURLConnection }
-        task.abortPending = { Thread({ connection.disconnect() }, "nuke-disconnect").start() }
+        task.abortPending = { lifetime.track(Thread({ connection.disconnect() }, "nuke-disconnect")).start() }
         try {
             task.checkActive()
             connection.connectTimeout = TIMEOUT

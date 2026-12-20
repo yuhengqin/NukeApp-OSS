@@ -70,6 +70,7 @@ internal class AutoStreak(
         } else null
         active = true
         val thread = Thread { run(plan, sender, emoji) }.apply { isDaemon = true; name = "nuke-streak" }
+        scope.lifetime.track(thread)
         scope.own(AutoCloseable {
             active = false
             thread.interrupt()

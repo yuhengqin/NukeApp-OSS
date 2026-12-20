@@ -14,6 +14,8 @@ LSPlant 要求初始化线程允许访问 ART 的私有 JNI 成员。这里在�
 
 [resources](../resources) 中的 `module.prop`、`customize.sh`、`META-INF/com/google/android/*` 与第三方许可证通过默认 Java resources 源集进入 APK root，不做模板替换，也不需要额外资源目录注册。现代 Xposed 元数据仍位于该源集的 `META-INF/xposed`。Native 库通过 JNI libraries 在 APK 签名前一起装配，Debug 和 R8 Release 均携带三种入口，没有 flavor。
 
+仅 Debug 的 libxposed102 入口允许进程内热重载，使用默认 `src/debug/resources` 覆盖现代元数据中的 `autoHotReload`。Release 关闭该能力；XP82 和 Zygisk 更新后均需重启宿主，Zygisk 原有载荷及物理 Hook 保留到进程退出。
+
 安装器只提取当前 ABI 的 `libnuke_zygisk.so` 与同一 APK 的全部 `classes*.dex`，不下载其他载荷。APK 原字节复制并改扩展名为 ZIP 后可交给 Magisk 模块安装器；应用内导出同样只复制原字节，不能在签名后改写归档。安装器的非 Root 临时目录测试由仓库根目录的 `tools/check_zygisk_installer.py` 执行，不代表已经在设备上安装。
 
 三个入口的总体说明和各入口的限制见仓库根目录的 [README](../../../../../README.md)。

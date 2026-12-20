@@ -24,6 +24,7 @@ import com.android.dx.stock.ProxyBuilder
 import com.highcapable.kavaref.KavaRef.Companion.resolve
 import com.highcapable.kavaref.extension.toClass
 import io.github.nuke.oss.R
+import io.github.nuke.oss.app.shared.activity.onMainForCleanup
 import io.github.nuke.oss.app.shared.settings.HostContactsUnavailable
 import io.github.nuke.oss.app.tiktok.feature.sharing.FriendPrefixes
 import io.github.nuke.oss.app.tiktok.feature.sharing.PrefixGroup
@@ -46,6 +47,7 @@ import java.lang.reflect.Method
 import java.lang.reflect.Proxy
 import java.util.Collections
 import java.util.concurrent.Executors
+import java.util.concurrent.ExecutorService
 import java.util.WeakHashMap
 import kotlin.math.roundToInt
 
@@ -74,17 +76,22 @@ internal class AndroidFriendPrefixes(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?) = size > MAX_PICTURES
     }
     private val loading = HashSet<String>()
-    private val loader by lazy { Executors.newSingleThreadExecutor { task -> Thread(task, "nuke-share-avatars").apply { isDaemon = true } } }
+    private lateinit var loader: ExecutorService
 
     override fun install(scope: FeatureScope, featureId: String) {
         this.featureId = featureId
         val viewMembers = View::class.resolve()
         val describe = viewMembers.firstMethod { name = "onInitializeAccessibilityNodeInfo"; parameters(AccessibilityNodeInfo::class) }.self
         val perform = viewMembers.firstMethod { name = "performAccessibilityAction"; parameters(Int::class, Bundle::class) }.self
+        val executor = Executors.newSingleThreadExecutor { task ->
+            scope.lifetime.track(Thread(task, "nuke-share-avatars").apply { isDaemon = true })
+        }
+        loader = executor
         active = true
         scope.own(AutoCloseable {
             active = false
-            onMain {
+            executor.shutdownNow()
+            onMainForCleanup {
                 val all = synchronized(attached) { attached.values.toList().also { attached.clear() } }
                 all.forEach { it.remove() }
                 pictures.clear()
@@ -125,10 +132,11 @@ internal class AndroidFriendPrefixes(
 
     // Reads each picture not yet decoded on the worker thread and repaints the list when one arrives.
     private fun loadPictures(view: View, groups: List<PrefixGroup>, size: Int) {
+        val executor = loader
         for (avatar in groups.mapNotNull { it.avatar }) {
             if (avatar.key in pictures || !loading.add(avatar.key)) continue
             val list = WeakReference(view)
-            loader.execute {
+            executor.execute {
                 val bitmap = try {
                     avatar.load()?.let { decodePicture(it, size) }
                 } catch (failure: IOException) {
@@ -139,8 +147,9 @@ internal class AndroidFriendPrefixes(
                     null.also { logger.log("feature=$featureId avatar_failed ${failure.javaClass.simpleName}") }
                 }
                 main.post {
+                    if (!active || loader !== executor) return@post
                     loading -= avatar.key
-                    if (bitmap != null && active) {
+                    if (bitmap != null) {
                         pictures[avatar.key] = bitmap
                         list.get()?.invalidate()
                     }

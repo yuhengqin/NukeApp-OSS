@@ -142,6 +142,36 @@ pub extern "system" fn Java_io_github_nuke_oss_app_tiktok_mcp_NativeMcp_snapshot
     text(&mut env, snapshot.ok().flatten())
 }
 
+// The handle remains valid on rejection so the outgoing generation can resume request admission.
+#[no_mangle]
+pub extern "system" fn Java_io_github_nuke_oss_app_tiktok_mcp_NativeMcp_pause(
+    _env: EnvUnowned<'_>,
+    _receiver: JObject<'_>,
+    handle: jlong,
+) -> jint {
+    std::panic::catch_unwind(|| server(handle).map(|server| server.pause() as jint))
+        .ok()
+        .flatten()
+        .unwrap_or(-1)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_nuke_oss_app_tiktok_mcp_NativeMcp_resume(
+    _env: EnvUnowned<'_>,
+    _receiver: JObject<'_>,
+    handle: jlong,
+) -> jboolean {
+    std::panic::catch_unwind(|| {
+        if let Some(server) = server(handle) {
+            server.resume();
+            true
+        } else {
+            false
+        }
+    })
+    .unwrap_or(false)
+}
+
 /// Stops a server and forgets its handle. Its workers return from `serve` on their own; the port is free once the last
 /// one has. Safe to call twice.
 #[no_mangle]

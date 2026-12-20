@@ -7,6 +7,7 @@ interface LoaderProfile {
     val applicationId: String
     val buildId: String
     val hostPackages: Set<String>
+    val hotReloadEnabled: Boolean get() = false
     fun createBootstrap(): RuntimeBootstrap
 
     // Whether the entries start the runtime in this process of the package. The default is the main process only.

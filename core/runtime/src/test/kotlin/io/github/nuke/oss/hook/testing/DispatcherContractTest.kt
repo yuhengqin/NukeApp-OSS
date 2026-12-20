@@ -186,11 +186,15 @@ class DispatcherContractTest {
             }, after = { it.returnValue("paired") }))
             val call = executor.submit<Any?> { backend.call(echo, null, "first") }
             assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertFalse(hooks.tryPauseCallbacks())
             handle.close()
             assertEquals("second", backend.call(echo, null, "second"))
             resume.countDown()
             assertEquals("paired", call.get(5, TimeUnit.SECONDS))
             assertEquals(0, hooks.snapshot().single().inFlight)
+            hooks.install(owner, echo, HookSpec("active", before = { it.returnEarly("new") }))
+            assertTrue(hooks.tryPauseCallbacks())
+            assertEquals("third", backend.call(echo, null, "third"))
         } finally { resume.countDown(); executor.shutdownNow() }
     }
 

@@ -15,8 +15,10 @@ import kotlin.coroutines.resumeWithException
 // nuke:ui on the host Activity in front. Dialogs are titled with the script's name and use the platform's own button
 // labels unless the script names them; the script waits until the user dismisses one, and a session that stops while
 // a dialog is open closes it.
-internal class AndroidScriptUi(private val activities: ResumedActivity) : ScriptUi {
+internal class AndroidScriptUi(private val activities: ResumedActivity) : ScriptUi, AutoCloseable {
     private val main by lazy { Handler(Looper.getMainLooper()) }
+    @Volatile private var closed = false
+    private val dialogs = mutableSetOf<AlertDialog>()
 
     override suspend fun toast(script: String, message: String, long: Boolean) = onMain { activity, done ->
         Toast.makeText(activity.applicationContext, "$script: $message", if (long) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
@@ -50,19 +52,35 @@ internal class AndroidScriptUi(private val activities: ResumedActivity) : Script
     // dialog, if any, so a cancelled caller can close it.
     private suspend fun <T> onMain(show: (Activity, done: (T) -> Unit) -> AlertDialog?): T = suspendCancellableCoroutine { continuation ->
         main.post {
+            if (!continuation.isActive) return@post
+            if (closed) {
+                continuation.cancel()
+                return@post
+            }
             val activity = activities.get()
             if (activity == null) {
                 continuation.resumeWithException(ScriptException(ScriptException.UNAVAILABLE, "No host screen is in front"))
                 return@post
             }
             var answered = false
-            val dialog = show(activity) { value ->
+            var dialog: AlertDialog? = null
+            dialog = show(activity) { value ->
+                dialog?.let(dialogs::remove)
                 if (!answered) {
                     answered = true
                     if (continuation.isActive) continuation.resume(value)
                 }
             }
-            continuation.invokeOnCancellation { main.post { dialog?.dismiss() } }
+            if (!answered) dialog?.let(dialogs::add)
+            continuation.invokeOnCancellation { main.post { dialog?.let { dialogs.remove(it); it.dismiss() } } }
+        }
+    }
+
+    override fun close() {
+        closed = true
+        io.github.nuke.oss.app.shared.activity.onMainForCleanup {
+            dialogs.toList().forEach { it.dismiss() }
+            dialogs.clear()
         }
     }
 

@@ -53,6 +53,7 @@ internal class ScriptRuntime(
 ) {
     private val registered = ConcurrentHashMap.newKeySet<String>()
     private val sessions = ConcurrentHashMap<String, ScriptSession>()
+    private val installations = ConcurrentHashMap<String, Any>()
     private val failures = ConcurrentHashMap<String, String>()
     private val changes = MutableStateFlow(0L)
     val revision: StateFlow<Long> get() = changes
@@ -196,9 +197,12 @@ internal class ScriptRuntime(
                 config = schemaOf(script).values(state.config),
             )
             val java = JavaModule(loader)
+            val installation = Any()
+            installations[scriptId] = installation
+            scope.own(AutoCloseable { installations.remove(scriptId, installation) })
             val modules = CORE_MODULES + java + HookModule(java, scope.hooks) + hostModules(definition, scope)
             // The session starts in the background; a failure after this point arrives through the listener.
-            val session = engine.start(definition, modules, Listener(scriptId, id))
+            val session = engine.start(definition, modules, Listener(scriptId, id, installation))
             sessions[scriptId] = session
             scope.own(AutoCloseable {
                 sessions.remove(scriptId, session)
@@ -208,7 +212,7 @@ internal class ScriptRuntime(
         }
     }
 
-    private inner class Listener(private val scriptId: String, private val featureId: String) : ScriptSessionListener {
+    private inner class Listener(private val scriptId: String, private val featureId: String, private val installation: Any) : ScriptSessionListener {
         override fun log(level: ScriptLogLevel, message: String) = logs.add(scriptId, level, message)
 
         override fun scriptError(where: String, message: String) = logs.add(scriptId, ScriptLogLevel.ERROR, "$where: $message")
@@ -219,13 +223,18 @@ internal class ScriptRuntime(
                 changed()
                 return
             }
+            if (installations[scriptId] !== installation) return
             logs.add(scriptId, ScriptLogLevel.ERROR, "Stopped: ${failure.code} ${failure.message}")
-            failures[scriptId] = "${failure.code}: ${failure.message}"
             // The session may stop on its own thread, which must not wait on the feature manager.
             worker.execute {
-                manager.reportFailure(featureId, FailurePhase.INSTALL, failure)
                 try {
-                    manager.setEnabled(featureId, false)
+                    manager.setEnabled(featureId, false) {
+                        if (installations[scriptId] !== installation) false else {
+                            failures[scriptId] = "${failure.code}: ${failure.message}"
+                            manager.reportFailure(featureId, FailurePhase.INSTALL, failure)
+                            true
+                        }
+                    }
                 } catch (_: IllegalStateException) {
                 }
                 changed()

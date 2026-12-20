@@ -72,7 +72,7 @@ class HostSettingsActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!resourcesReady) {
+        if (!resourcesReady || HostSettingsHandoff.sessionOf(intent)?.attachActivity() != true) {
             finish()
             return
         }
@@ -115,6 +115,11 @@ class HostSettingsActivity : ComponentActivity() {
                 scripts = scripts,
             )
         }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (!isChangingConfigurations) HostSettingsHandoff.sessionOf(intent)?.releaseActivity()
     }
 
     override fun onResume() {

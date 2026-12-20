@@ -38,7 +38,7 @@ internal class AutoSparkClaim(
     private val claims: (friends: Set<Long>, active: () -> Boolean) -> SparkClaim,
     private val clock: () -> Long = System::currentTimeMillis,
     private val zone: () -> ZoneId = ZoneId::systemDefault,
-    private val startWorker: (task: () -> Unit) -> AutoCloseable = ::daemon,
+    private val startWorker: ((task: () -> Unit) -> AutoCloseable)? = null,
 ) : RuntimeFeature, UsesDexQueries {
     override val id = ID
     // The friend list with its streak days, which decides the chats a reward may be asked for.
@@ -59,7 +59,9 @@ internal class AutoSparkClaim(
         minute = options.number(MINUTE).toInt()
         active = true
         claim = claims(friends) { active }
-        val worker = startWorker(::run)
+        val worker = startWorker?.invoke(::run) ?: scope.lifetime.startThread("nuke-spark-claim", ::run).let { thread ->
+            AutoCloseable { thread.interrupt() }
+        }
         scope.own(AutoCloseable {
             active = false
             worker.close()
@@ -137,12 +139,6 @@ internal class AutoSparkClaim(
         private const val ACCOUNT_RETRY_MILLIS = 15_000L
         private const val MIN_SLEEP_MILLIS = 1_000L
         private const val MAX_SLEEP_MILLIS = 60_000L
-
-        private fun daemon(task: () -> Unit): AutoCloseable {
-            val thread = Thread(task).apply { isDaemon = true; name = "nuke-spark-claim" }
-            thread.start()
-            return AutoCloseable { thread.interrupt() }
-        }
 
         // The claim's host access is built at install: the features are created before the Dex queries are located.
         override fun create(services: TikTokFeatureServices) = with(services) {

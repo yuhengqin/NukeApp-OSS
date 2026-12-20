@@ -31,6 +31,7 @@ internal class AndroidMediaProgress(private val owner: Activity, private val str
     private val tasks = mutableMapOf<MediaTask, Runnable>()
     private val scale = owner.resources.displayMetrics.density
     private var serial = 0
+    private var closed = false
     // The comment menu can stay open after its save action. A decor child would be behind that menu.
     private val windowDelegate = lazy {
         Dialog(owner, android.R.style.Theme_Translucent_NoTitleBar).apply {
@@ -49,6 +50,7 @@ internal class AndroidMediaProgress(private val owner: Activity, private val str
     private val panel by windowDelegate
 
     fun observe(task: MediaTask) {
+        if (closed) return
         val index = ++serial
         if (tasks.isEmpty()) owner.application.registerActivityLifecycleCallbacks(this)
         val title = strings.getString(when (task.kind) {
@@ -103,6 +105,7 @@ internal class AndroidMediaProgress(private val owner: Activity, private val str
     }
 
     fun finish(task: MediaTask, message: Int, location: String?) {
+        if (closed) return
         main.removeCallbacks(tasks.remove(task) ?: return)
         rows.findViewWithTag<LinearLayout>(task)?.let(rows::removeView)
         if (tasks.isEmpty()) detach()
@@ -117,6 +120,12 @@ internal class AndroidMediaProgress(private val owner: Activity, private val str
         tasks.clear()
         if (windowDelegate.isInitialized() && panel.isShowing) panel.dismiss()
         rows.removeAllViews()
+    }
+
+    fun close() {
+        if (closed) return
+        closed = true
+        detach()
     }
 
     override fun onActivityPaused(activity: Activity) { if (activity === owner) detach() }
