@@ -138,7 +138,7 @@ internal class TikTokServices(
 // Hooks only the Douyin main process. Features install lazily through FeatureManager, so a failed Dex lookup
 // leaves that feature FAILED without blocking the others.
 class TikTokHostAdapter internal constructor(
-    private val services: (HostPaths, String) -> TikTokServices,
+    private val services: (HostPaths) -> TikTokServices,
     private val presenter: (BuildIdentity, Logger) -> InitPresenter,
     private val prompts: HostPromptsFactory,
     private val diagnosticsWorker: Executor = diagnosticsWorker(),
@@ -151,7 +151,7 @@ class TikTokHostAdapter internal constructor(
         val paths = checkNotNull(environment.event.hostPaths) { "The TikTok host needs the host data and APK paths" }
         val process = HostScope.processOf(environment.event.process.packageName, environment.event.process.processName)
         if (process != HostProcess.MAIN) return registerChild(environment, manager, paths, checkNotNull(process) { "The process is outside the host scope" })
-        val host = services(paths, environment.event.build.buildId)
+        val host = services(paths)
         (host.switches as? MirroredSwitches)?.onFailure = { environment.logger.log("process_mirror_failed ${it.javaClass.simpleName}") }
         val loader = environment.event.hostClassLoader
         // Failures are recorded from here on. A feature with a record stays off until it is unlocked on the debug
@@ -329,7 +329,7 @@ class TikTokHostAdapter internal constructor(
     private fun registerChild(environment: HostEnvironment, manager: FeatureManager, paths: HostPaths, process: HostProcess) {
         val logger = environment.logger
         val directory = File(paths.dataDir, "no_backup/nuke")
-        val scope = buildScope(paths, environment.event.build.buildId)
+        val scope = buildScope(paths)
         val state = ProcessMirror(File(directory, MIRROR_FILE)).read(scope)
         if (state == null) return logger.log("child_skipped process=${environment.event.process.processName} no_mirror")
         if (state.safeMode) return logger.log("child_skipped process=${environment.event.process.processName} safe_mode")
@@ -387,9 +387,9 @@ internal class MirroredSwitches(private val inner: FeatureSwitches, private val 
     }
 }
 
-private fun buildScope(paths: HostPaths, buildId: String): String {
+internal fun buildScope(paths: HostPaths): String {
     val apk = File(paths.apkPath)
-    return "$buildId|${apk.length()}|${apk.lastModified()}"
+    return "dex-v1|${apk.length()}|${apk.lastModified()}"
 }
 
 // What every feature of this host is built from. The UI pieces are the Android ones; a child process builds the same
@@ -452,9 +452,9 @@ private fun featureServices(
         )
 }
 
-private fun hostServices(paths: HostPaths, buildId: String): TikTokServices {
+private fun hostServices(paths: HostPaths): TikTokServices {
     val directory = File(paths.dataDir, "no_backup/nuke")
-    val scope = buildScope(paths, buildId)
+    val scope = buildScope(paths)
     val mirror = ProcessMirror(File(directory, TikTokHostAdapter.MIRROR_FILE))
     val dexCache = FastKvDexCache(directory, scope)
     val resolver = DexResolver(dexCache, scope, DexKitSearch(paths.apkPath), generatedDexQueries)

@@ -1,12 +1,17 @@
 from __future__ import annotations
 
 import math
+import csv
+import io
+import os
+import shutil
+import uuid
 import subprocess
 import time
 from pathlib import Path
 from typing import Any
 
-from .device import HOST_PACKAGE, adb_cmd, adb_shell, connect_u2
+from .device import HOST_PACKAGE, adb_cmd, adb_shell, connect_u2, checked_target, _bounds, require_focus, _check_gesture_endpoints
 
 
 def _percentile(sorted_vals: list[float], pct: float) -> float | None:
@@ -50,8 +55,9 @@ def _parse_gfxinfo(text: str) -> dict[str, Any]:
     jank_16 = sum(1 for v in durations_ms if v > 16.67)
     return {
         "frames": len(durations_ms),
+        "valid": bool(durations_ms),
         "jankOver16_67ms": jank_16,
-        "jankPercent": round(jank_16 * 100.0 / len(durations_ms), 2) if durations_ms else None,
+        "referenceOver16_67Percent": round(jank_16 * 100.0 / len(durations_ms), 2) if durations_ms else None,
         "p50Ms": _percentile(durations_ms, 50),
         "p90Ms": _percentile(durations_ms, 90),
         "p95Ms": _percentile(durations_ms, 95),
@@ -59,17 +65,59 @@ def _parse_gfxinfo(text: str) -> dict[str, Any]:
     }
 
 
+def _frame_timeline(trace: Path) -> dict[str, Any]:
+    local = Path(__file__).resolve().parents[3] / "artifacts/toolchain/trace_processor"
+    binary = os.environ.get("TRACE_PROCESSOR_BIN") or shutil.which("trace_processor_shell") or (str(local) if local.is_file() else None)
+    if not binary:
+        return {"valid": False, "reason": "trace_processor_unavailable"}
+    # Compare each app surface-frame token with the corresponding scheduler prediction. Grouping tokens avoids
+    # counting one frame once per layer; the expected budget varies with the actual frame timeline.
+    query = f"""
+    WITH expected AS (
+      SELECT upid, surface_frame_token AS token, max(ts+dur) AS deadline, max(dur) AS budget
+      FROM expected_frame_timeline_slice WHERE dur > 0 AND surface_frame_token IS NOT NULL GROUP BY upid, token
+    ), actual AS (
+      SELECT a.upid, a.surface_frame_token AS token, max(a.ts+a.dur) AS finished, max(a.dur) AS duration
+      FROM actual_frame_timeline_slice a JOIN process p USING(upid)
+      WHERE p.name = '{HOST_PACKAGE}' AND a.dur > 0 AND a.surface_frame_token IS NOT NULL GROUP BY a.upid, token
+    )
+    SELECT duration / 1000000.0 AS duration_ms, budget / 1000000.0 AS budget_ms,
+           CASE WHEN finished > deadline THEN 1 ELSE 0 END AS missed
+    FROM actual JOIN expected USING(upid,token)
+    """
+    result = subprocess.run([binary, "query", "--format", "csv", str(trace), query], capture_output=True, text=True, timeout=60)
+    if result.returncode:
+        return {"valid": False, "reason": "trace_processor_failed", "exitCode": result.returncode}
+    rows = list(csv.DictReader(io.StringIO(result.stdout)))
+    if not rows:
+        return {"valid": False, "reason": "no_timeline_samples", "frames": 0}
+    durations = sorted(float(row["duration_ms"]) for row in rows)
+    budgets = sorted(float(row["budget_ms"]) for row in rows)
+    missed = sum(int(row["missed"]) for row in rows)
+    return {"valid": True, "frames": len(rows), "deadlineMisses": missed,
+            "deadlineMissPercent": round(100 * missed / len(rows), 2),
+            "p50Ms": _percentile(durations, 50), "p90Ms": _percentile(durations, 90),
+            "p95Ms": _percentile(durations, 95), "p99Ms": _percentile(durations, 99),
+            "budgetMinMs": round(budgets[0], 2), "budgetMaxMs": round(budgets[-1], 2),
+            "budgetP50Ms": _percentile(budgets, 50)}
+
+
 def trace_frames(
     serial: str,
     swipes: int = 10,
     output_trace: Path | None = None,
     use_perfetto: bool = True,
+    anchor_text: str | None = None,
+    anchor_id: str | None = None,
 ) -> dict[str, Any]:
-    # Reset gfxinfo stats as a lightweight numeric baseline alongside optional Perfetto trace capture.
-    adb_shell(serial, f"dumpsys gfxinfo {HOST_PACKAGE} reset", check=False)
+    if swipes <= 0 or (use_perfetto and output_trace is None):
+        raise ValueError("Provide positive swipes and an output trace when Perfetto is enabled")
+    d = connect_u2(serial)
+    checked_target(serial, d, HOST_PACKAGE, anchor_text, anchor_id, clickable=False)
+    adb_shell(serial, f"dumpsys gfxinfo {HOST_PACKAGE} reset")
     perfetto_proc = None
-    remote_trace = "/data/misc/perfetto-traces/nuke_dev_frames.perfetto-trace"
-    perfetto_error = None
+    remote_trace = f"/data/misc/perfetto-traces/nuke-dev-{uuid.uuid4().hex}.perfetto-trace"
+    summary: dict[str, Any] = {"swipes": swipes}
     if use_perfetto and output_trace is not None:
         dur_ms = max(6000, swipes * 1500 + 3000)
         cfg = (
@@ -94,29 +142,39 @@ def trace_frames(
         assert perfetto_proc.stdin is not None
         perfetto_proc.stdin.write(cfg)
         perfetto_proc.stdin.close()
+        perfetto_proc.stdin = None
         time.sleep(0.5)
-
-    d = connect_u2(serial)
-    w, h = d.window_size()
-    for _ in range(swipes):
-        d.swipe(w // 2, int(h * 0.72), w // 2, int(h * 0.24), duration=0.22)
-        time.sleep(0.9)
-
-    gfx_text = adb_shell(serial, f"dumpsys gfxinfo {HOST_PACKAGE} framestats", check=False).stdout
-    summary: dict[str, Any] = {"swipes": swipes, "gfxinfo": _parse_gfxinfo(gfx_text)}
-
-    if perfetto_proc is not None and output_trace is not None:
-        try:
-            out, err = perfetto_proc.communicate(timeout=20)
-            if perfetto_proc.returncode == 0:
+    try:
+        for _ in range(swipes):
+            anchor = checked_target(serial, d, HOST_PACKAGE, anchor_text, anchor_id, clickable=False)
+            x1, y1, x2, y2 = _bounds(anchor["bounds"])
+            if y2-y1 < 200:
+                raise RuntimeError("Frame scene anchor is too short for a safe vertical swipe")
+            start = ((x1+x2)//2, int(y1+(y2-y1)*0.72))
+            end = ((x1+x2)//2, int(y1+(y2-y1)*0.24))
+            _check_gesture_endpoints(d.dump_hierarchy(compressed=False), start, end)
+            require_focus(serial, HOST_PACKAGE)
+            d.swipe(*start, *end, duration=0.22)
+            time.sleep(0.9)
+        require_focus(serial, HOST_PACKAGE)
+        summary["gfxinfo"] = _parse_gfxinfo(adb_shell(serial, f"dumpsys gfxinfo {HOST_PACKAGE} framestats").stdout)
+        if perfetto_proc is not None and output_trace is not None:
+            _, _ = perfetto_proc.communicate(timeout=max(20, swipes * 2))
+            if perfetto_proc.returncode:
+                summary["frameTimeline"] = {"valid": False, "reason": "capture_failed"}
+            else:
                 output_trace.parent.mkdir(parents=True, exist_ok=True)
-                subprocess.run(adb_cmd(serial, "pull", remote_trace, str(output_trace)), check=True, capture_output=True, text=True)
+                subprocess.run(adb_cmd(serial, "pull", remote_trace, str(output_trace)), check=True, capture_output=True, text=True, timeout=60)
                 summary["perfettoTrace"] = str(output_trace)
                 summary["perfettoBytes"] = output_trace.stat().st_size
-            else:
-                perfetto_error = (err or out).strip()[-300:]
-        finally:
-            adb_shell(serial, f"rm -f {remote_trace}", check=False)
-        if perfetto_error:
-            summary["perfettoError"] = perfetto_error
+                summary["frameTimeline"] = _frame_timeline(output_trace)
+    finally:
+        if perfetto_proc is not None:
+            if perfetto_proc.poll() is None:
+                perfetto_proc.terminate()
+                try: perfetto_proc.wait(timeout=3)
+                except subprocess.TimeoutExpired: perfetto_proc.kill(); perfetto_proc.wait()
+            adb_shell(serial, f"rm -f {remote_trace} && test ! -e {remote_trace}")
+    summary["valid"] = summary["gfxinfo"]["valid"] and (not use_perfetto or summary.get("frameTimeline", {}).get("valid", False))
+    summary["status"] = "valid" if summary["valid"] else "no_samples_or_capture_failed"
     return summary

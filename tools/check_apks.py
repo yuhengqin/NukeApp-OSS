@@ -10,6 +10,7 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 RESOURCES = ROOT / "apps/module/src/main/resources"
+DEBUG_RESOURCES = ROOT / "apps/module/src/debug/resources"
 LSPATCH_LOCK = ROOT / "apps/patcher/lspatch.lock.json"
 LSPATCH_ENGINE = ROOT / "build/lspatch/lspatch-engine.jar"
 LSPATCH_RESOURCES = ROOT / "build/lspatch/resources"
@@ -136,8 +137,10 @@ def check_patch_engine(archive):
     }
 
 
-def check_resources(archive, resources=RESOURCES):
+def check_resources(archive, resources=RESOURCES, build_type="release"):
     sources = {path.relative_to(resources).as_posix(): path for path in resources.rglob("*") if path.is_file()}
+    if build_type == "debug":
+        sources["META-INF/xposed/module.prop"] = DEBUG_RESOURCES / "META-INF/xposed/module.prop"
     expected = {
         "module.prop", "customize.sh", "META-INF/com/google/android/update-binary",
         "META-INF/com/google/android/updater-script",
@@ -319,7 +322,11 @@ def check_launcher(archive, classes, package, version_code):
     manifest = manifest_elements(archive.read("AndroidManifest.xml"))
     identity = next(attrs for tag, attrs in manifest if tag == "manifest")
     assert identity["package"] == (3, package), f"Wrong application ID: {package}"
-    assert identity["versionCode"] == (16, version_code), f"Wrong application version code: {package}"
+    actual_version = identity.get("versionCode")
+    assert actual_version and actual_version[0] == 16 and actual_version[1] > 0, f"Invalid application version code: {package}"
+    if version_code is not None:
+        assert actual_version == (16, version_code), f"Wrong application version code: {package}"
+    assert identity.get("versionName", (0, ""))[0] == 3 and identity["versionName"][1], f"Invalid application version name: {package}"
     application = next(attrs for tag, attrs in manifest if tag == "application")
     assert application.get("allowBackup") == (18, 0), f"Application backup must stay disabled: {package}"
     activities = []
@@ -389,28 +396,23 @@ def canonical_module_version_code():
     return int(props["versionCode"])
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("module", type=Path)
-    parser.add_argument("--patcher", type=Path, required=True)
-    parser.add_argument("--expected-version-code", type=int)
-    parser.add_argument("--report", type=Path)
-    args = parser.parse_args()
-    root_version_code = canonical_module_version_code()
-    expected_version_code = args.expected_version_code if args.expected_version_code is not None else root_version_code
-    if expected_version_code <= 0:
-        raise ValueError(f"--expected-version-code must be positive: {expected_version_code}")
-    names, module, referenced = inspect(args.module)
-    patcher_names, patcher, patcher_references = inspect(args.patcher)
-    for label, entries in (("module", names), ("patcher", patcher_names)):
-        assert len(entries) == len(set(entries)), f"Duplicate APK entries are not allowed: {label}"
-    check_split_boundaries(names, module | referenced, patcher_names, patcher | patcher_references)
+def check_module_apk(path, expected_version_code=None, expected_hot_reload=None):
+    if expected_version_code is not None and expected_version_code <= 0:
+        raise ValueError(f"Expected version code must be positive: {expected_version_code}")
+    with ZipFile(path) as archive:
+        names = archive.namelist()
+        assert len(names) == len(set(names)), "Duplicate APK entries are not allowed: module"
+        dex_files = [name for name in names if name.startswith("classes") and name.endswith(".dex")]
+        assert "classes.dex" in dex_files and all(re.fullmatch(r"classes(?:[2-9]|[1-9][0-9]+)?\.dex", name) for name in dex_files), "Invalid DEX payload layout"
+        indexes = sorted(1 if name == "classes.dex" else int(name[7:-4]) for name in dex_files)
+        assert indexes == list(range(1, len(indexes) + 1)) and len(indexes) <= 128, "DEX payload numbering must be continuous and bounded"
+        assert sum(archive.getinfo(name).file_size for name in dex_files) <= 64 * 1024 * 1024, "DEX payload exceeds native memory limit"
+    names, module, referenced = inspect(path)
     expected_entries = {
         "assets/xposed_init": "io.github.nuke.oss.loader.xposed82.Xposed82Entry",
         "META-INF/xposed/java_init.list": "io.github.nuke.oss.loader.libxposed102.Libxposed102Entry",
     }
-    with ZipFile(args.module) as archive:
-        verified_resources = check_resources(archive)
+    with ZipFile(path) as archive:
         metadata = [name for name in names if name.startswith("META-INF/xposed/") and not name.endswith("/")]
         assert sorted(metadata) == ["META-INF/xposed/java_init.list", "META-INF/xposed/module.prop", "META-INF/xposed/scope.list"], "Modern metadata missing or duplicated"
         for path, expected in expected_entries.items():
@@ -418,9 +420,14 @@ def main():
             entry = archive.read(path).decode().strip()
             assert entry == expected, f"Incorrect entry: {entry}"
             assert "L" + expected.replace(".", "/") + ";" in module, f"Entry stripped or renamed: {entry}"
-        assert properties(archive.read("META-INF/xposed/module.prop")) == {
-            "minApiVersion": "102", "targetApiVersion": "102", "staticScope": "true", "autoHotReload": "true",
+        xposed_props = properties(archive.read("META-INF/xposed/module.prop"))
+        assert set(xposed_props) == {"minApiVersion", "targetApiVersion", "staticScope", "autoHotReload"}, "Unexpected modern module properties"
+        assert {key: xposed_props[key] for key in ("minApiVersion", "targetApiVersion", "staticScope")} == {
+            "minApiVersion": "102", "targetApiVersion": "102", "staticScope": "true",
         }, "Unexpected modern module properties"
+        assert xposed_props["autoHotReload"] in ("true", "false"), "Invalid autoHotReload value"
+        if expected_hot_reload is not None:
+            assert xposed_props["autoHotReload"] == str(expected_hot_reload).lower(), "Unexpected autoHotReload value"
         assert archive.read("META-INF/xposed/scope.list").decode().split() == HOST_SCOPE, "Unexpected modern scope"
         manifest, activities = check_launcher(archive, module, "io.github.nuke.oss", expected_version_code)
         legacy = {attrs["name"][1]: attrs for tag, attrs in manifest if tag == "meta-data" and "name" in attrs and str(attrs["name"][1]).startswith("xposed")}
@@ -429,11 +436,39 @@ def main():
         scope = legacy.get("xposedscope", {}).get("resource")
         assert scope and scope[0] == 1 and scope[1] != 0, "XP82 scope must reference the packaged scope array"
         assert legacy.get("xposeddescription", {}).get("value", (0, ""))[1], "XP82 description is missing"
-        dex_files = [name for name in names if name.startswith("classes") and name.endswith(".dex")]
-        assert "classes.dex" in dex_files and all(re.fullmatch(r"classes(?:[2-9]|[1-9][0-9]+)?\.dex", name) for name in dex_files), "Invalid DEX payload layout"
-        indexes = sorted(1 if name == "classes.dex" else int(name[7:-4]) for name in dex_files)
-        assert indexes == list(range(1, len(indexes) + 1)) and len(indexes) <= 128, "DEX payload numbering must be continuous and bounded"
-        assert sum(archive.getinfo(name).file_size for name in dex_files) <= 64 * 1024 * 1024, "DEX payload exceeds native memory limit"
+        assert "Lio/github/nuke/oss/loader/zygisk/ZygiskEntry;" in module, "Zygisk entry missing from module DEX"
+        assert {"module.prop", "customize.sh", "lib/arm64-v8a/libnuke_zygisk.so"}.issubset(names), "Root entry payload is missing"
+    identity = next(attrs for tag, attrs in manifest if tag == "manifest")
+    return {
+        "names": names, "defined": module, "referenced": referenced,
+        "entries": expected_entries, "manifest": manifest, "activities": activities,
+        "versionCode": identity["versionCode"][1], "versionName": identity["versionName"][1],
+        "xposedProps": xposed_props, "dex_files": dex_files,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("module", type=Path)
+    parser.add_argument("--patcher", type=Path, required=True)
+    parser.add_argument("--expected-version-code", type=int)
+    parser.add_argument("--build-type", choices=("debug", "release"))
+    parser.add_argument("--report", type=Path)
+    args = parser.parse_args()
+    root_version_code = canonical_module_version_code()
+    expected_version_code = args.expected_version_code if args.expected_version_code is not None else root_version_code
+    if expected_version_code <= 0:
+        raise ValueError(f"--expected-version-code must be positive: {expected_version_code}")
+    expected_hot_reload = None if args.build_type is None else args.build_type == "debug"
+    patcher_names, patcher, patcher_references = inspect(args.patcher)
+    assert len(patcher_names) == len(set(patcher_names)), "Duplicate APK entries are not allowed: patcher"
+    module_info = check_module_apk(args.module, expected_version_code, expected_hot_reload)
+    names, module, referenced = (module_info[key] for key in ("names", "defined", "referenced"))
+    expected_entries, activities, dex_files = (module_info[key] for key in ("entries", "activities", "dex_files"))
+    check_split_boundaries(names, module | referenced, patcher_names, patcher | patcher_references)
+    build_type = args.build_type or ("debug" if module_info["xposedProps"]["autoHotReload"] == "true" else "release")
+    with ZipFile(args.module) as archive:
+        verified_resources = check_resources(archive, build_type=build_type)
         props = properties(archive.read("module.prop"))
         assert props["id"] == "nukeapp-oss" and props["versionCode"] == str(root_version_code), "Wrong Root module identity"
         verified_native = check_native_libraries(

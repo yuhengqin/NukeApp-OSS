@@ -45,6 +45,14 @@ val scriptSdkInputs = fileTree("sdk/script-sdk") { exclude("node_modules/**") }
 val moduleSources = fileTree("apps/module/src/main") { exclude("rust/target/**") }
 val patcherSources = fileTree("apps/patcher/src/main") { exclude("rust/target/**") }
 val coreSources = fileTree("core") { exclude("**/build/**") }
+val moduleBoundarySources = fileTree("apps/module") {
+    include("**/*.kt", "**/*.java", "**/*.rs", "**/*.kts")
+    exclude("**/build/**", "**/test/**")
+}
+val sdkBoundarySources = fileTree("sdk") {
+    include("**/*.kt", "**/*.java", "**/*.rs", "**/*.kts")
+    exclude("**/build/**", "**/test/**")
+}
 
 tasks.register<Exec>("checkBoundaries") {
     group = "verification"
@@ -55,8 +63,21 @@ tasks.register<Exec>("checkBoundaries") {
         "LICENSE",
         "NOTICE",
         "apps/patcher/LICENSE",
+        "apps/module/build.gradle.kts",
+        "apps/patcher/build.gradle.kts",
+        "apps/patcher/lspatch.lock.json",
+        "apps/module/src/debug/resources/META-INF/xposed/module.prop",
+        "native",
+        "packaging",
+        "apps/module/src/main/cpp/build",
+        "apps/module/src/main/cpp/licenses",
+        "apps/patcher/src/main/assets/xposed_init",
+        "apps/patcher/src/main/resources/META-INF/xposed",
+        "apps/patcher/src/main/resources/module.prop",
+        "apps/patcher/src/main/resources/customize.sh",
+        "apps/patcher/src/main/cpp",
     )
-    inputs.files(moduleSources, patcherSources, coreSources, scriptSdkInputs)
+    inputs.files(moduleSources, patcherSources, coreSources, scriptSdkInputs, moduleBoundarySources, sdkBoundarySources)
     recordMarker("boundaries")
     commandLine("python3", layout.projectDirectory.file("tools/check_boundaries.py").asFile)
 }
@@ -67,6 +88,7 @@ tasks.register<Exec>("checkZygiskInstaller") {
         "tools/check_zygisk_installer.py",
         "apps/module/src/main/resources/customize.sh",
         "apps/module/src/main/resources/module.prop",
+        "apps/module/src/main/resources/META-INF/com/google/android/update-binary",
     )
     recordMarker("zygisk-installer")
     commandLine("python3", layout.projectDirectory.file("tools/check_zygisk_installer.py").asFile)
@@ -77,8 +99,11 @@ tasks.register<Exec>("checkSplitBoundaries") {
     description = "Reject module and patcher dependency or APK payload leakage."
     inputs.files(
         "tools/test_split_boundaries.py",
-        "tools/check_boundaries.py",
+        "tools/check_apks.py",
         "settings.gradle.kts",
+        "apps/module/src/main/kotlin/io/github/nuke/oss/assembly/HostScope.kt",
+        "apps/module/src/main/cpp/module.cpp",
+        "apps/module/src/main/res/values/arrays.xml",
     )
     recordMarker("split-boundaries")
     commandLine("python3", layout.projectDirectory.file("tools/test_split_boundaries.py").asFile)
@@ -94,6 +119,16 @@ tasks.register<Exec>("checkScriptSdk") {
     commandLine("node", "--test", "test/**/*.test.js")
 }
 
+tasks.register<Exec>("checkDevDevice") {
+    group = "verification"
+    description = "Run host-independent device tool contract tests."
+    inputs.files(fileTree("tools/dev_device/nuke_dev") { exclude("**/__pycache__/**") },
+        fileTree("tools/dev_device/tests") { exclude("**/__pycache__/**") }, "tools/check_apks.py")
+    environment("PYTHONPATH", layout.projectDirectory.dir("tools/dev_device").asFile.absolutePath)
+    recordMarker("dev-device")
+    commandLine("python3", "-m", "unittest", "discover", "-s", "tools/dev_device/tests")
+}
+
 tasks.register("verify") {
     group = "verification"
     description = "Run Hook and patching contracts and build both applications."
@@ -101,6 +136,7 @@ tasks.register("verify") {
         "checkBoundaries",
         "checkSplitBoundaries",
         "checkScriptSdk",
+        "checkDevDevice",
         ":apps:patcher:checkRust",
         "checkZygiskInstaller",
         "checkApks",
@@ -143,15 +179,20 @@ for ((buildType, taskBuildType) in listOf("debug" to "Debug", "release" to "Rele
             layout.projectDirectory.file("apps/module/src/main/res/values/arrays.xml").asFile,
             layout.projectDirectory.file("apps/patcher/lspatch.lock.json").asFile,
             layout.projectDirectory.file("apps/patcher/src/main/resources/third-party/LSPatch-NOTICE.txt").asFile,
+            layout.projectDirectory.file("build/lspatch/lspatch-engine.jar").asFile,
         )
         inputs.dir(layout.projectDirectory.dir("apps/module/src/main/resources"))
+        inputs.files(fileTree("apps/module/src/$buildType/resources"))
+        inputs.dir(layout.projectDirectory.dir("build/lspatch/resources"))
         inputs.property("expectedVersionCode", expectedVersionCode)
+        inputs.property("buildType", buildType)
         outputs.file(reportFile)
         commandLine(
             "python3", layout.projectDirectory.file("tools/check_apks.py").asFile,
             moduleApk,
             "--patcher", patcherApk,
             "--expected-version-code", expectedVersionCode.toString(),
+            "--build-type", buildType,
             "--report", reportFile,
         )
     }

@@ -124,7 +124,7 @@ android {
         targetSdk = 37
         versionCode = moduleVersionCode
         versionName = moduleVersionName
-        buildConfigField("String", "BUILD_ID", "\"${rootProject.version}\"")
+        buildConfigField("String", "BUILD_ID", "\"$moduleVersionName\"")
         buildConfigField("String[]", "NATIVE_ABIS", nativeAbis.joinToString(prefix = "{", postfix = "}") { "\"$it\"" })
     }
     buildFeatures { buildConfig = true; compose = true }

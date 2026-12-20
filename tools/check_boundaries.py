@@ -344,6 +344,12 @@ def check(root):
         entry = app / path
         if not entry.is_file() or entry.read_text().strip() != expected:
             errors.append(f"Unexpected unified module metadata: {path}")
+    for source_set, hot_reload in (("main", "false"), ("debug", "true")):
+        path = f"src/{source_set}/resources/META-INF/xposed/module.prop"
+        entry = app / path
+        expected = ["minApiVersion=102", "targetApiVersion=102", "staticScope=true", f"autoHotReload={hot_reload}"]
+        if not entry.is_file() or entry.read_text().splitlines() != expected:
+            errors.append(f"Unexpected unified module metadata: {path}")
     for namespace, filename in (
         (LOADERS["xposed82"], "Xposed82Entry.kt"),
         (LOADERS["libxposed102"], "Libxposed102Entry.kt"),

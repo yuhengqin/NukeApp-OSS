@@ -23,6 +23,7 @@ import java.io.File
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -94,10 +95,18 @@ class ProcessScopeTest {
     private val manager = FeatureManager("g", DefaultHookService(backend, HookFailureSink {}), Logger {})
     private val dataDir = File(directory, "data")
     private val apk = File(directory, "base.apk")
-    private val scope = "build|${apk.length()}|${apk.lastModified()}"
+    private val scope = buildScope(HostPaths(dataDir.path, apk.path))
     private val init = Reparo::class.java.getDeclaredMethod("init", IReparoConfig::class.java)
     private val fetch = Reparo::class.java.getDeclaredMethod("fetch")
     private val mirror = ProcessMirror(File(dataDir, "no_backup/nuke/${TikTokHostAdapter.MIRROR_FILE}"))
+
+    @Test fun `host APK changes invalidate the common cache format`() {
+        val before = buildScope(HostPaths(dataDir.path, apk.path))
+        apk.writeText("another host APK")
+        val after = buildScope(HostPaths(dataDir.path, apk.path))
+        assertNotEquals(before, after)
+        assertTrue(after.startsWith("dex-v1|"))
+    }
 
     private fun childEvent(name: String) = LoadEvent(
         ProcessIdentity(2, 10001, name, HostScope.TIKTOK), BuildIdentity("io.github.nuke.oss", "build", "g"), "xposed82",

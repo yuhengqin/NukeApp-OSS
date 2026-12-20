@@ -34,8 +34,7 @@ data class DexStatus(val total: Int, val located: Int, val failed: Int, val pend
 
 // Resolves the queries of one catalog from the cache first and runs one batched search for the misses. The catalog
 // maps each name to its query, as a host's generatedDexQueries does; a query is named by identity, so the same
-// object registered twice is rejected. scope identifies the module build and host build the cached descriptors
-// belong to.
+// object registered twice is rejected. scope identifies the cache format and host APK. Each query has its own version.
 class DexResolver(
     private var cache: DexCache,
     private val scope: String,

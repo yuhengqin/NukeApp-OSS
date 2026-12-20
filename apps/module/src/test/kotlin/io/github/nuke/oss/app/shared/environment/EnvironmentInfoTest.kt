@@ -8,6 +8,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EnvironmentInfoTest {
+    @Test fun `resource build identity matches the APK version name`() {
+        assertEquals(io.github.nuke.oss.BuildConfig.VERSION_NAME, io.github.nuke.oss.BuildConfig.BUILD_ID)
+    }
     private val device = DeviceFacts("Xiaomi", "Xiaomi", "23127PN0CC", "houji", "qcom", "Qualcomm SM8650", listOf("arm64-v8a", "armeabi-v7a"), true)
     private val system = SystemFacts("16", 36, "REL", "2026-09-05", "OS3.0.1.0", "Xiaomi/houji/houji:16/BP2A/1:user/release-keys", "user/release-keys", "6.1.99", "zh-CN")
     private val host = PackageFacts("com.ss.android.ugc.aweme", "40.8.0", 400800, 35)
