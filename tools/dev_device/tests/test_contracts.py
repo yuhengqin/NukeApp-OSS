@@ -79,6 +79,19 @@ class DeviceContracts(unittest.TestCase):
             device.install_apk('test', Path('candidate.apk'), Path('snapshot'))
         run.assert_not_called()
 
+    @patch('nuke_dev.snapshot.read_backup', return_value={'originalApk': {'sha256': 'a'*64, 'certificates': ['same'], 'versionCode': 6}})
+    @patch('nuke_dev.apk.sha256', return_value='b'*64)
+    @patch('nuke_dev.apk.installed_hash', return_value='a'*64)
+    @patch('nuke_dev.device.subprocess.run')
+    def test_install_preflight_rejects_unrecoverable_version_and_missing_entry(self, run, *_):
+        with patch('nuke_dev.device.verify_apk_before_install', return_value={'certificates': ['same'], 'versionCode': 7}):
+            with self.assertRaisesRegex(ValueError, 'installed versionCode'):
+                device.install_apk('test', Path('candidate.apk'), Path('snapshot'))
+        with patch('nuke_dev.device.verify_apk_before_install', side_effect=AssertionError('Modern metadata missing')):
+            with self.assertRaisesRegex(AssertionError, 'Modern metadata missing'):
+                device.install_apk('test', Path('candidate.apk'), Path('snapshot'))
+        run.assert_not_called()
+
     @patch('nuke_dev.device._ledger', return_value=(Path('/unused'), {'ports': {}, 'dirs': {}}))
     def test_cleanup_rejects_unregistered_targets(self, ledger):
         with self.assertRaises(PermissionError):
