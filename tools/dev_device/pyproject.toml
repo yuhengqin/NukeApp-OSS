@@ -1,0 +1,21 @@
+[project]
+name = "nuke-dev-device"
+version = "0.1.0"
+description = "Reusable Android device verification harness for NukeApp-OSS development."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+dependencies = [
+    "uiautomator2>=3.2.8,<4",
+]
+
+[project.scripts]
+nuke-dev = "nuke_dev.cli:main"
+
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["nuke_dev*"]
