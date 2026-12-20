@@ -98,6 +98,19 @@ class DeviceContracts(unittest.TestCase):
         self.assertEqual(1, result['frames'])
         self.assertEqual(20., result['p95Ms'])
 
+    @patch.dict(os.environ, {'TRACE_PROCESSOR_BIN': 'trace_processor'})
+    @patch('nuke_dev.frames.subprocess.run')
+    def test_frame_timeline_counts_only_frames_with_deadlines_for_the_scene_process(self, run):
+        run.return_value = subprocess.CompletedProcess([], 0,
+            'duration_ms,budget_ms,missed\n9,8.3,1\n10,16.7,0\n8,[NULL],0\n', '')
+        result = frames._frame_timeline(Path('trace'), 123)
+        self.assertIn('p.pid = 123', run.call_args.args[0][-1])
+        self.assertEqual(2, result['frames'])
+        self.assertEqual(1, result['unmatchedFrames'])
+        self.assertEqual(50, result['deadlineMissPercent'])
+        run.return_value.stdout = 'duration_ms,budget_ms,missed\n8,[NULL],0\n'
+        self.assertFalse(frames._frame_timeline(Path('trace'), 123)['valid'])
+
 
 class SnapshotContracts(unittest.TestCase):
     def setUp(self):

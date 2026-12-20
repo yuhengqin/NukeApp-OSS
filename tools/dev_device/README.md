@@ -53,4 +53,4 @@ uv run --project tools/dev_device nuke-dev --json temp-dir
 uv run --project tools/dev_device nuke-dev --json trace-frames --id <visible-feed-container-id> --swipes 10 --out artifacts/frames.perfetto-trace
 ```
 
-Use a verified host scene anchor. The tool evaluates `gfxinfo` samples by header name and reports P50/P90/P95/P99 with the fixed 16.67 ms reference. When Perfetto is enabled it also pairs actual and expected FrameTimeline slices using the scheduler's per-frame deadlines. A failed capture or zero valid frames returns a failure. `--no-perfetto` explicitly selects the `gfxinfo` reference path.
+Use a verified host scene anchor. The tool evaluates `gfxinfo` samples by header name and reports P50/P90/P95/P99 with the fixed 16.67 ms reference. When Perfetto is enabled it also pairs actual and expected FrameTimeline slices for the observed host PID using the scheduler's per-frame deadlines and reports unmatched frames. A process change, incomplete capture or zero valid frames returns a failure. `--no-perfetto` explicitly selects the `gfxinfo` reference path.
