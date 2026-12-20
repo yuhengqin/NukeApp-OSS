@@ -24,6 +24,7 @@
     <string name="host_feature_applying">正在应用</string>
     <string name="host_feature_next_event">下次操作时生效</string>
     <string name="host_feature_rebind">加载新内容或重新打开页面后生效</string>
+    <string name="host_feature_off_rebind">已关闭，刷新内容或重新打开页面后恢复默认行为</string>
     <string name="host_feature_unavailable">无法获取运行状态，请重新打开设置</string>
     <string name="host_feature_force_stop">请在系统设置中强行停止抖音后再打开，普通重启可能保留旧进程。</string>
     <string name="host_feature_new_process">重启抖音和相关小程序进程后生效，重新进入小程序可能复用旧进程。</string>
@@ -742,7 +743,7 @@
     <string name="host_feature_disable_hot_updates">禁用热更新（代码补丁）</string>
     <string name="host_feature_disable_hot_updates_description">阻止 Reparo 代码补丁初始化和检查，在抖音的每个进程里生效。已加载补丁不能实时还原；不阻止 Gecko 动态页面、插件或服务端配置更新。更改开关后，请强行停止抖音再打开。</string>
     <string name="host_feature_hide_teen_mode_dialog">隐藏青少年模式弹窗</string>
-    <string name="host_feature_hide_teen_mode_dialog_description">隐藏青少年模式提示弹窗，重启抖音后生效。</string>
+    <string name="host_feature_hide_teen_mode_dialog_description">下次出现青少年模式提示时隐藏弹窗，已打开的弹窗不受影响。</string>
     <string name="host_feature_skip_mini_app_real_name">跳过小程序实名弹窗</string>
     <string name="host_feature_skip_mini_app_real_name_description">接口触发、带关闭按钮的未认证提示会自动按原生取消流程关闭；强制实名仍可能阻止继续。更改开关后，请强行停止抖音再打开。</string>
     <string name="host_feature_skip_mini_app_reward_ads">跳过小程序激励视频</string>

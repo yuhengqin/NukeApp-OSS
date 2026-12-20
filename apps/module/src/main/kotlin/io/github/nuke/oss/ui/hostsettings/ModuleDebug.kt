@@ -174,7 +174,9 @@ internal fun activationText(feature: HostFeature): String = when (feature.displa
     FeatureDisplay.APPLYING -> stringResource(R.string.host_feature_applying)
     FeatureDisplay.NEXT_EVENT -> stringResource(R.string.host_feature_next_event)
     FeatureDisplay.REBIND -> stringResource(R.string.host_feature_rebind)
-    FeatureDisplay.OFF -> stringResource(R.string.host_feature_off)
+    FeatureDisplay.OFF -> stringResource(
+        if (feature.timing == ActivationTiming.REBIND) R.string.host_feature_off_rebind else R.string.host_feature_off,
+    )
 }
 
 @Composable

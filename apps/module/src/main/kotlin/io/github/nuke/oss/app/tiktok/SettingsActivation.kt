@@ -4,6 +4,7 @@ import io.github.nuke.oss.app.shared.registry.HostProcess
 import io.github.nuke.oss.app.shared.settings.ActivationPolicy
 import io.github.nuke.oss.app.shared.settings.ActivationTiming
 import io.github.nuke.oss.app.shared.settings.OptionValues
+import io.github.nuke.oss.app.tiktok.feature.FixedResultIds
 import io.github.nuke.oss.app.tiktok.feature.chat.CustomChatBubble
 import io.github.nuke.oss.app.tiktok.feature.chat.CustomStreakDays
 import io.github.nuke.oss.app.tiktok.feature.chat.MessageSendTime
@@ -15,12 +16,15 @@ import io.github.nuke.oss.app.tiktok.feature.chat.pet.PetFeedPolicy
 import io.github.nuke.oss.app.tiktok.feature.chat.streak.AutoStreak
 import io.github.nuke.oss.app.tiktok.feature.chat.streak.StreakMode
 import io.github.nuke.oss.app.tiktok.feature.chat.streak.StreakPlan
+import io.github.nuke.oss.app.tiktok.feature.comment.BlockEmptyCommentInput
 import io.github.nuke.oss.app.tiktok.feature.comment.CommentPanelLook
 import io.github.nuke.oss.app.tiktok.feature.comment.CommentPreciseTime
+import io.github.nuke.oss.app.tiktok.feature.feed.DisableDoubleTapDigg
 import io.github.nuke.oss.app.tiktok.feature.feed.FeedFilter
 import io.github.nuke.oss.app.tiktok.feature.feed.FilterFeedVideos
 import io.github.nuke.oss.app.tiktok.feature.feed.VideoBottomInfo
 import io.github.nuke.oss.app.tiktok.feature.navigation.HideHomeTabs
+import io.github.nuke.oss.app.tiktok.feature.playback.PauseOnPlaybackCompleted
 import io.github.nuke.oss.app.tiktok.feature.screen.CustomDpi
 import io.github.nuke.oss.app.tiktok.feature.sharing.ShareFriendGroups
 import io.github.nuke.oss.app.tiktok.feature.sharing.parseShareAvatars
@@ -30,11 +34,24 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-// No main-process feature opts into live changes until its installation and cleanup are verified.
+// Only opt in switches whose scopes can be reinstalled without rebuilding their options.
 internal fun activationPolicy(id: String, processes: Set<HostProcess>): ActivationPolicy = when (processes) {
     HostProcess.ALL -> ActivationPolicy(ActivationTiming.FORCE_STOP)
     HostProcess.MAIN_AND_MINI_APP -> ActivationPolicy(ActivationTiming.NEW_PROCESS)
-    HostProcess.MAIN_ONLY -> ActivationPolicy(ActivationTiming.RESTART)
+    HostProcess.MAIN_ONLY -> ActivationPolicy(when (id) {
+        DisableDoubleTapDigg.ID, "DoubleTapOpenComment", PauseOnPlaybackCompleted.ID,
+        "BlockForegroundPlaybackResume", "DisableUpdateChecks", "SkipSplashAd",
+        FixedResultIds.KEEP_FEED_ON_RETURN, FixedResultIds.KEEP_UNAVAILABLE_VIDEO,
+        FixedResultIds.ALLOW_BACKGROUND_PLAY, FixedResultIds.HIDE_PROFILE_VISITS,
+        FixedResultIds.LIFT_FORWARD_LIMIT, FixedResultIds.BLOCK_TYPING_STATUS_UPLOAD,
+        FixedResultIds.ALLOW_CAPTION_COPY, "KeepViewOnceMessages", "CleanCommentCopy",
+        "AllowAlbumQrScan", "OpenExternalLinks", "AlwaysShowProgress", "CleanShareLink",
+        BlockEmptyCommentInput.ID, "BlockNotificationPrompts", "DownloadOriginalVideo",
+        "CommentOriginalImage", "BypassListenFilter", "HideTeenModeDialog" -> ActivationTiming.NEXT_EVENT
+        "HideFeedAvatarFollow", "HideMessageTopFriends", "HideRelatedRecommendations",
+        "AllowAnyForward", "HideCommentSearch", "AutoOriginalMedia" -> ActivationTiming.REBIND
+        else -> ActivationTiming.RESTART
+    })
     else -> error("Missing activation policy for $id")
 }
 

@@ -2,6 +2,7 @@ package io.github.nuke.oss.runtime
 
 import io.github.nuke.oss.common.closeAll
 import io.github.nuke.oss.core.*
+import io.github.nuke.oss.hook.api.HookFailure
 import io.github.nuke.oss.hook.api.HookOwner
 import io.github.nuke.oss.hook.api.HookService
 
@@ -17,6 +18,7 @@ enum class FailurePhase { INSTALL, UNINSTALL, BEFORE_CALLBACK, AFTER_CALLBACK }
 // thread that failed, including Hook callback threads, so it must return quickly and must not throw.
 fun interface FeatureFailureSink {
     fun report(featureId: String, phase: FailurePhase, error: Throwable)
+    fun reportCallback(owner: HookOwner, phase: FailurePhase, error: Throwable) = report(owner.featureId, phase, error)
 }
 
 class FeatureManager(
@@ -38,10 +40,19 @@ class FeatureManager(
     // The host adapter installs where failures go while it registers its features; until then they are only logged.
     @Volatile var failureSink: FeatureFailureSink = FeatureFailureSink { _, _, _ -> }
 
+    fun reportFailure(featureId: String, phase: FailurePhase, error: Throwable) = notifySink(featureId) {
+        it.report(featureId, phase, error)
+    }
+
+    fun reportCallbackFailure(failure: HookFailure) = notifySink(failure.owner.featureId) {
+        val phase = if (failure.phase == "before") FailurePhase.BEFORE_CALLBACK else FailurePhase.AFTER_CALLBACK
+        it.reportCallback(failure.owner, phase, failure.error)
+    }
+
     // A sink that fails is logged and skipped, so diagnostics can never break a feature or a host call.
-    fun reportFailure(featureId: String, phase: FailurePhase, error: Throwable) {
+    private inline fun notifySink(featureId: String, report: (FeatureFailureSink) -> Unit) {
         try {
-            failureSink.report(featureId, phase, error)
+            report(failureSink)
         } catch (sinkError: Throwable) {
             if (sinkError is VirtualMachineError) throw sinkError
             logger.log("feature=$featureId failure_sink_failed $sinkError")
@@ -52,6 +63,17 @@ class FeatureManager(
         check(!closed)
         require(feature.id.isNotBlank() && feature.id !in entries) { "Duplicate or blank feature ID" }
         entries[feature.id] = Entry(feature, FeatureStatus(feature.id, FeatureState.DISABLED))
+    }
+
+    // Each installation owns a distinct object, even within the same generation. Test by identity
+    // under the same lock as the stop so delayed diagnostics cannot lock a replacement.
+    fun disableIfCurrent(owner: HookOwner, record: () -> Unit) {
+        setEnabled(owner.featureId, false) {
+            if (entries[owner.featureId]?.scope?.owner !== owner) false else {
+                record()
+                true
+            }
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -68,19 +90,21 @@ class FeatureManager(
             try {
                 scope?.close()
                 entry.status = FeatureStatus(id, FeatureState.DISABLED)
+                lifetime.expect(id, false)
             } catch (error: Throwable) {
                 entry.status = FeatureStatus(id, FeatureState.FAILED, error.toString())
                 reportFailure(id, FailurePhase.UNINSTALL, error)
                 throw error
             }
         } else if (entry.scope == null) {
-            val scope = FeatureScope(HookOwner(id, generationId), service, lifetime, recovering)
+            val scope = FeatureScope(HookOwner(id, generationId), service, lifetime, recovering && !lifetime.recovered)
             entry.status = FeatureStatus(id, FeatureState.INSTALLING)
             try {
                 entry.feature.install(scope)
                 check(!closed) { "Feature manager closed during installation" }
                 entry.scope = scope
                 entry.status = FeatureStatus(id, FeatureState.ACTIVE)
+                lifetime.expect(id)
             } catch (error: Throwable) {
                 try { scope.close() } catch (cleanup: Throwable) {
                     if (cleanup !== error) error.addSuppressed(cleanup)

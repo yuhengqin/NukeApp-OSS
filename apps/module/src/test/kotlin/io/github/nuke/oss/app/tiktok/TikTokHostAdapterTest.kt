@@ -13,7 +13,12 @@ import io.github.nuke.oss.app.shared.init.HostInit
 import io.github.nuke.oss.app.shared.init.InitPresenter
 import io.github.nuke.oss.app.shared.init.InitStage
 import io.github.nuke.oss.app.shared.init.SetupStore
+import io.github.nuke.oss.app.shared.settings.FeatureDisplay
 import io.github.nuke.oss.app.shared.settings.FeatureSwitches
+import io.github.nuke.oss.app.shared.settings.HostAccount
+import io.github.nuke.oss.app.shared.settings.HostContacts
+import io.github.nuke.oss.app.shared.settings.HostSettingsSession
+import io.github.nuke.oss.app.shared.settings.display
 import io.github.nuke.oss.app.shared.settings.MemoryOptionStore
 import io.github.nuke.oss.app.shared.settings.UiConfig
 import io.github.nuke.oss.app.shared.settings.UiConfigStore
@@ -24,6 +29,7 @@ import io.github.nuke.oss.hook.api.HookFailureSink
 import io.github.nuke.oss.hook.runtime.DefaultHookService
 import io.github.nuke.oss.hook.testing.FakeHookBackend
 import io.github.nuke.oss.runtime.*
+import io.github.nuke.oss.ui.hostsettings.HostSettingsViewModel
 import io.github.nuke.oss.ui.hostsettings.featureLabels
 import org.junit.Assert.*
 import org.junit.Test
@@ -67,8 +73,10 @@ class TikTokHostAdapterTest {
     private val lesson = io.github.nuke.oss.app.tiktok.settings.EntryLesson(memory)
     private val diagnostics = MemoryDiagnosticsStore()
     private val options = MemoryOptionStore()
-    private val hooks = DefaultHookService(backend, HookFailureSink {})
-    private val manager = FeatureManager("g", hooks, Logger {})
+    private val lifetime = RuntimeLifetime(HostScope.TIKTOK)
+    private val hooks = DefaultHookService(backend, HookFailureSink { manager.reportCallbackFailure(it) })
+    private val manager: FeatureManager = FeatureManager("g", hooks, Logger {}, lifetime)
+    private lateinit var host: TikTokServices
 
     // Every query looks up the stand-in panel method unless lookup says otherwise; searches counts the adapter's own
     // searches. An empty cache starts as a launch after the init's analysis, with every query but the pending ones
@@ -79,6 +87,7 @@ class TikTokHostAdapterTest {
         pending: List<DexQuery> = emptyList(),
         entries: MutableMap<String, String> = HashMap(),
         written: MutableMap<String, Boolean>? = null,
+        worker: Executor = Executor { it.run() },
         hotReloadEnabled: Boolean = false,
         dexCacheGuardTarget: String = HotReloadDexCacheGuard.TARGET_CLASS,
     ) = TikTokHostAdapter({ _, _ ->
@@ -93,7 +102,7 @@ class TikTokHostAdapterTest {
         }
         val search = DexSearch { queries, onStep, onEach -> searches++; answer.search(queries, onStep, onEach) }
         TikTokServices(DexResolver(cache, "scope", search, generatedDexQueries), object : FeatureSwitches {
-            override fun read(featureId: String, default: Boolean) = enabled(featureId, default)
+            override fun read(featureId: String, default: Boolean) = written?.get(featureId) ?: enabled(featureId, default)
             override fun write(featureId: String, enabled: Boolean) {
                 checkNotNull(written) { "Registration never writes switches" }[featureId] = enabled
             }
@@ -112,13 +121,210 @@ class TikTokHostAdapterTest {
                 io.github.nuke.oss.app.shared.script.KeyedScriptStates(values::get) { key, value ->
                     if (value == null) values.remove(key) else values[key] = value
                 }
-            })
-    }, presenter, prompts, Executor { it.run() }, hotReloadEnabled = hotReloadEnabled, dexCacheGuardTarget = dexCacheGuardTarget)
+            }).also { host = it }
+    }, presenter, prompts, worker, hotReloadEnabled = hotReloadEnabled, dexCacheGuardTarget = dexCacheGuardTarget)
 
     private fun register(adapter: TikTokHostAdapter, e: LoadEvent = event) =
         adapter.register(HostEnvironment(e, backend.id, Logger {}), manager)
 
     private fun state() = manager.snapshot().single { it.id == "DisableDoubleTapDigg" }
+
+    private val digg = "DisableDoubleTapDigg"
+    private val comments = "DoubleTapOpenComment"
+    private val stored = mutableMapOf<String, Boolean>()
+
+    private fun settings(adapter: TikTokHostAdapter, load: LoadEvent = event): HostSettingsViewModel {
+        val controller = checkNotNull(adapter.registerMain(HostEnvironment(load, backend.id, Logger {}, lifetime), manager, paths))
+        return HostSettingsViewModel(HostSettingsSession(
+            HostScope.TIKTOK, controller, host.ui, host.setup, { HostAccount.Unavailable }, HostContacts { error("unused") },
+            diagnostics, host.config, { error("unused") }, lifetime = lifetime,
+        ))
+    }
+
+    private fun HostSettingsViewModel.switch(id: String, enabled: Boolean): FeatureDisplay {
+        setEnabled(id, enabled)
+        return state.value.features.single { it.id == id }.display()
+    }
+
+    private val panelClass = TikTokFeaturesTest.Panel::class.java
+    private val tap = panelClass.getDeclaredMethod("onDoubleTap", String::class.java)
+    private fun gestures(name: String) = Result.success(DexMethod(when (name) {
+        "TikTokQueries.DOUBLE_TAP" -> tap
+        "TikTokQueries.CURRENT_AWEME" -> panelClass.getDeclaredMethod("getCurrentAweme")
+        "TikTokQueries.VIDEO_EVENT" -> panelClass.getDeclaredMethod("handleVideoEvent", TikTokFeaturesTest.VideoEvent::class.java)
+        else -> method
+    }).serialize())
+
+    @Test fun `both gesture switch orders take effect on the next tap without duplicate callbacks`() {
+        val model = settings(services(lookup = ::gestures, enabled = { _, _ -> false }, written = stored))
+        val initial = backend.attachments.get()
+        assertTrue(hooks.snapshot().none { it.target == method.toString() || it.target == tap.toString() })
+        val like = FakePanel()
+        val panel = TikTokFeaturesTest.Panel()
+        fun checkTap(block: Boolean, open: Boolean) {
+            val taps = like.taps
+            val events = panel.events.size
+            panel.current = TikTokFeaturesTest.Aweme()
+            backend.call(method, like, "x")
+            backend.call(tap, panel, "x")
+            assertEquals(if (block) taps else taps + 1, like.taps)
+            assertEquals(if (open) events + 1 else events, panel.events.size)
+            if (open) assertSame(panel.current, panel.events.last().aweme)
+            assertEquals(block, digg in lifetime.expectedFeatures())
+            assertEquals(open, comments in lifetime.expectedFeatures())
+            assertFalse(model.state.value.restartNeeded)
+        }
+        checkTap(false, false)
+        for ((first, second) in listOf(digg to comments, comments to digg)) {
+            assertEquals(FeatureDisplay.NEXT_EVENT, model.switch(first, true))
+            checkTap(first == digg, first == comments)
+            model.switch(second, true)
+            model.switch(second, true)
+            checkTap(true, true)
+            assertEquals(FeatureDisplay.OFF, model.switch(first, false))
+            checkTap(second == digg, second == comments)
+            model.switch(second, false)
+            checkTap(false, false)
+        }
+        assertEquals(initial + 2, backend.attachments.get())
+        assertEquals(0, searches)
+        assertEquals(FeatureDisplay.ON_AFTER_RESTART, model.switch("CustomDpi", true))
+        assertTrue(model.state.value.restartNeeded)
+        assertEquals(initial + 2, backend.attachments.get())
+    }
+
+    @Test fun `the forward limit and menu use independent subscriptions and timings`() {
+        val action = ChatFeaturesTest.ForwardAction()
+        val apply = action.javaClass.getDeclaredMethod("applies", Any::class.java)
+        val picker = MigratedFeaturesTest.ForwardSettings()
+        val limit = picker.javaClass.getDeclaredMethod("limit", Any::class.java, Any::class.java, Any::class.java)
+        val model = settings(services(enabled = { _, _ -> false }, written = stored, lookup = { name ->
+            Result.success(DexMethod(when (name) {
+                "ChatQueries.FORWARD_ACTION" -> action.javaClass.getDeclaredMethod("type")
+                "ChatQueries.FORWARD_LIMIT" -> limit
+                else -> method
+            }).serialize())
+        }))
+        repeat(2) {
+            assertEquals(FeatureDisplay.REBIND, model.switch("AllowAnyForward", true))
+            assertEquals(true, backend.call(apply, action, null))
+            assertEquals(30, backend.call(limit, picker, 1, 2, 3))
+            assertEquals(FeatureDisplay.NEXT_EVENT, model.switch("LiftForwardLimit", true))
+            assertEquals(1000, backend.call(limit, picker, 1, 2, 3))
+            model.switch("AllowAnyForward", false)
+            assertEquals(false, backend.call(apply, action, null))
+            assertEquals(1000, backend.call(limit, picker, 1, 2, 3))
+            model.switch("LiftForwardLimit", false)
+            assertEquals(30, backend.call(limit, picker, 1, 2, 3))
+        }
+        assertFalse(model.state.value.restartNeeded)
+        assertEquals(0, searches)
+    }
+
+    @Test fun `a callback queued before a switch cycle cannot lock the new subscription`() {
+        val queued = mutableListOf<Runnable>()
+        val model = settings(services(lookup = ::gestures, written = stored, worker = Executor { queued += it }))
+        fun drain() = queued.toList().also { queued.clear() }.forEach(Runnable::run)
+        drain()
+        val panel = TikTokFeaturesTest.Panel().apply { broken = true }
+        model.switch(comments, true)
+        backend.call(tap, panel, "x")
+        model.switch(comments, false)
+        model.switch(comments, true)
+        drain()
+        model.refresh()
+        assertFalse(comments in model.state.value.failures)
+        panel.broken = false
+        backend.call(tap, panel, "x")
+        assertEquals(1, panel.events.size)
+        panel.broken = true
+        backend.call(tap, panel, "x")
+        drain()
+        model.refresh()
+        assertEquals(FailurePhases.AFTER_CALLBACK, model.state.value.failures.getValue(comments).phase)
+        assertEquals(FeatureDisplay.LOCKED, model.switch(comments, false))
+        assertFalse(comments in lifetime.expectedFeatures())
+        assertEquals(FeatureState.ACTIVE, state().state)
+        assertFalse(model.state.value.restartNeeded)
+    }
+
+    @Test fun `safe mode holds a saved switch even after leaving safe mode until restart`() {
+        diagnostics.setSafeMode(true)
+        val model = settings(services(enabled = { _, _ -> false }, written = stored))
+        assertEquals(FeatureDisplay.SAFE_MODE, model.switch(digg, true))
+        assertEquals(true, stored[digg])
+        model.setSafeMode(false)
+        model.switch(digg, false)
+        assertEquals(FeatureDisplay.ON_AFTER_RESTART, model.switch(digg, true))
+        assertEquals(FeatureState.DISABLED, state().state)
+        assertFalse(digg in lifetime.expectedFeatures())
+    }
+
+    @Test fun `missing adaptation cannot be enabled and unlocking a failure preserves the restart boundary`() {
+        diagnostics.write(FailureRecord(digg, FailurePhases.AFTER_CALLBACK, "E", null, "trace", 1))
+        val model = settings(services(enabled = { _, _ -> false }, written = stored, lookup = {
+            if (it == "TikTokQueries.DOUBLE_TAP") Result.failure(IllegalStateException("missing")) else gestures(it)
+        }))
+        assertEquals(FeatureDisplay.MISSING_ADAPTATION, model.switch(comments, true))
+        assertEquals(FeatureDisplay.LOCKED, model.switch(digg, true))
+        assertTrue(stored.isEmpty())
+        model.unlock(digg)
+        assertEquals(FeatureDisplay.ON_AFTER_RESTART, model.switch(digg, true))
+        assertTrue(hooks.snapshot().none { it.target == method.toString() || it.target == tap.toString() })
+        assertEquals(0, searches)
+    }
+
+    @Test fun `a pending dex failure blocks edits even before the diagnostics worker writes it`() {
+        val queued = mutableListOf<Runnable>()
+        val model = settings(services(enabled = { _, _ -> false }, written = stored, worker = Executor { queued += it }, lookup = {
+            if (it == "TikTokQueries.DOUBLE_DIGG") Result.failure(IllegalStateException("missing")) else gestures(it)
+        }))
+        assertTrue(diagnostics.read().isEmpty())
+        assertEquals(FeatureDisplay.MISSING_ADAPTATION, model.switch(digg, true))
+        assertTrue(stored.isEmpty())
+        queued.forEach(Runnable::run)
+        model.refresh()
+        assertEquals(FeatureDisplay.MISSING_ADAPTATION, model.switch(digg, true))
+        assertTrue(stored.isEmpty())
+    }
+
+    @Test fun `a lost cache entry never triggers a settings thread dex scan or a successful activation`() {
+        val cache = mutableMapOf<String, String>()
+        val model = settings(services(enabled = { _, _ -> false }, written = stored, entries = cache))
+        cache.keys.removeAll { "|TikTokQueries.DOUBLE_DIGG|" in it }
+        assertEquals(FeatureDisplay.MISSING_ADAPTATION, model.switch(digg, true))
+        assertEquals(0, searches)
+        assertTrue(hooks.snapshot().none { it.target == method.toString() || it.target == tap.toString() })
+        assertFalse(digg in lifetime.expectedFeatures())
+        assertFalse(model.state.value.restartNeeded)
+    }
+
+    @Test fun `a missing linked host dependency during activation cannot escape to the settings thread`() {
+        val loader = object : ClassLoader(event.hostClassLoader) {
+            override fun loadClass(name: String, resolve: Boolean): Class<*> {
+                if (name.endsWith(".CheckUpdateRequest")) throw NoClassDefFoundError("missing dependency")
+                return super.loadClass(name, resolve)
+            }
+        }
+        val model = settings(services(written = stored), event.copy(hostClassLoader = loader))
+        assertEquals(FeatureDisplay.LOCKED, model.switch("DisableUpdateChecks", true))
+        assertEquals(FailurePhases.INSTALL, model.state.value.failures.getValue("DisableUpdateChecks").phase)
+        assertFalse(model.state.value.restartNeeded)
+        assertEquals(FeatureState.ACTIVE, state().state)
+    }
+
+    @Test fun `an installation failure leaves the saved switch locked and other owners running`() {
+        val model = settings(services(written = stored))
+        assertEquals(FeatureDisplay.LOCKED, model.switch(comments, true))
+        assertEquals(true, stored[comments])
+        assertEquals(FeatureState.FAILED, manager.snapshot().single { it.id == comments }.state)
+        assertFalse(comments in lifetime.expectedFeatures())
+        assertFalse(model.state.value.restartNeeded)
+        assertEquals(FeatureState.ACTIVE, state().state)
+        val panel = FakePanel()
+        backend.call(method, panel, "x")
+        assertEquals(0, panel.taps)
+    }
 
     @Test fun `descriptor identifies the scoped Douyin package`() {
         assertEquals(HostScope.TIKTOK, TikTokHostAdapter(presenter, prompts).descriptor.packageName)

@@ -81,6 +81,19 @@ class DexResolver(
         return queries.map { resolved.getValue(nameOf(it)) }
     }
 
+    // A live install can run on the settings thread. Even optional queries must have a
+    // cached outcome so resolving them never starts a search here.
+    @Synchronized
+    internal fun ready(feature: UsesDexQueries): Boolean {
+        val missing = feature.dexQueries.filter { query ->
+            val name = nameOf(query)
+            if (!cache.get(key(name, query)).isNullOrEmpty()) return@filter false
+            if (cache.get(failureKey(name, query)) == null) return false
+            true
+        }
+        return missing.isEmpty() || !feature.unusable(missing)
+    }
+
     // The names of the queries with neither a cached descriptor nor a recorded failure, which an analysis would search.
     @Synchronized
     fun pending(): List<String> = catalog.filter { (name, query) ->

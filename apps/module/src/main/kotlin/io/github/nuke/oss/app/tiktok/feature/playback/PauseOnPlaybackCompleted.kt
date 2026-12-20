@@ -18,9 +18,8 @@ import io.github.nuke.oss.runtime.RuntimeFeature
 internal class PauseOnPlaybackCompleted(
     private val resolver: DexResolver,
     private val hostClassLoader: ClassLoader,
-    private val events: FeedEvents,
 ) : RuntimeFeature, UsesDexQueries {
-    override val id = "PauseOnPlaybackCompleted"
+    override val id = ID
     override val dexQueries = listOf(TikTokQueries.PLAYER_EVENT, TikTokQueries.PAUSE)
 
     override fun install(scope: FeatureScope) {
@@ -39,12 +38,13 @@ internal class PauseOnPlaybackCompleted(
                 if (event != null && status.invoke(event) == FeedEvents.COMPLETED) pause.invoke(call.receiver, true)
             },
         ))
-        events.reserveCompletionForPause(scope)
     }
 
     companion object : TikTokFeature {
+        const val ID = "PauseOnPlaybackCompleted"
+
         override fun create(services: TikTokFeatureServices) = with(services) {
-            listOf(PauseOnPlaybackCompleted(resolver, hostClassLoader, events))
+            listOf(PauseOnPlaybackCompleted(resolver, hostClassLoader))
         }
     }
 }

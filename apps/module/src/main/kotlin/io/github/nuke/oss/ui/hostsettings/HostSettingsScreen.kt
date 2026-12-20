@@ -547,7 +547,7 @@ private fun ShortcutGroup(state: HostSettingsUiState, onToggle: (String, Boolean
 
 @Composable
 private fun FeatureStatusText(feature: HostFeature) {
-    if (feature.display() != FeatureDisplay.OFF) {
+    if (feature.display() != FeatureDisplay.OFF || feature.timing == ActivationTiming.REBIND) {
         val warning = debugStatus(feature, null) == DebugStatus.LOCKED
         OptionsBodyText(activationText(feature), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, warning = warning)
     }

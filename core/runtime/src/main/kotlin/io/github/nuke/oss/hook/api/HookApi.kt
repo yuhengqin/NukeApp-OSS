@@ -49,6 +49,8 @@ interface AfterCall {
     val target: Executable
     val receiver: Any?
     val outcome: CallOutcome
+    // Only owners that entered this call, even if their subscriptions have since changed.
+    fun entered(featureId: String): Boolean
     fun argument(index: Int): Any?
     fun returnValue(value: Any?)
     fun throwError(error: Throwable)

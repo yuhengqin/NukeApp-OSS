@@ -31,16 +31,36 @@ class SettingsActivationTest : HookHarness() {
         }, registry.features(), store, validate = ::validateSettings,
     ) { defaults.map { FeatureStatus(it.id, if (it.default) FeatureState.ACTIVE else FeatureState.DISABLED) } }
 
-    @Test fun `every generated feature and option has settings and a conservative policy`() {
+    @Test fun `generated policies cover the independent switches and keep the remaining boundaries`() {
         val rows = controller.entries()
         assertEquals(featureLabels.keys, rows.map { it.id }.toSet())
+        val nextEvent = setOf(
+            "DisableDoubleTapDigg", "DoubleTapOpenComment", "PauseOnPlaybackCompleted",
+            "BlockForegroundPlaybackResume", "DisableUpdateChecks", "KeepFeedOnReturn",
+            "KeepUnavailableVideo", "AllowUncopyrightedBackgroundPlay", "SkipSplashAd",
+            "HideProfileVisits", "LiftForwardLimit", "BlockTypingStatusUpload",
+            "KeepViewOnceMessages", "CleanCommentCopy", "AllowAlbumQrScan",
+            "OpenExternalLinks", "AlwaysShowProgress", "CleanShareLink",
+            "BlockEmptyCommentInput", "BlockNotificationPrompts", "AllowCaptionCopy",
+            "DownloadOriginalVideo", "CommentOriginalImage", "BypassListenFilter",
+            "HideTeenModeDialog",
+        )
+        val rebind = setOf(
+            "HideFeedAvatarFollow", "HideMessageTopFriends", "HideRelatedRecommendations",
+            "AllowAnyForward", "HideCommentSearch", "AutoOriginalMedia",
+        )
+        assertEquals(emptySet<String>(), (nextEvent + rebind) - rows.map { it.id }.toSet())
         for (feature in rows) {
             val expected = when (feature.id) {
+                in nextEvent -> ActivationTiming.NEXT_EVENT
+                in rebind -> ActivationTiming.REBIND
                 "DisableHotUpdates" -> ActivationTiming.FORCE_STOP
                 "SkipMinorCheck", "SkipMiniAppRealName", "SkipMiniAppRewardAds", "SkipMiniAppInterstitialAds" -> ActivationTiming.NEW_PROCESS
                 else -> ActivationTiming.RESTART
             }
-            assertEquals(feature.id, expected, feature.timing)
+            assertEquals(feature.id, expected, defaults.single { it.id == feature.id }.policy.timing)
+            if (!expected.needsRestart) assertTrue(feature.id, feature.options.isEmpty())
+            assertEquals(feature.id, if (expected.needsRestart) expected else ActivationTiming.IMMEDIATE, feature.timing)
             for (entry in feature.options) assertNotNull(optionLabel(feature.id, entry.option.key))
         }
         println("Settings coverage: ${rows.size} features, ${registry.features().size} configurable, ${rows.sumOf { it.options.size }} keys")

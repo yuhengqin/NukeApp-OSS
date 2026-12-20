@@ -231,6 +231,10 @@ class DefaultHookService(
             checkValid()
             return (token.frame.state as CallState.Completed).outcome
         }
+        override fun entered(featureId: String): Boolean {
+            checkValid()
+            return token.entered.any { it.key.owner.featureId == featureId }
+        }
         override fun argument(index: Int): Any? { checkValid(); return token.submittedArguments[index] }
         override fun returnValue(value: Any?) {
             requireCapability(HookCapability.OUTCOME_REWRITE)

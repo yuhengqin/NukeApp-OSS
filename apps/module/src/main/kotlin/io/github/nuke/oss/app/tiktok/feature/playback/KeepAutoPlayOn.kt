@@ -208,7 +208,7 @@ internal class KeepAutoPlayOn(
                 if (panelId != null && panelId() != target) return@replace
                 synchronized(lock) {
                     if (ticket != generation || !foreground || !switchedOn || comments || advanced || current != target) return@replace
-                    if (dwell == null && (!playing || events.pauseAtEnd)) return@replace
+                    if (dwell == null && !playing) return@replace
                     // The host can synchronously report a new page inside next().
                     advanced = true
                 }
@@ -299,12 +299,13 @@ internal class KeepAutoPlayOn(
                 }
             }
         }
-        events.onPanelCompletion(scope) { id, panelId ->
+        // Pause and autoplay must decide from the same invocation, including a switch during the host call.
+        events.onPanelCompletion(scope, PauseOnPlaybackCompleted.ID) { id, reservedForPause, panelId ->
             synchronized(lock) {
                 val expected = progress?.takeIf { it.atTail() }?.page ?: return@onPanelCompletion
                 if (id != current || expected !== pager.page || advanced || !playing || comments || !switchedOn) return@onPanelCompletion
                 invalidate()
-                if (!events.pauseAtEnd) scheduleMove(0, expected, panelId)
+                if (!reservedForPause) scheduleMove(0, expected, panelId)
             }
         }
         if (showButton) installButton(scope) { synchronized(lock) { resetTimer() } }

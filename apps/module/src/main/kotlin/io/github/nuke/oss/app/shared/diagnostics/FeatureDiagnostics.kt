@@ -5,7 +5,9 @@ import io.github.nuke.oss.app.shared.dex.DexQueryUnavailable
 import io.github.nuke.oss.common.fixedWorkerPool
 import io.github.nuke.oss.common.releaseThreadFactory
 import io.github.nuke.oss.core.Logger
+import io.github.nuke.oss.hook.api.HookOwner
 import io.github.nuke.oss.runtime.FailurePhase
+import io.github.nuke.oss.runtime.FeatureManager
 import io.github.nuke.oss.script.ScriptException
 import io.github.nuke.oss.runtime.FeatureFailureSink
 import java.util.concurrent.ConcurrentHashMap
@@ -109,16 +111,51 @@ internal interface DiagnosticsStore : FailureStore {
 internal class FailureRecorder(
     private val store: FailureStore,
     private val exempt: Set<String>,
-    private val disable: (featureId: String) -> Unit,
+    private val manager: FeatureManager,
     private val logger: Logger,
     private val worker: Executor,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : FeatureFailureSink {
     private val reported = ConcurrentHashMap.newKeySet<String>()
+    private val unrecorded = ConcurrentHashMap<String, String>()
+
+    // Queued callbacks are keyed by installation identity. Retiring an old scope must not
+    // consume the replacement's first failure or publish a lock against it.
+    private val pending = java.util.Collections.synchronizedSet(
+        java.util.Collections.newSetFromMap(java.util.IdentityHashMap<HookOwner, Boolean>()),
+    )
+
+    override fun reportCallback(owner: HookOwner, phase: FailurePhase, error: Throwable) {
+        val id = owner.featureId
+        if (!lockable(id)) return report(id, phase, error)
+        if (id in reported || !pending.add(owner)) return
+        val record = record(id, phase, error)
+        worker.execute {
+            var accepted = false
+            try {
+                // Claim the fault atomically with the stop, but keep storage I/O outside the manager lock.
+                manager.disableIfCurrent(owner) {
+                    accepted = reported.add(id)
+                    if (accepted) unrecorded[id] = record.phase
+                }
+            } catch (disableError: RuntimeException) {
+                logger.log("feature=$id lock_failed $disableError")
+            } finally {
+                pending.remove(owner)
+                if (accepted) write(record)
+            }
+        }
+    }
 
     override fun report(featureId: String, phase: FailurePhase, error: Throwable) {
         if (!reported.add(featureId)) return
-        val record = FailureRecord(
+        val record = record(featureId, phase, error)
+        unrecorded[featureId] = record.phase
+        worker.execute { write(record) }
+    }
+
+    private fun record(featureId: String, phase: FailurePhase, error: Throwable) =
+        FailureRecord(
             featureId,
             FailurePhases.of(phase, error),
             error.javaClass.name,
@@ -126,23 +163,20 @@ internal class FailureRecorder(
             error.stackTraceToString().take(MAX_TRACE),
             clock(),
         )
-        val running = phase == FailurePhase.BEFORE_CALLBACK || phase == FailurePhase.AFTER_CALLBACK
-        worker.execute {
-            try {
-                store.write(record)
-            } catch (storeError: RuntimeException) {
-                logger.log("feature=$featureId diagnostics_write_failed ${storeError.javaClass.name}")
-            }
-            if (running && lockable(featureId)) {
-                try {
-                    disable(featureId)
-                    logger.log("feature=$featureId locked phase=${record.phase}")
-                } catch (disableError: RuntimeException) {
-                    logger.log("feature=$featureId lock_failed $disableError")
-                }
-            }
+
+    private fun write(record: FailureRecord) {
+        try {
+            store.write(record)
+            unrecorded.remove(record.featureId)
+        } catch (storeError: RuntimeException) {
+            logger.log("feature=${record.featureId} diagnostics_write_failed ${storeError.javaClass.name}")
         }
     }
+
+    // Cover the interval before the worker has persisted the lock, including a failed write.
+    fun pendingPhase(featureId: String): String? = unrecorded[featureId]
+
+    fun hasReported(featureId: String): Boolean = featureId in reported
 
     fun lockable(featureId: String): Boolean = featureId !in exempt
 

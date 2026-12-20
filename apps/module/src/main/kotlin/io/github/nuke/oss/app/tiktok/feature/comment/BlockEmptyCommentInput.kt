@@ -23,12 +23,13 @@ import org.luckypray.dexkit.wrap.DexMethod
 internal class BlockEmptyCommentInput(
     private val resolver: DexResolver,
     private val hostClassLoader: ClassLoader,
-    private val prompts: HostPrompts,
+    private val createPrompts: () -> HostPrompts,
 ) : RuntimeFeature, UsesDexQueries {
     override val id = ID
     override val dexQueries = listOf(CommentQueries.EMPTY_INPUT)
 
     override fun install(scope: FeatureScope) {
+        val prompts = createPrompts()
         prompts.install(scope)
         val tagged = resolver.resolve(listOf(CommentQueries.EMPTY_INPUT)).single().split(DESCRIPTOR_SEPARATOR)
         val steps = tagged.map { line ->
@@ -76,7 +77,7 @@ internal class BlockEmptyCommentInput(
         private const val BOARD = "zero_enter_comment_board"
 
         override fun create(services: TikTokFeatureServices) = with(services) {
-            listOf(BlockEmptyCommentInput(resolver, hostClassLoader, prompts(ID)))
+            listOf(BlockEmptyCommentInput(resolver, hostClassLoader) { prompts(ID) })
         }
     }
 }

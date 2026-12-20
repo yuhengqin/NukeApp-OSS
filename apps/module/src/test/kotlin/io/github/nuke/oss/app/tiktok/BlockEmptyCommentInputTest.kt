@@ -29,7 +29,7 @@ class BlockEmptyCommentInputTest : HookHarness() {
             override fun get(key: String): String? = null
             override fun put(key: String, descriptor: String) {}
         }, "scope", mapSearch { queries -> queries.mapValues { lines } }, generatedDexQueries)
-        return BlockEmptyCommentInput(resolver, loader, prompts)
+        return BlockEmptyCommentInput(resolver, loader) { prompts }
     }
 
     private val automatic = "Request(scene=DEFAULT, enterMethod=zero_enter_comment_board, clickType=zero_enter_comment_board)"

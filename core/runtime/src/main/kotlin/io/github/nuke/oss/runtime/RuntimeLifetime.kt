@@ -40,13 +40,21 @@ class RuntimeLifetime(val hostPackage: String? = null) {
         AutoCloseable { synchronized(lock) { tasks.remove(token) } }
     }
 
-    fun expect(id: String) = synchronized(lock) { expected.add(id) }
+    fun expect(id: String, enabled: Boolean = true) = synchronized(lock) {
+        if (enabled) expected.add(id) else expected.remove(id)
+    }
     fun expectedFeatures(): Set<String> = synchronized(lock) { expected.toSet() }
+
+    @Volatile internal var recovered = false
+        private set
 
     fun onRecovery(action: () -> Unit) = synchronized(lock) { recovery.add(action) }
 
     fun recoverCurrentState() {
-        val actions = synchronized(lock) { recovery.toList().also { recovery.clear() } }
+        val actions = synchronized(lock) {
+            recovered = true
+            recovery.toList().also { recovery.clear() }
+        }
         actions.forEach { it() }
     }
 

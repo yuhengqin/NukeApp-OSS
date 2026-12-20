@@ -26,6 +26,7 @@
     <string name="host_feature_applying">Applying changes</string>
     <string name="host_feature_next_event">Applies on the next action</string>
     <string name="host_feature_rebind">Applies when new content loads or you reopen the page</string>
+    <string name="host_feature_off_rebind">Off. Refresh the content or reopen the page to restore the default behavior.</string>
     <string name="host_feature_unavailable">Runtime state unavailable. Reopen settings.</string>
     <string name="host_feature_force_stop">Force stop Douyin in system settings, then reopen it. A normal restart may leave old processes running.</string>
     <string name="host_feature_new_process">Restart Douyin and the mini app processes. Reopening a mini app may reuse its old process.</string>
@@ -744,7 +745,7 @@
     <string name="host_feature_disable_hot_updates">Disable code hot updates</string>
     <string name="host_feature_disable_hot_updates_description">Stops the code patch loader (Reparo) from initializing and from checking for patches, in every Douyin process. Patches already applied are not undone, and Gecko pages, plugins and server settings are not blocked. After switching it, force-stop Douyin and open it again.</string>
     <string name="host_feature_hide_teen_mode_dialog">Hide the teen mode dialog</string>
-    <string name="host_feature_hide_teen_mode_dialog_description">Hides the teen mode prompt dialog. Takes effect after Douyin restarts.</string>
+    <string name="host_feature_hide_teen_mode_dialog_description">Hides the next teen mode prompt. A dialog already on screen stays open.</string>
     <string name="host_feature_skip_mini_app_real_name">Skip the mini app real-name prompt</string>
     <string name="host_feature_skip_mini_app_real_name_description">Closes the unverified-user prompt that a mini app\'s API raises when it has a close button, through the host\'s own cancel path. A forced verification can still stop you. After switching it, force-stop Douyin and open it again.</string>
     <string name="host_feature_skip_mini_app_reward_ads">Skip mini app reward videos</string>

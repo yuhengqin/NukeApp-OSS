@@ -101,9 +101,16 @@ class MediaFeaturesTest : HookHarness() {
         enable(feature)
         val listener = GuideListener()
         backend.call(guide, GuideLoader(), null, null, listener, null, null, "x")
+        val requester = Requester()
+        backend.call(ask, requester, arrayOf("android.permission.POST_NOTIFICATIONS"), 1)
         disable(feature)
+        backend.call(ask, requester, arrayOf("android.permission.POST_NOTIFICATIONS"), 2)
+        manager.setEnabled(feature.id, true)
+        backend.call(ask, requester, arrayOf("android.permission.POST_NOTIFICATIONS"), 3)
         scheduler.advance(0)
         assertEquals(1, listener.failed.size)
+        assertEquals(1, requester.asked)
+        assertEquals(listOf(requester to 1, requester to 3), permission.denied)
     }
 
     // ---- downloads

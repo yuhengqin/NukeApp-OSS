@@ -37,6 +37,7 @@ internal enum class ActivationResult { APPLIED, RESTART, FAILED }
 // An applier must not wait for a worker or the UI thread. It must use isCurrent at the point
 // of mutation and return APPLIED only after accepting the complete option snapshot.
 internal class FeatureActivationCoordinator(
+    private val pendingHold: (String) -> FeatureHold? = { null },
     private val apply: (FeatureChange) -> ActivationResult = { ActivationResult.RESTART },
 ) {
     private class Revision(
@@ -66,7 +67,7 @@ internal class FeatureActivationCoordinator(
         val timing = current?.timing ?: feature.policy.timing.takeIf { it.needsRestart } ?: ActivationTiming.IMMEDIATE
         return HostFeature(
             feature.id, enabled, status?.state, status?.reason, rows, group,
-            timing, hold ?: current?.failure, current?.number ?: 0,
+            timing, hold ?: pendingHold(feature.id) ?: current?.failure, current?.number ?: 0,
         )
     }
 

@@ -10,7 +10,7 @@ interface ScopedHooks {
 
 // Owns a feature's Hook subscriptions and the resources it hands over with own, such as timers and pending main-thread
 // tasks. Closing releases them all once, newest first.
-class FeatureScope(owner: HookOwner, service: HookService, val lifetime: RuntimeLifetime = RuntimeLifetime(), val recovering: Boolean = false) : AutoCloseable {
+class FeatureScope(internal val owner: HookOwner, service: HookService, val lifetime: RuntimeLifetime = RuntimeLifetime(), val recovering: Boolean = false) : AutoCloseable {
     private val lock = Any()
     private val resources = ArrayList<AutoCloseable>()
     private var closed = false

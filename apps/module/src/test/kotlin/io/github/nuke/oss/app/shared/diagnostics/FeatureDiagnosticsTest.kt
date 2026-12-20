@@ -1,7 +1,16 @@
 package io.github.nuke.oss.app.shared.diagnostics
 
 import io.github.nuke.oss.app.shared.dex.DexQueryUnavailable
+import io.github.nuke.oss.core.FeatureState
 import io.github.nuke.oss.core.Logger
+import io.github.nuke.oss.hook.api.HookOwner
+import io.github.nuke.oss.hook.api.HookSpec
+import io.github.nuke.oss.hook.runtime.DefaultHookService
+import io.github.nuke.oss.hook.testing.ContractTargets
+import io.github.nuke.oss.hook.testing.FakeHookBackend
+import io.github.nuke.oss.runtime.FeatureManager
+import io.github.nuke.oss.runtime.FeatureScope
+import io.github.nuke.oss.runtime.RuntimeFeature
 import io.github.nuke.oss.runtime.FailurePhase
 import io.github.nuke.oss.runtime.ReloadDeadline
 import io.github.nuke.oss.runtime.RuntimeLifetime
@@ -20,7 +29,20 @@ class FeatureDiagnosticsTest {
     private val disabled = mutableListOf<String>()
     private val logs = mutableListOf<String>()
     private val queued = ArrayList<Runnable>()
-    private val recorder = FailureRecorder(store, setOf("settings"), { disabled += it }, Logger { logs += it }, Executor { queued += it }) { 42L }
+    private val manager = FeatureManager("generation", DefaultHookService(FakeHookBackend()), Logger {})
+    private lateinit var owner: HookOwner
+    private val target = ContractTargets::class.java.getMethod("echo", String::class.java)
+    init {
+        manager.register(object : RuntimeFeature {
+            override val id = "f"
+            override fun install(scope: FeatureScope) {
+                owner = scope.hooks.install(target, HookSpec("observe", after = {})).owner
+                scope.own(AutoCloseable { disabled += id })
+            }
+        })
+        manager.setEnabled("f", true)
+    }
+    private val recorder = FailureRecorder(store, setOf("settings"), manager, Logger { logs += it }, Executor { queued += it }) { 42L }
 
     private fun drain() = queued.toList().also { queued.clear() }.forEach(Runnable::run)
 
@@ -61,8 +83,8 @@ class FeatureDiagnosticsTest {
     }
 
     @Test fun `the failing thread only queues, and the first failure of a feature is kept`() {
-        recorder.report("f", FailurePhase.AFTER_CALLBACK, IllegalStateException("first"))
-        recorder.report("f", FailurePhase.AFTER_CALLBACK, IllegalStateException("second"))
+        recorder.reportCallback(owner, FailurePhase.AFTER_CALLBACK, IllegalStateException("first"))
+        recorder.reportCallback(owner, FailurePhase.AFTER_CALLBACK, IllegalStateException("second"))
         assertTrue(store.read().isEmpty())
         assertTrue(disabled.isEmpty())
         drain()
@@ -73,6 +95,21 @@ class FeatureDiagnosticsTest {
         assertEquals(listOf("f"), disabled)
     }
 
+    @Test fun `queued failures and late callbacks cannot stop a new installation or consume its first failure`() {
+        val old = owner
+        recorder.reportCallback(old, FailurePhase.BEFORE_CALLBACK, IllegalStateException("queued"))
+        manager.setEnabled("f", false)
+        manager.setEnabled("f", true)
+        drain()
+        assertTrue(store.read().isEmpty())
+        assertEquals(FeatureState.ACTIVE, manager.snapshot().single().state)
+        recorder.reportCallback(old, FailurePhase.AFTER_CALLBACK, IllegalStateException("late"))
+        recorder.reportCallback(owner, FailurePhase.AFTER_CALLBACK, IllegalStateException("current"))
+        drain()
+        assertEquals("current", store.read().single().message)
+        assertEquals(FeatureState.DISABLED, manager.snapshot().single().state)
+    }
+
     @Test fun `an install failure is recorded without switching anything off`() {
         recorder.report("f", FailurePhase.INSTALL, IllegalStateException("install"))
         drain()
@@ -81,7 +118,7 @@ class FeatureDiagnosticsTest {
     }
 
     @Test fun `an exempt feature is recorded but never locked`() {
-        recorder.report("settings", FailurePhase.BEFORE_CALLBACK, IllegalStateException("click"))
+        recorder.reportCallback(HookOwner("settings", "generation"), FailurePhase.BEFORE_CALLBACK, IllegalStateException("click"))
         recorder.report("f", FailurePhase.INSTALL, IllegalStateException("install"))
         drain()
         assertTrue(disabled.isEmpty())
@@ -93,8 +130,8 @@ class FeatureDiagnosticsTest {
         val broken = object : DiagnosticsStore by MemoryDiagnosticsStore() {
             override fun write(record: FailureRecord) = throw IllegalStateException("disk full")
         }
-        val failing = FailureRecorder(broken, emptySet(), { disabled += it }, Logger { logs += it }, Executor { it.run() })
-        failing.report("f", FailurePhase.AFTER_CALLBACK, IllegalStateException("boom"))
+        val failing = FailureRecorder(broken, emptySet(), manager, Logger { logs += it }, Executor { it.run() })
+        failing.reportCallback(owner, FailurePhase.AFTER_CALLBACK, IllegalStateException("boom"))
         assertEquals(listOf("f"), disabled)
         assertTrue(logs.any { "diagnostics_write_failed" in it })
     }

@@ -79,6 +79,95 @@ class FeatureManagerTest {
         assertEquals(1, backend.attachments.get())
     }
 
+    @Test fun `replacing a subscription during a shared call preserves the old pair and the other owner`() {
+        val order = mutableListOf<String>()
+        var installs = 0
+        manager.register(object : RuntimeFeature {
+            override val id = "first"
+            override fun install(scope: FeatureScope) {
+                val number = ++installs
+                scope.hooks.install(target, HookSpec("observe", priority = 1, before = {
+                    order += "enter$number"
+                    if (number == 1) {
+                        manager.setEnabled(id, false)
+                        manager.setEnabled(id, true)
+                    }
+                }, after = { order += "exit$number" }))
+            }
+        })
+        manager.register(object : RuntimeFeature {
+            override val id = "second"
+            override fun install(scope: FeatureScope) {
+                scope.hooks.install(target, HookSpec("observe", before = { order += "enter" }, after = { order += "exit" }))
+            }
+        })
+        manager.setEnabled("second", true)
+        manager.setEnabled("first", true)
+        repeat(2) { assertEquals("host", backend.call(target, null, "host")) }
+        assertEquals(listOf("enter1", "enter", "exit", "exit1", "enter2", "enter", "exit", "exit2"), order)
+        assertEquals(1, backend.attachments.get())
+        assertEquals(2, hooks.snapshot().single().subscriptions)
+    }
+
+    @Test fun `a failed subscription on a shared target does not affect another owner or its next call`() {
+        val failures = mutableListOf<HookFailure>()
+        val service = DefaultHookService(backend, HookFailureSink { failures += it })
+        val features = FeatureManager("g", service, Logger {})
+        features.register(object : RuntimeFeature {
+            override val id = "broken"
+            override fun install(scope: FeatureScope) {
+                scope.hooks.install(target, HookSpec("same", priority = 1, before = {
+                    it.returnEarly("broken")
+                    error("rejected")
+                }))
+            }
+        })
+        features.register(object : RuntimeFeature {
+            override val id = "healthy"
+            override fun install(scope: FeatureScope) {
+                scope.hooks.install(target, HookSpec("same", after = { it.returnValue("healthy") }))
+            }
+        })
+        features.setEnabled("broken", true)
+        features.setEnabled("healthy", true)
+        assertEquals("healthy", backend.call(target, null, "host"))
+        val failure = failures.single()
+        assertEquals("before", failure.phase)
+        features.disableIfCurrent(failure.owner) {}
+        assertEquals("healthy", backend.call(target, null, "host"))
+        assertEquals(1, failures.size)
+        assertEquals(1, service.snapshot().single().subscriptions)
+        assertEquals(1, backend.attachments.get())
+    }
+
+    @Test fun `reload admission and expectations follow accepted changes within one generation`() {
+        val lifetime = RuntimeLifetime()
+        val features = FeatureManager("g", hooks, Logger {}, lifetime, recovering = true)
+        val recovering = mutableListOf<Boolean>()
+        features.register(object : RuntimeFeature {
+            override val id = "feature"
+            override fun install(scope: FeatureScope) {
+                recovering += scope.recovering
+                assertEquals("feature_change", lifetime.prepare())
+                scope.hooks.install(target, HookSpec("observe", after = {}))
+            }
+        })
+        features.setEnabled("feature", true)
+        lifetime.recoverCurrentState()
+        assertEquals(setOf("feature"), lifetime.expectedFeatures())
+        features.setEnabled("feature", false) { false }
+        assertEquals(setOf("feature"), lifetime.expectedFeatures())
+        features.setEnabled("feature", false)
+        assertTrue(lifetime.expectedFeatures().isEmpty())
+        assertNull(lifetime.prepare())
+        assertThrows(IllegalStateException::class.java) { features.setEnabled("feature", true) }
+        assertTrue(lifetime.expectedFeatures().isEmpty())
+        lifetime.resume()
+        features.setEnabled("feature", true)
+        assertEquals(listOf(true, false), recovering)
+        assertEquals(setOf("feature"), lifetime.expectedFeatures())
+    }
+
     @Test fun `closing scope is idempotent and prevents further installs`() {
         val scope = FeatureScope(HookOwner("f", "g"), hooks)
         scope.hooks.install(target, HookSpec("first", before = {}))

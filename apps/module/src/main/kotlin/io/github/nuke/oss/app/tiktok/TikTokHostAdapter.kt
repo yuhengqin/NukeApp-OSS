@@ -12,6 +12,7 @@ import io.github.nuke.oss.app.shared.activity.mainThreadScheduler
 import io.github.nuke.oss.app.shared.activity.processExit
 import io.github.nuke.oss.app.shared.dex.DexKitSearch
 import io.github.nuke.oss.app.shared.diagnostics.DiagnosticsStore
+import io.github.nuke.oss.app.shared.diagnostics.FailurePhases
 import io.github.nuke.oss.app.shared.diagnostics.FailureRecord
 import io.github.nuke.oss.app.shared.diagnostics.FailureRecorder
 import io.github.nuke.oss.app.shared.diagnostics.diagnosticsWorker
@@ -47,8 +48,11 @@ import io.github.nuke.oss.app.shared.init.InitPresenter
 import io.github.nuke.oss.app.shared.init.SetupStore
 import io.github.nuke.oss.app.shared.settings.ConfigKind
 import io.github.nuke.oss.app.shared.settings.ConfigValues
+import io.github.nuke.oss.app.shared.settings.ActivationResult
+import io.github.nuke.oss.app.shared.settings.FeatureActivationCoordinator
 import io.github.nuke.oss.app.shared.settings.FeatureActivity
 import io.github.nuke.oss.app.shared.settings.FeatureDefault
+import io.github.nuke.oss.app.shared.settings.FeatureHold
 import io.github.nuke.oss.app.shared.settings.FeatureMemory
 import io.github.nuke.oss.app.shared.settings.FeatureSwitches
 import io.github.nuke.oss.app.shared.settings.McpConsole
@@ -111,6 +115,7 @@ import io.github.nuke.oss.app.tiktok.settings.ShortcutSwitches
 import io.github.nuke.oss.assembly.HostScope
 import io.github.nuke.oss.common.releaseThreadFactory
 import io.github.nuke.oss.core.BuildIdentity
+import io.github.nuke.oss.core.FeatureState
 import io.github.nuke.oss.core.HostDescriptor
 import io.github.nuke.oss.core.Logger
 import io.github.nuke.oss.runtime.*
@@ -165,6 +170,10 @@ class TikTokHostAdapter internal constructor(
         val paths = checkNotNull(environment.event.hostPaths) { "The TikTok host needs the host data and APK paths" }
         val process = HostScope.processOf(environment.event.process.packageName, environment.event.process.processName)
         if (process != HostProcess.MAIN) return registerChild(environment, manager, paths, checkNotNull(process) { "The process is outside the host scope" })
+        registerMain(environment, manager, paths)
+    }
+
+    internal fun registerMain(environment: HostEnvironment, manager: FeatureManager, paths: HostPaths): HostSettingsController? {
         val host = services(paths, environment.lifetime)
         val worker = diagnosticsWorker ?: diagnosticsWorker(environment.lifetime)
         (host.switches as? MirroredSwitches)?.onFailure = { environment.logger.log("process_mirror_failed ${it.javaClass.simpleName}") }
@@ -172,7 +181,7 @@ class TikTokHostAdapter internal constructor(
         // Failures are recorded from here on. A feature with a record stays off until it is unlocked on the debug
         // page, and safe mode keeps every feature off; both still register, so the settings list and status show them.
         val recorder = FailureRecorder(
-            host.diagnostics, setOf(SettingsEntry.ID, INIT_ID, HotReloadDexCacheGuard.ID), { id -> manager.setEnabled(id, false) }, environment.logger, worker,
+            host.diagnostics, setOf(SettingsEntry.ID, INIT_ID, HotReloadDexCacheGuard.ID), manager, environment.logger, worker,
         )
         manager.failureSink = recorder
         val locked = recorder.locked()
@@ -213,7 +222,7 @@ class TikTokHostAdapter internal constructor(
             environment.lifetime.expect(INIT_ID)
             environment.logger.log("feature=$INIT_ID init_pending queries=${pending.size}")
             manager.setEnabled(INIT_ID, true)
-            return
+            return null
         }
         val held = locked + holdUnlocated(features, host.resolver, recorder, locked, environment.logger)
         if (hotReloadEnabled && environment.event.loaderId == "libxposed102") {
@@ -229,7 +238,7 @@ class TikTokHostAdapter internal constructor(
             val enabled = !safeMode && switches.read(feature.id, default)
             if (enabled) environment.lifetime.expect(feature.id)
             if (!enabled || feature.id in held) continue
-            // Switches are read once here; hook callbacks never touch storage.
+            // Install the initial selection only. Hook callbacks never touch the settings store.
             manager.setEnabled(feature.id, true)
         }
         writeMirror(environment, host, features, safeMode, held)
@@ -239,10 +248,41 @@ class TikTokHostAdapter internal constructor(
             ProcessFacts(environment.event.process.processName, environment.event.process.pid),
             environment.event.build,
         ) { host.resolver.status() }
+        val byId = features.associateBy { it.feature.id }
+        val coordinator = FeatureActivationCoordinator(pendingHold = { id ->
+            when (recorder.pendingPhase(id)) {
+                null -> null
+                FailurePhases.DEX_FIND -> FeatureHold.MISSING_ADAPTATION
+                else -> FeatureHold.LOCKED
+            }
+        }) { change ->
+            // Unlocking or leaving safe mode still requires the normal recovery restart. A live
+            // switch can only reuse an instance with no constructor options to replace.
+            if (change.saved != null || safeMode || change.id in held) return@FeatureActivationCoordinator ActivationResult.RESTART
+            val feature = byId.getValue(change.id).feature
+            if (change.enabled && feature is UsesDexQueries && !host.resolver.ready(feature)) {
+                recorder.report(change.id, FailurePhase.INSTALL, DexQueryUnavailable("Missing cached adaptation for ${change.id}"))
+                return@FeatureActivationCoordinator ActivationResult.RESTART
+            }
+            val state = try {
+                manager.setEnabled(change.id, change.enabled) {
+                    change.isCurrent() && !host.diagnostics.safeMode() && !recorder.hasReported(change.id)
+                }.state
+            } catch (_: LinkageError) {
+                // The manager already rolled back the scope and recorded the missing host dependency.
+                return@FeatureActivationCoordinator ActivationResult.FAILED
+            }
+            val requested = if (change.enabled) FeatureState.ACTIVE else FeatureState.DISABLED
+            when {
+                state == requested -> ActivationResult.APPLIED
+                state == FeatureState.FAILED -> ActivationResult.FAILED
+                else -> ActivationResult.RESTART
+            }
+        }
         // The entry is how switches get changed, so it is always on and not itself switchable.
         val controller = HostSettingsController(
             features.map { (feature, default, entry) -> FeatureDefault(feature.id, default, activationPolicy(feature.id, entry.processes)) },
-            switches, optionRegistry.features(), host.options, validate = ::validateSettings, snapshot = manager::snapshot,
+            switches, optionRegistry.features(), host.options, coordinator, validate = ::validateSettings, snapshot = manager::snapshot,
         )
         // The streak journal is the only activity record a feature keeps so far.
         val streakAccount = CustomCommentStyle.accountUserId(loader)
@@ -266,6 +306,7 @@ class TikTokHostAdapter internal constructor(
         ))
         manager.setEnabled(SettingsEntry.ID, true)
         environment.lifetime.expect(SettingsEntry.ID)
+        return controller
     }
 
     // Installed scripts run in the main process as features of their own, held by safe mode and failure records like

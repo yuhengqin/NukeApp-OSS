@@ -34,7 +34,7 @@ nativeHook(Ljava/lang/reflect/Method;Ljava/lang/Object;Ljava/lang/reflect/Method
 nativeUnhook(Ljava/lang/reflect/Method;)Z
 ```
 
-callback 必须是传入对象的 `public Object invoke(Object[])` 方法。实例方法的数组首项是 receiver，静态方法没有 receiver 占位；返回的 backup 由 Kotlin 层显式调用。LSPlant 在生成类的静态字段中持有 callback，并为 backup 持有全局引用。公共调度器负责 Hook 订阅与在途调用；JNI 驱动关闭后保留物理 Hook 与 backup 到进程结束，避免晚到 trampoline 与物理卸载竞态。`nativeUnhook` 仅保留底层接口，不用于生产会话的逻辑关闭。
+callback 必须是传入对象的 `public Object invoke(Object[])` 方法。实例方法的数组首项是 receiver，静态方法没有 receiver 占位；返回的 backup 由 Kotlin 层显式调用。LSPlant 在生成类的静态字段中持有 callback，并为 backup 持有全局引用。公共调度器负责 Hook 订阅与在途调用。设置页按需启停功能时，只增减对应订阅。在途调用按进入时的快照配对，`AfterCall.entered(featureId)` 可判断同一次调用中参与的功能。JNI 驱动关闭后保留物理 Hook 与 backup 到进程结束，避免晚到 trampoline 与物理卸载竞态。`nativeUnhook` 仅保留底层接口，不用于生产会话的逻辑关闭。
 
 ## 固定依赖与构建
 

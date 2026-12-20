@@ -83,19 +83,11 @@ internal class FeedEvents(
         scope.hooks.install(pause, HookSpec(id = "$featureId:Pause", before = { onPause() }))
     }
 
-    @Volatile var pauseAtEnd = false
-        private set
-
-    fun reserveCompletionForPause(scope: FeatureScope) {
-        pauseAtEnd = true
-        scope.own(AutoCloseable { pauseAtEnd = false })
-    }
-
     private fun idOf(video: Any?): String? = video?.let { awemeId.of(it)?.get(it) as? String }?.takeIf { it.isNotBlank() }
 
     // The media engine's completion cannot identify the post. Only the panel event has both a
     // named post ID and a way to check the panel again when the main thread consumes the event.
-    fun onPanelCompletion(scope: FeatureScope, listener: (String, () -> String?) -> Unit) {
+    fun onPanelCompletion(scope: FeatureScope, pauseFeatureId: String, listener: (String, Boolean, () -> String?) -> Unit) {
         val (event, current) = resolver.methods(hostClassLoader, PANEL_COMPLETION)
         val type = event.parameterTypes.single()
         val status = type.getMethod("getStatus")
@@ -107,7 +99,7 @@ internal class FeedEvents(
             if (status.invoke(value) != COMPLETED) return@HookSpec
             val id = postId.invoke(value) as? String ?: return@HookSpec
             val panel = WeakReference(call.receiver ?: return@HookSpec)
-            if (id.isNotBlank()) listener(id) { panel.get()?.let { idOf(current.invoke(it)) } }
+            if (id.isNotBlank()) listener(id, call.entered(pauseFeatureId)) { panel.get()?.let { idOf(current.invoke(it)) } }
         }))
     }
 

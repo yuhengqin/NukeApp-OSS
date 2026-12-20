@@ -42,6 +42,25 @@ class ChatMediaFeaturesTest : HookHarness() {
         assertTrue(album.model.raw)
     }
 
+    @Test fun `switching the original default leaves an open picker alone and changes the next album`() {
+        val feature = feature()
+        enable(feature)
+        val album = Album()
+        backend.call(initialize, album)
+        assertTrue(album.model.raw)
+        disable(feature)
+        assertTrue(album.model.raw)
+        val next = Album()
+        backend.call(initialize, next)
+        assertFalse(next.model.raw)
+        album.model.setRaw(false)
+        manager.setEnabled(feature.id, true)
+        assertFalse(album.model.raw)
+        assertFalse(next.model.raw)
+        backend.call(initialize, next)
+        assertTrue(next.model.raw)
+    }
+
     @Test fun `the e-commerce picker ticks its check box and other screens are left alone`() {
         enable(feature())
         val box = DuxCheckBox()

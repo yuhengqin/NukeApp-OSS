@@ -181,7 +181,8 @@ class FeedEventFeaturesTest : HookHarness() {
 
     class Status(val awemeId: String?, val status: Int = 7)
     class Panel(var currentAweme: Any? = Aweme("a")) {
-        fun onEvent(event: Status) {}
+        var duringEvent: () -> Unit = {}
+        fun onEvent(event: Status) = duringEvent()
         var pauses = 0
         fun handlePause(user: Boolean) { pauses++ }
     }
@@ -426,9 +427,44 @@ class FeedEventFeaturesTest : HookHarness() {
         assertEquals(listOf(1), pager.moves)
     }
 
+    @Test fun `disabling pause during completion never gives the same event to autoplay too`() {
+        start()
+        val pauser = PauseOnPlaybackCompleted(resolver(*panelQueries), loader)
+        enable(pauser)
+        panel.duringEvent = { disable(pauser) }
+        tick()
+        end()
+        scheduler.advance(0)
+        assertEquals(1, panel.pauses)
+        assertTrue(pager.moves.isEmpty())
+        panel.duringEvent = {}
+        tick()
+        end()
+        scheduler.advance(0)
+        assertEquals(listOf(1), pager.moves)
+        assertTrue(failures.isEmpty())
+    }
+
+    @Test fun `enabling pause during completion takes priority starting with the next event`() {
+        start()
+        val pauser = PauseOnPlaybackCompleted(resolver(*panelQueries), loader)
+        panel.duringEvent = { enable(pauser) }
+        tick()
+        end()
+        scheduler.advance(0)
+        assertEquals(0, panel.pauses)
+        assertEquals(listOf(1), pager.moves)
+        panel.duringEvent = {}
+        end()
+        scheduler.advance(0)
+        assertEquals(1, panel.pauses)
+        assertEquals(listOf(1), pager.moves)
+        assertTrue(failures.isEmpty())
+    }
+
     @Test fun `pause at completion owns the event while installed`() {
         start()
-        val pauser = PauseOnPlaybackCompleted(resolver(*panelQueries), loader, feed)
+        val pauser = PauseOnPlaybackCompleted(resolver(*panelQueries), loader)
         enable(pauser)
         tick()
         end()

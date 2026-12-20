@@ -44,8 +44,7 @@ class RuntimeAssembly(
         var failures: FeatureManager? = null
         val hooks = DefaultHookService(services.backend, HookFailureSink {
             services.logger.log("hook_failure owner=${it.owner.featureId} id=${it.subscriptionId} phase=${it.phase} error=${it.error}")
-            val phase = if (it.phase == "before") FailurePhase.BEFORE_CALLBACK else FailurePhase.AFTER_CALLBACK
-            failures?.reportFailure(it.owner.featureId, phase, it.error)
+            failures?.reportCallbackFailure(it)
         })
         val lifetime = RuntimeLifetime(event.process.packageName)
         val manager = FeatureManager(event.build.generationId, hooks, services.logger, lifetime, event.reloading).also { failures = it }
