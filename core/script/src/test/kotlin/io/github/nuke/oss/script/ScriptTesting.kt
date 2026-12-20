@@ -1,14 +1,14 @@
 package io.github.nuke.oss.script
 
 import io.github.nuke.oss.script.module.CORE_MODULES
-import java.util.Collections
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 
 class RecordingListener : ScriptSessionListener {
-    val logs: MutableList<String> = Collections.synchronizedList(ArrayList())
-    val errors: MutableList<String> = Collections.synchronizedList(ArrayList())
-    val stops: MutableList<ScriptException?> = Collections.synchronizedList(ArrayList())
+    val logs: MutableList<String> = CopyOnWriteArrayList()
+    val errors: MutableList<String> = CopyOnWriteArrayList()
+    val stops: MutableList<ScriptException?> = CopyOnWriteArrayList()
     val stopped = CompletableFuture<ScriptException?>()
 
     override fun log(level: ScriptLogLevel, message: String) {
