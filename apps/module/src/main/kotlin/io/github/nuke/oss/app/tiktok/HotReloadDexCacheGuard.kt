@@ -31,8 +31,10 @@ internal class HotReloadDexCacheGuard(
         private set
 
     override fun install(scope: FeatureScope) {
-        val target = try {
-            Class.forName(targetClassName, false, hostClassLoader)
+        val methods = try {
+            val target = Class.forName(targetClassName, false, hostClassLoader)
+            // Method lookup can resolve signature types that were not needed to load the class.
+            OVERLOADS.mapNotNull { parameters -> findGuardTarget(target, parameters) }
         } catch (error: ClassNotFoundException) {
             failUnavailable("class_not_found", error)
         } catch (error: LinkageError) {
@@ -41,7 +43,6 @@ internal class HotReloadDexCacheGuard(
             failUnavailable(error.javaClass.simpleName, error)
         }
 
-        val methods = OVERLOADS.mapNotNull { parameters -> findGuardTarget(target, parameters) }
         if (methods.isEmpty()) {
             failUnavailable("no_matching_methods", null)
         }

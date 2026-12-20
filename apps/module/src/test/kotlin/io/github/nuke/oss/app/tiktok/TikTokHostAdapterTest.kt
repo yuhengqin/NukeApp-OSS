@@ -44,6 +44,11 @@ class TikTokHostAdapterTest {
         @JvmStatic fun expand(a: Int, b: Int, c: Int, d: Int): Boolean { fourArgCalls++; return a > 1024 }
     }
 
+    private object UnlinkedExpandOpt {
+        class Result
+        @JvmStatic fun expand(size: Int): Result? = null
+    }
+
     private val method = FakePanel::class.java.getDeclaredMethod("onDoubleTap", String::class.java)
     private val backend = FakeHookBackend()
     private val paths = HostPaths("/data/user/0/host", "/data/app/host/base.apk")
@@ -408,6 +413,32 @@ class TikTokHostAdapterTest {
         assertEquals(FeatureState.FAILED, guardStatus.state)
         assertTrue(guardStatus.reason.orEmpty().contains("class_not_found"))
         assertTrue(HotReloadDexCacheGuard.ID in envLifetime.expectedFeatures())
+        assertEquals(FeatureState.ACTIVE, state().state)
+    }
+
+    @Test fun `missing expand return type fails only the guard during hot reload`() {
+        val target = UnlinkedExpandOpt::class.java.name
+        val missing = UnlinkedExpandOpt.Result::class.java.name
+        // Resolve the target in a host that lacks its return type. Only method lookup needs that type.
+        val loader = object : ClassLoader(event.hostClassLoader) {
+            override fun loadClass(name: String, resolve: Boolean): Class<*> {
+                if (name == missing) throw ClassNotFoundException(name)
+                if (name != target) return super.loadClass(name, resolve)
+                findLoadedClass(name)?.let { return it }
+                val bytes = parent.getResourceAsStream(name.replace('.', '/') + ".class")!!.use { it.readBytes() }
+                return defineClass(name, bytes, 0, bytes.size)
+            }
+        }
+        val lifetime = RuntimeLifetime(HostScope.TIKTOK)
+        val reload = event.copy(loaderId = "libxposed102", hostClassLoader = loader, reloading = true)
+        services(hotReloadEnabled = true, dexCacheGuardTarget = target)
+            .register(HostEnvironment(reload, backend.id, Logger {}, lifetime), manager)
+
+        val guard = manager.snapshot().single { it.id == HotReloadDexCacheGuard.ID }
+        assertEquals(FeatureState.FAILED, guard.state)
+        assertTrue(guard.reason.orEmpty().contains(DexCacheExpandUnavailableException::class.java.simpleName))
+        assertTrue(guard.reason.orEmpty().contains("NoClassDefFoundError"))
+        assertTrue(guard.id in lifetime.expectedFeatures())
         assertEquals(FeatureState.ACTIVE, state().state)
     }
 }
