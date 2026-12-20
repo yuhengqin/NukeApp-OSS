@@ -29,6 +29,7 @@ internal class HideStatusBar(
     @Volatile private var lastPlay = Long.MIN_VALUE / 2
 
     override fun install(scope: FeatureScope) {
+        bars.onResume { if (!onlyWhilePlaying || events.isPlaying) bars.setStatusBarVisible(false) }
         bars.install(scope, ID)
         val timers = scope.own(Timers(scheduler))
         events.onPlayback(scope, ID,
@@ -38,8 +39,8 @@ internal class HideStatusBar(
                 bars.setStatusBarVisible(false)
             },
             onPause = {
-                if (onlyWhilePlaying) timers.replace(SHOW, PAUSE_SETTLE_MS) {
-                    if (clock() - lastPlay >= RESUME_WINDOW_MS) bars.setStatusBarVisible(true)
+                if (onlyWhilePlaying) timers.replace(SHOW, maxOf(PAUSE_SETTLE_MS, RESUME_WINDOW_MS - (clock() - lastPlay))) {
+                    if (!events.isPlaying) bars.setStatusBarVisible(true)
                 }
             },
         )

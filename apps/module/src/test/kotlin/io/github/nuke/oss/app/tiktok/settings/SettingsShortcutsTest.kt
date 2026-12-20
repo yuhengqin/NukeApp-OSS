@@ -11,14 +11,18 @@ import com.ss.android.ugc.aweme.feed.share.long_click.FrameLayoutHoldTouchListen
 import com.ss.android.ugc.aweme.sidebar.panel.ui.SideBarNestedScrollView
 import com.ss.android.ugc.aweme.sidebar.panel.ui.template.toparea.TopAreaHorizontalNoBgView
 import io.github.nuke.oss.app.shared.activity.recoverHostViews
+import io.github.nuke.oss.app.shared.settings.FeatureHold
 import io.github.nuke.oss.app.shared.settings.MemoryFeatureMemory
 import io.github.nuke.oss.app.tiktok.HookHarness
 import io.github.nuke.oss.app.tiktok.testServices
+import io.github.nuke.oss.core.FeatureState
 import io.github.nuke.oss.core.Logger
 import io.github.nuke.oss.hook.api.HookOwner
 import io.github.nuke.oss.hook.runtime.DefaultHookService
 import io.github.nuke.oss.hook.testing.FakeHookBackend
+import io.github.nuke.oss.runtime.FeatureManager
 import io.github.nuke.oss.runtime.FeatureScope
+import io.github.nuke.oss.runtime.RuntimeFeature
 import io.github.nuke.oss.runtime.RuntimeLifetime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -44,6 +48,56 @@ class SettingsShortcutsTest : HookHarness() {
     private val shortcuts = SettingsShortcuts()
     private var opened = 0
     private val destination = SettingsShortcuts.Destination(host) { opened++; true }
+
+    @Test fun liveSelectionRecoversTheFocusedPageAndDropsAQueuedScanAfterClose() {
+        val rail = LinearLayout(host)
+        val target = FrameLayoutHoldTouchListener(host)
+        rail.addView(target)
+        host.setContentView(rail)
+        controller.windowFocusChanged(true)
+        val service = DefaultHookService(FakeHookBackend())
+        val found = mutableListOf<View>()
+        val feature = object : RuntimeFeature {
+            override val id = SettingsVideoEntry.ID
+            override fun install(scope: FeatureScope) {
+                recoverHostViews(scope, target.javaClass) { found.add(it) }
+            }
+        }
+        FeatureManager("live", service, Logger {}, RuntimeLifetime(host.packageName)).use { runtime ->
+            runtime.register(feature)
+            assertTrue(runtime.replace(feature))
+            main.idle()
+            assertEquals(listOf(target), found)
+            assertTrue(runtime.replace(feature))
+            runtime.setEnabled(feature.id, false)
+            main.idle()
+            assertEquals(listOf(target), found)
+        }
+    }
+
+    @Test fun aPendingSwitchCanBeSupersededOrCancelledWithoutLosingTheWorkingEntry() {
+        fun entry(name: String) = object : RuntimeFeature {
+            override val id = name
+            override fun install(scope: FeatureScope) = Unit
+        }
+        val video = entry(SettingsVideoEntry.ID)
+        val sidebar = entry(SettingsSidebarEntry.ID)
+        val profile = entry(SettingsProfileEntry.ID)
+        enable(video)
+        manager.register(sidebar)
+        manager.register(profile)
+        fun active() = manager.snapshot().filter { it.state == FeatureState.ACTIVE }.map { it.id }.toSet()
+        assertTrue(shortcuts.select(sidebar, manager, { true }))
+        assertTrue(shortcuts.select(profile, manager, { true }))
+        shortcuts.bound(sidebar.id)
+        assertEquals(setOf(video.id, profile.id), active())
+        assertEquals(FeatureHold.FALLBACK, shortcuts.hold(video.id))
+        assertEquals(FeatureHold.WAITING_SHORTCUT, shortcuts.hold(profile.id))
+        assertTrue(shortcuts.select(video, manager, { true }))
+        shortcuts.bound(profile.id)
+        assertEquals(setOf(video.id), active())
+        assertNull(shortcuts.hold(video.id))
+    }
 
     @Test fun videoShortcutSurvivesHiddenShareAndReattachWithoutDuplicating() {
         val bar = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
@@ -113,10 +167,19 @@ class SettingsShortcutsTest : HookHarness() {
         val services = testServices(resolver(), loader)
         services.settings.resolve = { destination }
         val feature = SettingsSidebarEntry(services)
-        enable(feature)
+        val original = object : RuntimeFeature {
+            override val id = SettingsVideoEntry.ID
+            override fun install(scope: FeatureScope) = Unit
+        }
+        enable(original)
+        manager.register(feature)
+        assertTrue(services.settings.select(feature, manager, { true }))
+        assertEquals(FeatureHold.FALLBACK, services.settings.hold(original.id))
         host.setContentView(panel)
         backend.call(method(panel.javaClass, "onAttachedToWindow"), panel)
         main.idle()
+        assertEquals(FeatureState.DISABLED, manager.snapshot().single { it.id == original.id }.state)
+        assertNull(services.settings.hold(feature.id))
         assertEquals(1, hidden.childCount)
         assertEquals(2, visible.childCount)
         assertSame(native, visible.getChildAt(1))

@@ -29,10 +29,14 @@ import io.github.nuke.oss.app.shared.activity.ResumedActivity
 import io.github.nuke.oss.app.shared.script.AndroidScriptUi
 import io.github.nuke.oss.app.shared.script.KeyedScriptStates
 import io.github.nuke.oss.app.shared.script.ScriptManifest
+import io.github.nuke.oss.app.tiktok.feature.navigation.HideHomeTabs
+import io.github.nuke.oss.app.tiktok.feature.playback.KeepAutoPlayOn
 import io.github.nuke.oss.app.tiktok.script.DouyinAccountModule
 import io.github.nuke.oss.app.tiktok.script.DouyinImModule
 import io.github.nuke.oss.app.tiktok.sdk.chat.HostContentSender
 import io.github.nuke.oss.app.tiktok.sdk.contact.DouyinAccountReader
+import io.github.nuke.oss.app.tiktok.settings.SettingsProfileEntry
+import io.github.nuke.oss.app.tiktok.settings.SettingsVideoEntry
 import io.github.nuke.oss.script.module.FsModule
 import io.github.nuke.oss.script.module.HttpModule
 import io.github.nuke.oss.script.module.UiModule
@@ -242,6 +246,16 @@ class TikTokHostAdapter internal constructor(
             // Install the initial selection only. Hook callbacks never touch the settings store.
             manager.setEnabled(feature.id, true)
         }
+        // A saved long press cannot bind when the profile tab was removed at startup.
+        // Keep a reachable shortcut without rewriting the user's selection.
+        val active = manager.snapshot().filter { it.state == FeatureState.ACTIVE }.map { it.id }
+        if (SettingsProfileEntry.ID in active && HideHomeTabs.BOTTOM_ID in active && SettingsVideoEntry.ID !in held &&
+            "homepage_profile" in optionRegistry.features().single { it.featureId == HideHomeTabs.BOTTOM_ID }.initial.multi(HideHomeTabs.HIDDEN)
+        ) {
+            if (manager.setEnabled(SettingsVideoEntry.ID, true).state == FeatureState.ACTIVE) {
+                services.settings.select(features.single { it.feature.id == SettingsProfileEntry.ID }.feature, manager, { true })
+            }
+        }
         writeMirror(environment, host, features, safeMode, held)
         val scripts = registerScripts(environment, manager, host, loader, paths, safeMode, locked, worker)
         val collector = EnvironmentCollector(
@@ -252,31 +266,38 @@ class TikTokHostAdapter internal constructor(
         val byId = features.associateBy { it.feature.id }
         val coordinator = FeatureActivationCoordinator(pendingHold = { id ->
             when (recorder.pendingPhase(id)) {
-                null -> null
+                null -> services.settings.hold(id)
                 FailurePhases.DEX_FIND -> FeatureHold.MISSING_ADAPTATION
                 else -> FeatureHold.LOCKED
             }
         }) { change ->
             if (safeMode || change.id in held) return@FeatureActivationCoordinator ActivationResult.RESTART
+            if (change.onlyPresets()) return@FeatureActivationCoordinator ActivationResult.PRESET
             val built = byId.getValue(change.id)
             val saved = change.saved
             val original = built.feature
             val current = { change.isCurrent() && !host.diagnostics.safeMode() && !recorder.hasReported(change.id) }
             val state = try {
-                if (change.enabled && saved != null && original !is LiveRule) {
-                    // Share this generation's services. Only single-ID entries opt into this path.
+                if (change.id in ShortcutSwitches.ids) {
+                    return@FeatureActivationCoordinator if (services.settings.select(original, manager, change.isCurrent, current))
+                        ActivationResult.APPLIED else ActivationResult.FAILED
+                }
+                val editPlayback = change.enabled && change.running != null && change.id == KeepAutoPlayOn.ID &&
+                    change.changedKeys.all { it == KeepAutoPlayOn.LIVE_SECONDS || it == KeepAutoPlayOn.IMAGES_SECONDS || it == KeepAutoPlayOn.REMEMBER }
+                if (change.enabled && !editPlayback && (saved != null || change.id in freshBindings) && original !is LiveRule) {
+                    // A new binding gets its own UI, prompts and pending tasks. Shared observations
+                    // survive a policy edit, but only this ID installs any subscriptions.
                     val candidate = built.entry.create(services.copy(options = { id, _ ->
                         check(id == change.id) { "Unexpected sibling options for $id" }
-                        saved
-                    })).single()
-                    check(candidate.id == change.id)
+                        checkNotNull(saved)
+                    })).single { it.id == change.id }
                     if (candidate is UsesDexQueries && !host.resolver.ready(candidate)) {
                         return@FeatureActivationCoordinator ActivationResult.MISSING_TARGET
                     }
                     val applied = manager.replace(candidate, current)
                     return@FeatureActivationCoordinator if (applied) ActivationResult.APPLIED else ActivationResult.FAILED
                 }
-                if (change.enabled && original is UsesDexQueries && !host.resolver.ready(original)) {
+                if (change.enabled && !editPlayback && original is UsesDexQueries && !host.resolver.ready(original)) {
                     if (saved != null) return@FeatureActivationCoordinator ActivationResult.MISSING_TARGET
                     recorder.report(change.id, FailurePhase.INSTALL, DexQueryUnavailable("Missing cached adaptation for ${change.id}"))
                     return@FeatureActivationCoordinator ActivationResult.RESTART
@@ -285,10 +306,12 @@ class TikTokHostAdapter internal constructor(
                 val status = manager.setEnabled(change.id, change.enabled) {
                     if (!current()) return@setEnabled false
                     allowed = true
+                    if (editPlayback) checkNotNull(services.autoPlayState.update).invoke(checkNotNull(saved))
                     if (change.enabled && original is LiveRule) original.update(checkNotNull(saved))
                     true
                 }
                 if (!allowed) return@FeatureActivationCoordinator ActivationResult.RESTART
+                if (status.state == FeatureState.DISABLED && change.id == KeepAutoPlayOn.ID) services.autoPlayState.manual = null
                 status.state
             } catch (failure: LinkageError) {
                 environment.logger.log("feature=${change.id} activation_failed ${failure.javaClass.simpleName}")
@@ -501,8 +524,14 @@ internal fun buildScope(paths: HostPaths): String {
     return "dex-v1|${apk.length()}|${apk.lastModified()}"
 }
 
-// What every feature of this host is built from. The UI pieces are the Android ones; a child process builds the same
-// services, so a feature declared for it behaves as in the main process.
+// Switch-only features whose UI resources or listeners are single-use.
+private val freshBindings = setOf(
+    "DownloadPost", "CopyMediaLinks", "ProgressTime", "TransparentNavigationBar", "ReplyBySwipe", "MessageTabMenu",
+    "PauseOnCommentOpen", "DanmakuMoreInfo", "RepeatMessage", "SaveCommentAudio", "SaveStickerDetail",
+    "SaveFavoriteSticker", "SaveCommentEmoji", "RandomLocationGradient", "SaveOtherAvatar", "PreventMessageRecall2", "ShowVideoFields",
+)
+
+// A child process builds the same services, so a feature declared for it behaves as in the main one.
 private fun featureServices(
     environment: HostEnvironment,
     loader: ClassLoader,
@@ -517,6 +546,10 @@ private fun featureServices(
         val moduleStrings = AndroidModuleStrings(environment.event.build, environment.logger)
         val media by lazy { AndroidMediaFiles(loader, directories, environment.event.build, environment.logger, environment.lifetime) }
         val alphas = FeedAlphas()
+        val shareEntries by lazy {
+            val paths = checkNotNull(environment.event.hostPaths) { "The host paths are unknown" }
+            AndroidSharePanelEntries(resolver, loader, File(paths.dataDir, "code_cache/nuke_share_panel"), moduleStrings, environment.logger)
+        }
         val bars = WindowBars()
         return TikTokFeatureServices(
             resolver, loader, options, environment.logger,
@@ -528,7 +561,7 @@ private fun featureServices(
             messageLabels = ::AndroidMessageTimeLabels,
             chatSwipe = ::AndroidChatSwipe,
             repeatMarks = { AndroidRepeatMarks(moduleStrings) },
-            sharePanelEntries = { AndroidSharePanelEntries(resolver, loader, File(checkNotNull(environment.event.hostPaths) { "The host paths are unknown" }.dataDir, "code_cache/nuke_share_panel"), moduleStrings, environment.logger) },
+            sharePanelEntries = { shareEntries },
             friendPrefixes = { AndroidFriendPrefixes(loader, File(checkNotNull(environment.event.hostPaths) { "The host paths are unknown" }.dataDir, "code_cache/nuke_share_groups"), moduleStrings, environment.logger) },
             recallNoticeUi = { AndroidRecallNotice(moduleStrings) },
             recallMarks = ::AndroidRecallMarks,

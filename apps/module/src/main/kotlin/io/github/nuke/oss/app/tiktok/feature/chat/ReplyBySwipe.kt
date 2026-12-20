@@ -53,8 +53,10 @@ internal class SwipeDetector {
 
 // Reports the row that was swiped left in a chat list. attach is called with the list each time a row is created for it
 // and must watch a list only once.
-internal interface ChatSwipe {
-    fun attach(list: Any, onSwipe: (row: Any) -> Unit)
+internal interface ChatSwipe : AutoCloseable {
+    override fun close() = Unit
+    // Capture the row binding on down. Complete only an uninterrupted gesture on that row.
+    fun attach(list: Any, begin: (row: Any) -> () -> Unit)
 }
 
 // Swipe a chat message to the left to start a reply to it, the way the long-press menu's reply does: the menu's data
@@ -94,15 +96,29 @@ internal class ReplyBySwipe(
             ))
         }
         val messages = Collections.synchronizedMap(WeakHashMap<Any, WeakReference<Any>>())
-        val ui = swipe()
+        val ui = scope.own(swipe())
         events.install(scope, id,
-            onCreated = { list, _ -> if (list != null) ui.attach(list) { row -> sendReply(provider, replyStep, withSource, logic.get()?.get(), messages[row]?.get()) } },
+            onCreated = { list, _ ->
+                val owner = logic.get()
+                if (list != null) ui.attach(list) { row ->
+                    val target = WeakReference(row)
+                    val bound = messages[row]
+                    val finish = {
+                        val item = target.get()
+                        if (!scope.isClosed && owner === logic.get() && item != null && bound != null && messages[item] === bound) {
+                            sendReply(provider, replyStep, withSource, owner?.get(), bound.get())
+                        }
+                    }
+                    finish
+                }
+            },
+            onUnbound = { row -> messages.remove(row) },
             onBound = { row, message -> messages[row] = WeakReference(message) },
         )
     }
 
     private fun sendReply(provider: java.lang.reflect.Constructor<*>, step: java.lang.reflect.Method, withSource: Boolean, logic: Any?, message: Any?) {
-        if (foreground.activityName()?.endsWith(MERGED_FORWARD) == true) return
+        if (foreground.activityName()?.endsWith(MERGED_FORWARD) != false) return
         if (logic == null || message == null) return logger.log("feature=$id reply_skipped chat logic or message not seen")
         try {
             val target = provider.newInstance(logic)

@@ -15,6 +15,7 @@ import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeatureServices
 import io.github.nuke.oss.app.tiktok.query.FeedQueries
 import io.github.nuke.oss.app.tiktok.sdk.clockText
+import io.github.nuke.oss.app.tiktok.sdk.feed.FeedEvents
 import io.github.nuke.oss.hook.api.HookSpec
 import io.github.nuke.oss.runtime.FeatureScope
 import io.github.nuke.oss.runtime.RuntimeFeature
@@ -47,16 +48,16 @@ internal class SkipChapterAds(
     private val hostClassLoader: ClassLoader,
     private val prompts: HostPrompts,
     private val foreground: Foreground,
+    private val events: FeedEvents,
     private val detailActivity: String = DETAIL_ACTIVITY,
 ) : RuntimeFeature, UsesDexQueries {
     override val id = ID
-    override val dexQueries = listOf(FeedQueries.CHAPTER_PROGRESS)
+    override val dexQueries = listOf(FeedQueries.CHAPTER_PROGRESS) + FeedEvents.VIDEO_CHANGED
     private val getVideo = NamedCall("getVideo")
     private val getChapters = NamedCall("getMoreChapterList")
     private val chapterData = NamedField("chapterData")
     private val adIndexes = NamedField("adChapterIndexList")
     private val duration = NamedField("duration")
-    private val awemeId = NamedField("aweme_id")
     private val timestamp = NamedField("timestamp")
     private val lock = Any()
     private val skipped = object : LinkedHashMap<String, MutableSet<Int>>(16, 0.75f, true) {
@@ -72,26 +73,30 @@ internal class SkipChapterAds(
             "${progress.declaringClass.name}.${progress.name} does not take (video, long, ..., int, player)"
         }
         val seek = seekOf(types[6])
+        events.onVideoChanged(scope, ID) { }
         progress.isAccessible = true
         scope.hooks.install(progress, HookSpec(id = "SkipAdChapter", before = { call ->
             val aweme = call.argument(0)
             val position = call.argument(1) as? Long
             val player = call.argument(6)
-            if (aweme != null && position != null && player != null) skipIfAd(aweme, position, player, seek)
+            if (!scope.isClosed && aweme != null && position != null && player != null) skipIfAd(aweme, position, player, seek)
         }))
     }
 
     private fun skipIfAd(aweme: Any, position: Long, player: Any, seek: Method) {
-        val videoId = awemeId.of(aweme)?.get(aweme) as? String ?: return
+        val activity = foreground.activityName() ?: return
+        if (activity != detailActivity && activity.substringAfterLast('.') !in setOf("MainActivity", "DetailActivity", "UltraDetailActivity")) return
+        val videoId = events.idOf(aweme) ?: return
+        if (events.idOf(events.currentVideo) != videoId) return
         val video = getVideo.of(aweme)?.invoke(aweme) ?: return
         val durationMs = duration.of(video)?.get(video) as? Int ?: return
-        if (durationMs <= 0) return
+        if (durationMs <= 0 || position !in 0..durationMs.toLong()) return
         val data = chapterData.of(aweme)?.get(aweme) ?: return
         val ads = (adIndexes.of(data)?.get(data) as? List<*>)?.filterIsInstance<Int>()?.toSet() ?: return
         val chapters = getChapters.of(aweme)?.invoke(aweme) as? List<*> ?: return
         val starts = chapters.mapNotNull { chapter -> chapter?.let { timestamp.of(it)?.get(it) as? Int } }
         val kept = starts.filter { it != 0 }
-        val shift = if (kept.size != starts.size && foreground.activityName() != detailActivity) 1 else 0
+        val shift = if (kept.size != starts.size && activity != detailActivity) 1 else 0
         val ad = adChapterAt(kept, ads, durationMs, position, shift) ?: return
         val first = synchronized(lock) { skipped.getOrPut(videoId) { HashSet() }.add(ad.index) }
         if (!first) return
@@ -111,7 +116,7 @@ internal class SkipChapterAds(
         private const val MAX_VIDEOS = 64
 
         override fun create(services: TikTokFeatureServices) = with(services) {
-            listOf(SkipChapterAds(resolver, hostClassLoader, prompts(ID), foreground()))
+            listOf(SkipChapterAds(resolver, hostClassLoader, prompts(ID), foreground(), events))
         }
     }
 }

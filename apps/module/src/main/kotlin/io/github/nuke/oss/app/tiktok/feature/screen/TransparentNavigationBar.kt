@@ -20,6 +20,7 @@ internal class TransparentNavigationBar(
     override val dexQueries = FeedEvents.VIDEO_CHANGED
 
     override fun install(scope: FeatureScope) {
+        bars.onResume(bars::setNavigationBarTransparent)
         bars.install(scope, id)
         events.onVideoChanged(scope, id) { bars.setNavigationBarTransparent() }
     }

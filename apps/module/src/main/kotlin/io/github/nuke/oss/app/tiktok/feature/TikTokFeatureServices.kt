@@ -14,16 +14,20 @@ import io.github.nuke.oss.app.shared.settings.FeatureMemory
 import io.github.nuke.oss.app.shared.settings.Option
 import io.github.nuke.oss.app.shared.settings.OptionValues
 import io.github.nuke.oss.app.tiktok.feature.chat.ChatSwipe
+import io.github.nuke.oss.app.tiktok.feature.chat.KeptMessages
 import io.github.nuke.oss.app.tiktok.feature.chat.MessageTimeLabels
 import io.github.nuke.oss.app.tiktok.feature.chat.PickerViews
+import io.github.nuke.oss.app.tiktok.feature.chat.RecallJournal
 import io.github.nuke.oss.app.tiktok.feature.chat.RecallMarks
 import io.github.nuke.oss.app.tiktok.feature.chat.RecallNoticeUi
 import io.github.nuke.oss.app.tiktok.feature.chat.RepeatMarks
 import io.github.nuke.oss.app.tiktok.feature.chat.TabMenu
+import io.github.nuke.oss.app.tiktok.feature.chat.TabOperations
 import io.github.nuke.oss.app.tiktok.feature.comment.CommentButtons
 import io.github.nuke.oss.app.tiktok.feature.comment.CommentDetailsRow
 import io.github.nuke.oss.app.tiktok.feature.comment.CommentPages
 import io.github.nuke.oss.app.tiktok.feature.comment.CommentPanelStyle
+import io.github.nuke.oss.app.tiktok.feature.comment.CommentRoots
 import io.github.nuke.oss.app.tiktok.feature.feed.AuthorRow
 import io.github.nuke.oss.app.tiktok.feature.feed.AvatarPreviews
 import io.github.nuke.oss.app.tiktok.feature.feed.BottomInfoLabels
@@ -35,6 +39,7 @@ import io.github.nuke.oss.app.tiktok.feature.general.NotificationPermission
 import io.github.nuke.oss.app.tiktok.feature.miniapp.RealNameDialogs
 import io.github.nuke.oss.app.tiktok.feature.miniapp.RewardAdUi
 import io.github.nuke.oss.app.tiktok.feature.playback.AutoPlayButton
+import io.github.nuke.oss.app.tiktok.feature.playback.AutoPlayState
 import io.github.nuke.oss.app.tiktok.feature.playback.DanmakuMenu
 import io.github.nuke.oss.app.tiktok.feature.playback.ProgressLabel
 import io.github.nuke.oss.app.tiktok.feature.screen.OpacityScreen
@@ -106,6 +111,11 @@ internal data class TikTokFeatureServices(
     val process: HostProcess = HostProcess.MAIN,
     val settings: SettingsShortcuts = SettingsShortcuts(),
     val events: FeedEvents = FeedEvents(resolver, hostClassLoader),
+    val commentRoots: CommentRoots = CommentRoots(),
+    val autoPlayState: AutoPlayState = AutoPlayState(),
+    val tabOperations: TabOperations = TabOperations(),
+    val recallJournal: RecallJournal = RecallJournal(memory),
+    val keptMessages: KeptMessages = KeptMessages(),
     val chatRows: ChatAdapterEvents = ChatAdapterEvents(hostClassLoader),
 )
 

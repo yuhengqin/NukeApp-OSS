@@ -15,10 +15,10 @@ data class HostFeature(
     val revision: Long = 0,
 )
 
-enum class FeatureHold { LOCKED, MISSING_ADAPTATION, OPTIONS_UNAVAILABLE, SAFE_MODE, APPLY_FAILED, SAVE_FAILED }
+enum class FeatureHold { LOCKED, MISSING_ADAPTATION, OPTIONS_UNAVAILABLE, SAFE_MODE, APPLY_FAILED, SAVE_FAILED, WAITING_SHORTCUT, FALLBACK }
 
 enum class FeatureDisplay {
-    ACTIVE, OFF, PRESET, APPLYING, NEXT_EVENT, REBIND,
+    ACTIVE, OFF, PRESET, OPTION_PRESET, APPLYING, NEXT_EVENT, REBIND, REFRESH, WAITING_SHORTCUT, FALLBACK,
     ON_AFTER_RESTART, OFF_AFTER_RESTART, OPTIONS_AFTER_RESTART,
     LOCKED, MISSING_ADAPTATION, SAFE_MODE, FAILED, UNAVAILABLE,
 }
@@ -29,6 +29,8 @@ internal val HostFeature.editable: Boolean
 
 fun HostFeature.display(): FeatureDisplay {
     when (hold) {
+        FeatureHold.WAITING_SHORTCUT -> return FeatureDisplay.WAITING_SHORTCUT
+        FeatureHold.FALLBACK -> return FeatureDisplay.FALLBACK
         FeatureHold.LOCKED -> return FeatureDisplay.LOCKED
         FeatureHold.MISSING_ADAPTATION, FeatureHold.OPTIONS_UNAVAILABLE -> return FeatureDisplay.MISSING_ADAPTATION
         FeatureHold.SAFE_MODE -> return FeatureDisplay.SAFE_MODE
@@ -43,7 +45,9 @@ fun HostFeature.display(): FeatureDisplay {
         !configured && state == FeatureState.ACTIVE -> FeatureDisplay.OFF_AFTER_RESTART
         !configured -> if (options.any { it.saved != it.option.defaultValue() }) FeatureDisplay.PRESET else FeatureDisplay.OFF
         options.any { it.pending } -> FeatureDisplay.OPTIONS_AFTER_RESTART
+        timing == ActivationTiming.PRESET -> FeatureDisplay.OPTION_PRESET
         timing == ActivationTiming.NEXT_EVENT -> FeatureDisplay.NEXT_EVENT
+        timing == ActivationTiming.REFRESH -> FeatureDisplay.REFRESH
         timing == ActivationTiming.REBIND -> FeatureDisplay.REBIND
         else -> FeatureDisplay.ACTIVE
     }

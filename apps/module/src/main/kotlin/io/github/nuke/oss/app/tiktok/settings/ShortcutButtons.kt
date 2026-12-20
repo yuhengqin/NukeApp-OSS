@@ -48,7 +48,11 @@ internal class ShortcutButtons(
     private fun insert(container: View) {
         if (closed || container !is ViewGroup || !container.isAttachedToWindow) return
         val slot = if (sidebar) sidebarSlot(container) else videoSlot(container)
-        if (slot == null || slot.parent.children().any { it in buttons }) return
+        if (slot == null) return
+        slot.parent.children().firstOrNull { it in buttons }?.let {
+            if (it.isShown) shortcuts.bound(if (sidebar) SettingsSidebarEntry.ID else SettingsVideoEntry.ID)
+            return
+        }
         val module = shortcuts.resolve?.invoke(container.context)?.module ?: return
         val button = try {
             shortcutButton(slot.parent.context, module, slot.label)
@@ -61,6 +65,7 @@ internal class ShortcutButtons(
         }
         buttons[button] = Unit
         slot.parent.addView(button, slot.index)
+        if (button.isShown) shortcuts.bound(if (sidebar) SettingsSidebarEntry.ID else SettingsVideoEntry.ID)
         guide?.watch(button, module)
     }
 

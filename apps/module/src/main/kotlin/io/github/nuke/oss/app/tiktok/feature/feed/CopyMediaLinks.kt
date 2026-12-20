@@ -29,6 +29,7 @@ internal class CopyMediaLinks(
                 binding = { post -> VideoFieldsReader.postId(post)?.takeIf { sources(post).isNotEmpty() } },
                 onStale = stale,
             ) { activity, post, dismiss ->
+                if (scope.isClosed) return@SharePanelEntry
                 val source = sources(post).firstOrNull() ?: return@SharePanelEntry stale()
                 val copied = try {
                     clipboard.copy(activity, source)

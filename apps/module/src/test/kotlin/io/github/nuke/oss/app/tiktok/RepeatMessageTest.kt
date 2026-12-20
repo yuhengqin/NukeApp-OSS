@@ -79,6 +79,18 @@ class RepeatMessageTest : HookHarness() {
         return holder.itemView
     }
 
+    @Test fun `retired taps cannot send even when the feature is enabled again`() {
+        val original = feature()
+        enable(original)
+        val sender = Sender().also { Sender.INSTANCE = it }
+        val row = chat(Msg("conv-1", "old", 1, 7))
+        val tap = marks.taps.getValue(row)
+        disable(original)
+        manager.setEnabled(original.id, true)
+        tap()
+        assertTrue(sender.sent.isEmpty())
+    }
+
     @Test fun `tapping the mark sends a copy into the same conversation`() {
         enable(feature())
         val sender = Sender().also { Sender.INSTANCE = it }

@@ -27,7 +27,9 @@ import java.util.WeakHashMap
 // The repeat mark on a chat message row. prepare adds it when the row is created; onTap sets what a tap does each time
 // the row is bound to a message, since rows are recycled. The mark sits on the side of the bubble, so the bound form also
 // says whether the message is the user's own; an implementation that does not care keeps the plain form.
-internal interface RepeatMarks {
+internal interface RepeatMarks : AutoCloseable {
+    override fun close() = Unit
+    fun clear(row: Any) = Unit
     fun prepare(row: Any)
     fun onTap(row: Any, action: () -> Unit)
     fun onTap(row: Any, mine: Boolean, action: () -> Unit) = onTap(row, action)
@@ -72,14 +74,19 @@ internal class RepeatMessage(
         }
         val newMessage = messageType.resolve().firstConstructor { emptyParameters() }
         send.isAccessible = true
-        val ui = marks()
+        val ui = scope.own(marks())
         val rows = Collections.synchronizedMap(WeakHashMap<Any, WeakReference<Any>>())
         events.install(scope, id,
-            onCreated = { _, row -> ui.prepare(row) },
+            onCreated = { _, _ -> },
+            onUnbound = { row -> rows.remove(row); ui.clear(row) },
             onBound = { row, message ->
-                rows[row] = WeakReference(message)
+                val bound = WeakReference(message)
+                rows[row] = bound
+                ui.prepare(row)
                 val mine = self.of(message)?.invoke(message) as? Boolean ?: false
-                ui.onTap(row, mine) { rows[row]?.get()?.let { repeat(send, newMessage, listenerType, setters, it) } }
+                ui.onTap(row, mine) {
+                    if (!scope.isClosed && rows[row] === bound) bound.get()?.let { repeat(send, newMessage, listenerType, setters, it) }
+                }
             },
         )
     }

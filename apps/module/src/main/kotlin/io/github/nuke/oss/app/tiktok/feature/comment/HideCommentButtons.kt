@@ -29,7 +29,8 @@ internal fun commentButtonToHide(description: String?, frame: Boolean, linear: B
 }
 
 // Hides the buttons of one older-panel comment row.
-internal interface CommentButtons {
+internal interface CommentButtons : AutoCloseable {
+    override fun close() = Unit
     fun hide(row: Any, like: Boolean, dislike: Boolean)
 }
 
@@ -79,14 +80,31 @@ internal class HideCommentButtons(
         if (fields.map { it.type } != shape) return false.also { logger.log("feature=$ID state_skipped fields do not match the constructor") }
         fields.forEach { it.isAccessible = true }
         constructor.isAccessible = true
+        val changed = java.util.ArrayList<Pair<java.lang.ref.WeakReference<Any>, Int>>()
+        scope.own(AutoCloseable {
+            synchronized(changed) {
+                for ((reference, index) in changed) reference.get()?.let { fields[index].setBoolean(it, true) }
+                changed.clear()
+            }
+        })
         scope.hooks.install(constructor, HookSpec(
             id = "ButtonsState",
             requiredCapabilities = setOf(HookCapability.CONSTRUCTOR_OBSERVE_AFTER),
             after = { call ->
                 val state = call.receiver
                 if (call.outcome is CallOutcome.Returned && state != null) {
-                    if (dislike) fields[DISLIKE_FLAG].setBoolean(state, false)
-                    if (like) fields[LIKE_FLAG].setBoolean(state, false)
+                    synchronized(changed) {
+                        if (scope.isClosed) return@HookSpec
+                        if (changed.size % 128 == 0) changed.removeAll { it.first.get() == null }
+                        fun hide(index: Int) {
+                            if (fields[index].getBoolean(state)) {
+                                changed += java.lang.ref.WeakReference(state) to index
+                                fields[index].setBoolean(state, false)
+                            }
+                        }
+                        if (dislike) hide(DISLIKE_FLAG)
+                        if (like) hide(LIKE_FLAG)
+                    }
                 }
             },
         ))
@@ -100,7 +118,7 @@ internal class HideCommentButtons(
             isSynthetic = false
         }.map { it.self }
         if (steps.isEmpty()) return false
-        val ui = buttons()
+        val ui = scope.own(buttons())
         steps.forEachIndexed { index, step ->
             step.isAccessible = true
             scope.hooks.install(step, HookSpec(id = "CommentRow$index", after = { call ->

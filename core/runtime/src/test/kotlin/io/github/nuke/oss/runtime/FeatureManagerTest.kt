@@ -56,6 +56,24 @@ class FeatureManagerTest {
         assertEquals(0, hooks.snapshot().single().subscriptions)
     }
 
+    @Test fun `UI publication follows retirement and is skipped on rollback`() {
+        val events = mutableListOf<String>()
+        fun version(name: String) = object : RuntimeFeature {
+            override val id = "screen"
+            override fun install(scope: FeatureScope) {
+                scope.own(AutoCloseable { events += "close $name" })
+                scope.onActivated { events += "bind $name" }
+                check(name != "rejected")
+            }
+        }
+        manager.register(version("original"))
+        manager.setEnabled("screen", true)
+        assertThrows(IllegalStateException::class.java) { manager.replace(version("rejected")) }
+        assertTrue(manager.replace(version("current")))
+        manager.setEnabled("screen", false)
+        assertEquals(listOf("bind original", "close rejected", "close original", "bind current", "close current"), events)
+    }
+
     @Test fun `failed feature installation rolls back earlier subscriptions`() {
         manager.register(object : RuntimeFeature {
             override val id = "feature"

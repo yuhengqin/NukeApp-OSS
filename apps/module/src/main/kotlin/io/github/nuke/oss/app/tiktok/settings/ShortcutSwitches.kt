@@ -27,7 +27,7 @@ internal class ShortcutSwitches(
     companion object {
         private const val OPTION = "shortcut"
         private const val KEY = "option.${SettingsEntry.ID}.$OPTION"
-        private val ids = listOf(SettingsVideoEntry.ID, SettingsSidebarEntry.ID, SettingsProfileEntry.ID)
+        val ids = listOf(SettingsVideoEntry.ID, SettingsSidebarEntry.ID, SettingsProfileEntry.ID)
 
         // Match the old screen, including the implicit video default, then take the first enabled row.
         private fun resolve(saved: String?, legacy: (String, Boolean) -> Boolean): String =

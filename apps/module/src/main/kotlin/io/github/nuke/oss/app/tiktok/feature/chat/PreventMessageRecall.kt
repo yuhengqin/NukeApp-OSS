@@ -17,7 +17,8 @@ import io.github.nuke.oss.runtime.RuntimeFeature
 
 // How a chat row whose message was kept from a recall is marked. mark and clear run on the main thread each time a
 // row is bound, since rows are recycled.
-internal interface RecallMarks {
+internal interface RecallMarks : AutoCloseable {
+    override fun close() = Unit
     fun mark(row: Any, style: String)
     fun clear(row: Any)
 }
@@ -42,6 +43,7 @@ internal class PreventMessageRecall(
     private val events: ChatAdapterEvents,
     private val marks: () -> RecallMarks,
     options: OptionValues,
+    private val kept: KeptMessages = KeptMessages(),
 ) : RuntimeFeature {
     override val id = ID
     private val keepOwn = options.toggle(OWN)
@@ -54,10 +56,11 @@ internal class PreventMessageRecall(
         val isSelf = if (keepOwn) null else message.declaredMethodNamed("isSelf").also {
             check(it.returnType == Boolean::class.javaPrimitiveType) { "$MESSAGE.isSelf returns ${it.returnType.name}" }
         }
-        val messageId = if (style == NONE) null else message.declaredMethodNamed("getMsgId").also {
+        val messageId = if (style == NONE) message.declaredMethods.singleOrNull {
+            it.name == "getMsgId" && it.parameterCount == 0 && it.returnType == Long::class.javaPrimitiveType
+        }?.apply { isAccessible = true } else message.declaredMethodNamed("getMsgId").also {
             check(it.returnType == Long::class.javaPrimitiveType) { "$MESSAGE.getMsgId returns ${it.returnType.name}" }
         }
-        val kept = KeptMessages()
         scope.hooks.install(isRecalled, HookSpec(
             id = "ReportNotRecalled",
             requiredCapabilities = setOf(HookCapability.OUTCOME_REWRITE),
@@ -67,13 +70,13 @@ internal class PreventMessageRecall(
                 if (outcome is CallOutcome.Returned && outcome.value == true && receiver != null) {
                     if (isSelf != null && isSelf.invoke(receiver) == true) return@HookSpec
                     call.returnValue(false)
-                    messageId?.let { kept.add(it.invoke(receiver) as Long) }
+                    (messageId?.invoke(receiver) as? Long)?.takeIf { it > 0 }?.let(kept::add)
                 }
             },
         ))
-        if (messageId == null) return
-        val ui = marks()
-        events.install(scope, ID, onCreated = { _, _ -> }, onBound = { row, bound ->
+        if (style == NONE || messageId == null) return
+        val ui = scope.own(marks())
+        events.install(scope, ID, onCreated = { _, _ -> }, onUnbound = ui::clear, onBound = { row, bound ->
             if (messageId.invoke(bound) as Long in kept) ui.mark(row, style) else ui.clear(row)
         })
     }
@@ -89,7 +92,7 @@ internal class PreventMessageRecall(
         val OPTIONS = listOf(ToggleOption(OWN, default = true), ChoiceOption(STYLE, listOf(NONE, OUTLINE, TINT)))
 
         override fun create(services: TikTokFeatureServices) = with(services) {
-            listOf(PreventMessageRecall(hostClassLoader, chatRows, recallMarks, options(ID, OPTIONS)))
+            listOf(PreventMessageRecall(hostClassLoader, chatRows, recallMarks, options(ID, OPTIONS), keptMessages))
         }
     }
 }

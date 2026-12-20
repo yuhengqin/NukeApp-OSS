@@ -28,6 +28,34 @@ class PlaybackFeaturesTest : HookHarness() {
         loader, FeedEvents(resolver(), loader), ManualScheduler(), { RecordingAutoPlayButton() }, values(KeepAutoPlayOn.ID, KeepAutoPlayOn.OPTIONS), MemoryFeatureMemory(), model.name, FakeLiveData::class.java.name,
     )
 
+    @Test fun `changing the autoplay button keeps the current host switch and invalidates old clicks`() {
+        posted.clear()
+        val memory = MemoryFeatureMemory()
+        val state = AutoPlayState()
+        fun make(ui: RecordingAutoPlayButton, button: Boolean, remember: Boolean) = KeepAutoPlayOn(
+            loader, FeedEvents(resolver(), loader), ManualScheduler(), { ui },
+            values(KeepAutoPlayOn.ID, KeepAutoPlayOn.OPTIONS, "button" to button, "remember" to remember),
+            memory, AutoPlayModel::class.java.name, FakeLiveData::class.java.name, RightBar::class.java.name, state = state,
+        )
+        val old = RecordingAutoPlayButton()
+        enable(make(old, true, false))
+        backend.call(AutoPlayModel::class.java.getDeclaredConstructor(String::class.java), null, "model")
+        val rail = RightBar::class.java.getDeclaredConstructor()
+        backend.call(rail)
+        old.attached.single().onClick()
+        val updated = RecordingAutoPlayButton()
+        assertTrue(manager.replace(make(updated, true, true)))
+        backend.call(rail)
+        old.attached.single().onClick()
+        assertFalse(updated.attached.single().active())
+        assertNull(memory.read(KeepAutoPlayOn.ID, "active"))
+        updated.attached.single().onClick()
+        updated.attached.single().onClick()
+        assertTrue(manager.replace(make(RecordingAutoPlayButton(), false, false)))
+        assertEquals(listOf(true, false, true, false, true), posted)
+        assertEquals("false", memory.read(KeepAutoPlayOn.ID, "active"))
+    }
+
     @Test fun `autoplay is switched on whenever the view model is created`() {
         posted.clear()
         val feature = autoplay(AutoPlayModel::class.java)

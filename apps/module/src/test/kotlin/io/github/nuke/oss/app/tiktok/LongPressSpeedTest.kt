@@ -74,6 +74,34 @@ class LongPressSpeedTest : HookHarness() {
         return player to { action, x, y -> backend.call(dispatch, view, Touch(action, x, y)) }
     }
 
+    @Test fun `reconfiguration waits for the next complete gesture and reused players lose their binding`() {
+        val original = feature()
+        enable(original)
+        val (player, touch) = feed()
+        touch(down, 20f, 100f)
+        original.update(values(LongPressSpeed.ID, LongPressSpeed.OPTIONS, "top-fast" to true))
+        scheduler.advance(500)
+        touch(up, 20f, 100f)
+        touch(down, 20f, 100f)
+        scheduler.advance(500)
+        backend.call(prepare, player, PrepareData("b"))
+        assertEquals(false, touch(up, 20f, 100f))
+        disable(original)
+        assertEquals(listOf(0.25f, 1f, 3f), player.speeds)
+    }
+
+    @Test fun `disabling during a hold releases its speed and lock timer`() {
+        val original = feature()
+        enable(original)
+        val (player, touch) = feed()
+        touch(down, 20f, 100f)
+        scheduler.advance(500)
+        disable(original)
+        scheduler.advance(2000)
+        assertEquals(listOf(0.25f, 1f), player.speeds)
+        assertTrue(prompts.toasts.isEmpty())
+    }
+
     @Test fun `holding at the edge and sliding sets the speed of the current video`() {
         enable(feature())
         val (player, touch) = feed()
@@ -150,7 +178,7 @@ class LongPressSpeedTest : HookHarness() {
         val view = RootView()
         backend.call(dispatch, view, Touch(down, 20f, 100f))
         scheduler.advance(500)
-        assertEquals(true, backend.call(dispatch, view, Touch(up, 20f, 100f)))
+        assertEquals(false, backend.call(dispatch, view, Touch(up, 20f, 100f)))
         assertTrue(player.speeds.isEmpty())
     }
 

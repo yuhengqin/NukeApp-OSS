@@ -1,14 +1,18 @@
 package io.github.nuke.oss.app.tiktok
 
 import io.github.nuke.oss.app.shared.registry.HostProcess
+import io.github.nuke.oss.app.shared.settings.ActivationResult
 import io.github.nuke.oss.app.shared.settings.ActivationTiming
+import io.github.nuke.oss.app.shared.settings.FeatureActivationCoordinator
 import io.github.nuke.oss.app.shared.settings.FeatureDefault
 import io.github.nuke.oss.app.shared.settings.FeatureDisplay
+import io.github.nuke.oss.app.shared.settings.FeatureOptions
 import io.github.nuke.oss.app.shared.settings.FeatureSwitches
 import io.github.nuke.oss.app.shared.settings.HostSettingsController
 import io.github.nuke.oss.app.shared.settings.MemoryOptionStore
 import io.github.nuke.oss.app.shared.settings.OptionRegistry
 import io.github.nuke.oss.app.shared.settings.display
+import io.github.nuke.oss.app.shared.settings.encode
 import io.github.nuke.oss.app.tiktok.feature.navigation.HideHomeTabs
 import io.github.nuke.oss.core.FeatureState
 import io.github.nuke.oss.core.FeatureStatus
@@ -31,6 +35,85 @@ class SettingsActivationTest : HookHarness() {
         }, registry.features(), store, validate = ::validateSettings,
     ) { defaults.map { FeatureStatus(it.id, if (it.default) FeatureState.ACTIVE else FeatureState.DISABLED) } }
 
+    private fun runtime(id: String, active: Boolean, initial: Map<String, Any> = emptyMap()): HostSettingsController {
+        val original = registry.features().single { it.featureId == id }
+        val values = original.edited(original.initial, initial)
+        original.options.filter { it.key in initial }.forEach { store.write(id, it.key, it.encode(values[it])) }
+        var selected = active
+        var running = active
+        return HostSettingsController(
+            listOf(defaults.single { it.id == id }), object : FeatureSwitches {
+                override fun read(featureId: String, default: Boolean) = selected
+                override fun write(featureId: String, enabled: Boolean) { selected = enabled }
+            }, listOf(FeatureOptions(id, original.options, values)), store,
+            FeatureActivationCoordinator {
+                running = it.enabled
+                if (it.onlyPresets()) ActivationResult.PRESET else ActivationResult.APPLIED
+            },
+        ) { listOf(FeatureStatus(id, if (running) FeatureState.ACTIVE else FeatureState.DISABLED)) }
+    }
+
+    @Test fun `stopping a constructed component tree releases only its reversible buttons`() {
+        val id = "HideFeedComponents"
+        val controller = runtime(id, true, mapOf("like" to true, "comment" to true))
+        val pending = controller.set(id, false).single()
+        assertEquals(FeatureDisplay.OFF_AFTER_RESTART, pending.display())
+        assertEquals(true, pending.options.single { it.option.key == "like" }.running)
+        assertEquals(false, pending.options.single { it.option.key == "comment" }.running)
+        val back = controller.set(id, true).single()
+        assertEquals(FeatureDisplay.REFRESH, back.display())
+        assertFalse(back.options.any { it.pending })
+    }
+
+    @Test fun `dependent options remain presets until the relevant control is active`() {
+        val opacity = runtime("ControlOpacity", true)
+        assertEquals(FeatureDisplay.OPTION_PRESET, opacity.setOptions("ControlOpacity", mapOf("caption" to 40)).single().display())
+        val enabled = opacity.setOptions("ControlOpacity", mapOf("separate-caption" to true)).single()
+        assertEquals(FeatureDisplay.REFRESH, enabled.display())
+        assertFalse(enabled.options.any { it.pending })
+        val autoplay = runtime("KeepAutoplayOn", true)
+        assertEquals(FeatureDisplay.OPTION_PRESET, autoplay.setOptions("KeepAutoplayOn", mapOf("images-seconds" to 3)).single().display())
+    }
+
+    @Test fun `scheme changes keep dependent dwell settings together but allow button edits`() {
+        val id = "KeepAutoplayOn"
+        val controller = runtime(id, true)
+        fun edit(vararg values: Pair<String, Any>) = controller.setOptions(id, mapOf(*values)).single()
+        val mixed = edit("scheme" to "module", "live-seconds" to 2, "button" to true)
+        assertEquals(FeatureDisplay.OPTIONS_AFTER_RESTART, mixed.display())
+        assertEquals(setOf("scheme", "live-seconds"), mixed.options.filter { it.pending }.map { it.option.key }.toSet())
+        val style = edit("button-style" to "embedded", "remember" to true)
+        assertEquals(true, style.options.single { it.option.key == "remember" }.running)
+        assertEquals("embedded", style.options.single { it.option.key == "button-style" }.running)
+        assertEquals("host", style.options.single { it.option.key == "scheme" }.running)
+        assertFalse(edit("scheme" to "host").options.any { it.pending })
+        assertEquals(FeatureDisplay.OFF_AFTER_RESTART, controller.set(id, false).single().display())
+    }
+
+    @Test fun `module autoplay can stop while a switch to the host scheme is pending`() {
+        val id = "KeepAutoplayOn"
+        val controller = runtime(id, false)
+        assertEquals(FeatureDisplay.PRESET, controller.setOptions(id, mapOf("scheme" to "module")).single().display())
+        assertEquals(FeatureDisplay.NEXT_EVENT, controller.set(id, true).single().display())
+        val pending = controller.setOptions(id, mapOf("scheme" to "host", "images-seconds" to 1)).single()
+        assertEquals(FeatureDisplay.OPTIONS_AFTER_RESTART, pending.display())
+        assertEquals(FeatureDisplay.PRESET, controller.set(id, false).single().display())
+        assertEquals(FeatureDisplay.ON_AFTER_RESTART, controller.set(id, true).single().display())
+    }
+
+    @Test fun `comment and share can change independently of the component tree`() {
+        val id = "HideFeedComponents"
+        val controller = runtime(id, true)
+        val mixed = controller.setOptions(id, mapOf("music" to true, "comment" to true, "components" to listOf("extra"))).single()
+        assertEquals(setOf("components", "music"), mixed.options.filter { it.pending }.map { it.option.key }.toSet())
+        val second = controller.setOptions(id, mapOf("comment" to false, "share" to true)).single()
+        assertTrue(second.options.single { it.option.key == "share" }.running == true)
+        assertEquals(false, second.options.single { it.option.key == "music" }.running)
+        val back = controller.setOptions(id, mapOf("music" to false, "components" to emptyList<String>())).single()
+        assertFalse(back.options.any { it.pending })
+        assertEquals(FeatureDisplay.PRESET, controller.set(id, false).single().display())
+    }
+
     @Test fun `generated policies cover the independent switches and keep the remaining boundaries`() {
         val rows = controller.entries()
         assertEquals(featureLabels.keys, rows.map { it.id }.toSet())
@@ -45,7 +128,7 @@ class SettingsActivationTest : HookHarness() {
             "DownloadOriginalVideo", "CommentOriginalImage", "BypassListenFilter",
             "HideTeenModeDialog", "ForceHighVideoQuality", "BlockReadStatusUpload", "CustomPlaybackSpeed",
             "OfflineCacheCount", "ShowPreciseCounts", "LongVideoNotice", "ConfirmBeforeActions", "CommentPreciseTime",
-            "CustomCommentStyle",
+            "CustomCommentStyle", "LongPressSpeed", "SkipChapterAds", "PauseOnCommentOpen", "KeepAutoplayOn",
         )
         val rebind = setOf(
             "HideFeedAvatarFollow", "HideMessageTopFriends", "HideRelatedRecommendations",
@@ -53,11 +136,22 @@ class SettingsActivationTest : HookHarness() {
             "RemoveShortDramaAds", "HideChatQuickEmoji", "ShowHiddenEmoji", "DanmakuBlockWords", "FilterFeedVideos",
             "TrimProfileTabs", "HideAvatarRings", "TrimLongPressPanel", "PortraitVideoSize", "TrimSharePanel",
             "SetVideoQuality", "CustomChatBubble", "CustomStreakDays", "KeepProfileTab", "FilterComments",
+            "DisableChatEffects", "PreventMessageRecall", "DownloadPost", "CopyMediaLinks", "VideoBottomInfo",
+            "CoverInfo", "HideVideoControls", "MessageSendTime", "ReplyBySwipe", "AddAuthorInfoRow",
+            "HideCommentButtons", "CommentDetails", "DanmakuMoreInfo", "RepeatMessage", "SaveCommentAudio",
+            "SaveStickerDetail", "SaveFavoriteSticker", "SaveCommentEmoji", "LongPressCopy", "RandomLocationGradient",
+            "SaveOtherAvatar", "PreventMessageRecall2", "ShowVideoFields",
             "ShowCommentGender", "TrimCommentPanel", "HideCommentTabs", "ColorfulDanmaku", "AllowFeedDownloads",
         )
-        assertEquals(emptySet<String>(), (nextEvent + rebind) - rows.map { it.id }.toSet())
+        val refresh = setOf(
+            "SettingsVideoEntry", "SettingsSidebarEntry", "SettingsProfileEntry", "HideStatusBar", "ProgressTime",
+            "TransparentNavigationBar", "CleanMode", "ControlOpacity", "HideFeedComponents", "AddDislikeButton",
+            "MessageTabMenu", "CommentPanelLook",
+        )
+        assertEquals(emptySet<String>(), (nextEvent + rebind + refresh) - rows.map { it.id }.toSet())
         for (feature in rows) {
             val expected = when (feature.id) {
+                in refresh -> ActivationTiming.REFRESH
                 in nextEvent -> ActivationTiming.NEXT_EVENT
                 in rebind -> ActivationTiming.REBIND
                 "DisableHotUpdates" -> ActivationTiming.FORCE_STOP
@@ -69,6 +163,11 @@ class SettingsActivationTest : HookHarness() {
             for (entry in feature.options) {
                 val timing = when ("${feature.id}/${entry.option.key}") {
                     "HideAvatarRings/daily" -> ActivationTiming.NEXT_EVENT
+                    "KeepAutoplayOn/scheme", "HideFeedComponents/like", "HideFeedComponents/favorite",
+                    "HideFeedComponents/music", "HideFeedComponents/components" -> ActivationTiming.RESTART
+                    "AddDislikeButton/confirm", "PreventMessageRecall/own" -> ActivationTiming.NEXT_EVENT
+                    "HideVideoControls/hidden", "VideoBottomInfo/template", "VideoBottomInfo/time-pattern",
+                    "KeepAutoplayOn/button", "KeepAutoplayOn/button-style" -> ActivationTiming.REFRESH
                     "ShowPreciseCounts/live" -> ActivationTiming.REBIND
                     else -> expected
                 }
@@ -76,12 +175,12 @@ class SettingsActivationTest : HookHarness() {
             }
             if (!expected.needsRestart && feature.options.isNotEmpty()) {
                 val all = feature.options.map { it.option.key }.toSet()
-                assertFalse(feature.id, policy.resolve(false, all).needsRestart)
+                assertEquals(feature.id, feature.id in setOf("KeepAutoplayOn", "HideFeedComponents"), policy.resolve(false, all).needsRestart)
             }
             assertEquals(feature.id, if (expected.needsRestart) expected else ActivationTiming.IMMEDIATE, feature.timing)
             for (entry in feature.options) assertNotNull(optionLabel(feature.id, entry.option.key))
         }
-        val live = rows.filter { it.id in nextEvent || it.id in rebind }
+        val live = rows.filter { it.id in nextEvent || it.id in rebind || it.id in refresh }
         println("Live coverage: ${live.size} features, ${live.sumOf { it.options.size }} keys")
         println("Settings coverage: ${rows.size} features, ${registry.features().size} configurable, ${rows.sumOf { it.options.size }} keys")
     }

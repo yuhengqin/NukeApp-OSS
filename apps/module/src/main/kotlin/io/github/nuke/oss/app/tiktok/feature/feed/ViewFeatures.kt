@@ -222,7 +222,7 @@ internal class RandomLocationGradient(
             // The old label can stay untouched when the model has no time, so the styling goes before the host decides.
             before = { call -> call.receiver?.callByName("getView")?.let(ui::clear) },
             after = { call ->
-                if (call.outcome !is CallOutcome.Returned) return@HookSpec
+                if (scope.isClosed || call.outcome !is CallOutcome.Returned) return@HookSpec
                 val presenter = call.receiver ?: return@HookSpec
                 val model = call.argument(0)?.takeIf(params::isInstance) ?: return@HookSpec
                 val aweme = getAweme.of(model)?.invoke(model) ?: return@HookSpec
@@ -275,11 +275,11 @@ internal class SaveOtherAvatar(
         val media = files()
         scope.own(AutoCloseable { ui.clear() })
         scope.hooks.install(bind, HookSpec(id = "Bind", after = { call ->
-            if (call.outcome !is CallOutcome.Returned) return@HookSpec
+            if (scope.isClosed || call.outcome !is CallOutcome.Returned) return@HookSpec
             val activity = call.receiver ?: return@HookSpec
             val image = call.argument(0)
             val urls = mediaUrls((call.argument(3) as? Array<*>)?.filterIsInstance<String>().orEmpty())
-            if (image != null && call.argument(2) != null && urls.isNotEmpty()) ui.bind(activity, image) { ask(media, activity, urls) } else ui.unbind(activity)
+            if (image != null && call.argument(2) != null && urls.isNotEmpty()) ui.bind(activity, image) { if (!scope.isClosed) ask(scope, media, activity, urls) } else ui.unbind(activity)
         }))
         scope.hooks.install(touch, HookSpec(id = "Touch", before = { call ->
             val view = call.argument(0)
@@ -289,9 +289,9 @@ internal class SaveOtherAvatar(
         scope.hooks.install(destroy, HookSpec(id = "Destroy", before = { call -> call.receiver?.let(ui::unbind) }))
     }
 
-    private fun ask(media: MediaFiles, activity: Any, urls: List<String>) {
+    private fun ask(scope: FeatureScope, media: MediaFiles, activity: Any, urls: List<String>) {
         prompts.confirm(R.string.host_avatar_save_title, R.string.host_avatar_save_body, emptyArray(), R.string.host_avatar_save_confirm) {
-            media.save(activity, MediaRequest(MediaKind.AVATAR, urls))
+            if (!scope.isClosed) media.save(activity, MediaRequest(MediaKind.AVATAR, urls))
         }
     }
 

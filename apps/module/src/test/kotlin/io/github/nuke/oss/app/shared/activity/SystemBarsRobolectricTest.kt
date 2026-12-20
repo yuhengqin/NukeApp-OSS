@@ -40,8 +40,11 @@ class SystemBarsRobolectricTest {
         assertTrue(window.attributes.flags and WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS != 0)
         assertEquals(0, window.attributes.flags and WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION)
 
-        // Clearing only the status owner must leave navigation transparency intact.
+        val clean = AndroidSystemBars(bars)
+        bars.update(window, clean, hidden = true, navigation = false)
         bars.update(window, statusOwner, hidden = false, navigation = false)
+        assertTrue(window.decorView.systemUiVisibility and View.SYSTEM_UI_FLAG_FULLSCREEN != 0)
+        bars.update(window, clean, hidden = false, navigation = false)
         assertEquals(0, window.decorView.systemUiVisibility and View.SYSTEM_UI_FLAG_FULLSCREEN)
         assertEquals(Color.TRANSPARENT, window.navigationBarColor)
 

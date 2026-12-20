@@ -10,10 +10,33 @@ interface ScopedHooks {
 
 // Owns a feature's Hook subscriptions and the resources it hands over with own, such as timers and pending main-thread
 // tasks. Closing releases them all once, newest first.
-class FeatureScope(internal val owner: HookOwner, service: HookService, val lifetime: RuntimeLifetime = RuntimeLifetime(), val recovering: Boolean = false) : AutoCloseable {
+class FeatureScope(
+    internal val owner: HookOwner,
+    service: HookService,
+    val lifetime: RuntimeLifetime = RuntimeLifetime(),
+    val recovering: Boolean = false,
+    val replacing: Boolean = false,
+) : AutoCloseable {
     private val lock = Any()
     private val resources = ArrayList<AutoCloseable>()
-    private var closed = false
+    @Volatile private var closed = false
+    val isClosed: Boolean get() = closed
+    private var activation = if (replacing) ArrayList<() -> Unit>() else null
+
+    // A staged UI binding must not touch the current screen until the old scope has retired.
+    // Callbacks only enqueue work or publish references. They never wait for the UI thread.
+    fun onActivated(action: () -> Unit) {
+        synchronized(lock) {
+            if (closed) return
+            activation?.let { it.add(action); return }
+        }
+        action()
+    }
+
+    internal fun activate() {
+        val callbacks = synchronized(lock) { activation.also { activation = null } }
+        callbacks?.forEach { if (!closed) it() }
+    }
 
     val hooks: ScopedHooks = object : ScopedHooks {
         override fun install(target: Executable, spec: HookSpec): HookHandle = synchronized(lock) {
@@ -39,6 +62,7 @@ class FeatureScope(internal val owner: HookOwner, service: HookService, val life
         val owned = synchronized(lock) {
             if (closed) return
             closed = true
+            activation = null
             resources.asReversed().toList().also { resources.clear() }
         }
         owned.closeAll()

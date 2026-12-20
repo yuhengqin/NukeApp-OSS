@@ -31,6 +31,25 @@ class PreventMessageRecallTest : HookHarness() {
         values(PreventMessageRecall.ID, PreventMessageRecall.OPTIONS, *saved),
     )
 
+    @Test fun `changing the style keeps messages held before marking was enabled`() {
+        val events = ChatAdapterEvents(loader, Adapter::class.java.name, Message::class.java.name)
+        val known = KeptMessages()
+        fun styled(style: String) = PreventMessageRecall(loader, events, { marks },
+            values(PreventMessageRecall.ID, PreventMessageRecall.OPTIONS, PreventMessageRecall.STYLE to style), known)
+        enable(styled(PreventMessageRecall.NONE))
+        val message = Message(true, msgId = 17)
+        backend.call(isRecalled, message)
+        assertTrue(manager.replace(styled(PreventMessageRecall.TINT)))
+        backend.call(constructor, null, null, Store(listOf(Cell(message))))
+        val adapter = checkNotNull(Adapter.last)
+        val row = Any()
+        backend.call(bind, adapter, Holder(row), 0, emptyList<Any>())
+        assertEquals(PreventMessageRecall.TINT, marks.marked[row])
+        assertTrue(manager.replace(styled(PreventMessageRecall.OUTLINE)))
+        backend.call(bind, adapter, Holder(row), 0, emptyList<Any>())
+        assertEquals(PreventMessageRecall.OUTLINE, marks.marked[row])
+    }
+
     @Test fun `a recalled message is reported as not recalled while enabled`() {
         val feature = feature()
         enable(feature)

@@ -31,6 +31,13 @@ import io.github.nuke.oss.runtime.RuntimeFeature
 import java.lang.reflect.Modifier
 import java.util.concurrent.atomic.AtomicBoolean
 
+// A queued operation can still be unwinding when its menu is replaced.
+internal class TabOperations {
+    val reading = AtomicBoolean()
+    val sparking = AtomicBoolean()
+    val closening = AtomicBoolean()
+}
+
 // One row of the menu: a module string ID and what choosing it does.
 internal class TabEntry(val label: Int, val run: () -> Unit)
 
@@ -66,11 +73,9 @@ internal class MessageTabMenu(
     private val longPressOwner: Class<*> = View::class.java,
     // Also read by the claims' network bridges, which refuse to send once the feature is off.
     private val active: AtomicBoolean = AtomicBoolean(),
+    private val operations: TabOperations = TabOperations(),
 ) : RuntimeFeature {
     override val id = ID
-    private val reading = AtomicBoolean()
-    private val sparking = AtomicBoolean()
-    private val closening = AtomicBoolean()
 
     override fun install(scope: FeatureScope) {
         val model = MODEL_HELPER.toClass(hostClassLoader).declaredMethodNamed("getConversationListModel")
@@ -80,7 +85,9 @@ internal class MessageTabMenu(
         val ui = menu()
         prompts.install(scope)
         installTabLongPress(scope, hostClassLoader, longPressOwner, MESSAGE_TAB_ID, ui, ID, logger, active) { tab ->
-            ui.show(tab, entries(model, markAll))
+            ui.show(tab, entries(model, markAll).map { item ->
+                TabEntry(item.label) { if (!scope.isClosed && active.get()) item.run() }
+            })
         }
     }
 
@@ -91,7 +98,7 @@ internal class MessageTabMenu(
     )
 
     private fun readAll(model: java.lang.reflect.Method, markAll: java.lang.reflect.Method) {
-        if (!reading.compareAndSet(false, true)) return prompts.toast(R.string.host_notice_tab_read_running)
+        if (!operations.reading.compareAndSet(false, true)) return prompts.toast(R.string.host_notice_tab_read_running)
         runner.run(0) {
             try {
                 if (active.get()) {
@@ -108,12 +115,12 @@ internal class MessageTabMenu(
                 logger.log("feature=$ID read_all_failed ${failure.message}")
                 prompts.toast(R.string.host_notice_tab_read_failed)
             } finally {
-                reading.set(false)
+                operations.reading.set(false)
             }
         }
     }
 
-    private fun claimSparks() = batch(sparking, "sparks", R.string.host_notice_spark_started) { account ->
+    private fun claimSparks() = batch(operations.sparking, "sparks", R.string.host_notice_spark_started) { account ->
         val report = claims.sparks.claimAll(account, active::get)
         logger.log("feature=$ID sparks scanned=${report.scanned} claimed=${report.claimed} already=${report.already} " +
             "failed=${report.failed} unknown=${report.unknown} unavailable=${report.unavailable}")
@@ -122,7 +129,7 @@ internal class MessageTabMenu(
             report.unknown, report.unavailable, detail(report.details))
     }
 
-    private fun claimCloseness() = batch(closening, "closeness", R.string.host_notice_closeness_started) { account ->
+    private fun claimCloseness() = batch(operations.closening, "closeness", R.string.host_notice_closeness_started) { account ->
         val report = claims.closeness.claimAll(account, claims.closenessTargets(account), active::get)
         logger.log("feature=$ID closeness scanned=${report.scanned} claimed=${report.claimed} already=${report.already} " +
             "failed=${report.failed} unknown=${report.unknown} unavailable=${report.unavailable}")
@@ -172,7 +179,7 @@ internal class MessageTabMenu(
                 closeness = ClosenessClaim(PetHost(hostClassLoader, account, models, active::get, logger)),
                 closenessTargets = { id -> closenessTargets(contacts, id) },
             )
-            listOf(MessageTabMenu(hostClassLoader, tabMenu, claims, prompts(ID), logger, active = active))
+            listOf(MessageTabMenu(hostClassLoader, tabMenu, claims, prompts(ID), logger, active = active, operations = tabOperations))
         }
     }
 }
@@ -187,6 +194,7 @@ internal fun installTabLongPress(
     featureId: String,
     logger: Logger,
     active: AtomicBoolean = AtomicBoolean(),
+    onBound: () -> Unit = {},
     onLongPress: (Any) -> Boolean,
 ) {
     val bottomTab = MessageTabMenu.BOTTOM_TAB
@@ -215,6 +223,8 @@ internal fun installTabLongPress(
     fun mark(tab: Any, content: Any, source: String) {
         if (!active.get() || !isTargetTab(tab)) return
         ui.mark(tab, content)
+        if (ui.tabOf(tab) === tab) onBound()
+        else if (tab is View) tab.post { if (active.get() && ui.tabOf(tab) === tab && isTargetTab(tab)) onBound() }
         logger.log("feature=$featureId tab_marked source=$source")
     }
 
@@ -247,6 +257,6 @@ internal fun installTabLongPress(
     }
     recoverHostViews(scope, tabType) { tab ->
         // getView also runs the marking hook for tabs retained by the host across reload.
-        if (active.get() && isTargetTab(tab)) tabView.invoke(tab)
+        if (active.get() && isTargetTab(tab)) tabView.invoke(tab)?.let { mark(tab, it, "recovery") }
     }
 }

@@ -14,6 +14,7 @@ import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
 import io.github.nuke.oss.R
+import io.github.nuke.oss.app.shared.activity.onMainForCleanup
 import io.github.nuke.oss.app.tiktok.feature.chat.RepeatMarks
 import io.github.nuke.oss.app.tiktok.sdk.ModuleStrings
 
@@ -24,17 +25,44 @@ import io.github.nuke.oss.app.tiktok.sdk.ModuleStrings
 // and a short pulse with haptic feedback when it fires. A second tap within a moment is ignored so one press cannot send
 // two copies. All View work runs on the main thread.
 internal class AndroidRepeatMarks(private val strings: ModuleStrings) : RepeatMarks {
+    private val pills = java.util.WeakHashMap<Pill, Unit>()
+    @Volatile private var closed = false
+
+    private fun remove(pill: Pill) {
+        pills.remove(pill)
+        pill.column.removeOnLayoutChangeListener(pill.listener)
+        pill.removeOnLayoutChangeListener(pill.listener)
+        pill.animate().cancel()
+        pill.setOnClickListener(null)
+        (pill.parent as? ViewGroup)?.removeView(pill)
+    }
+
+    override fun clear(row: Any) {
+        (row as? View)?.findViewWithTag<Pill>(TAG)?.let(::remove)
+    }
+
+    override fun close() {
+        closed = true
+        onMainForCleanup { pills.keys.toList().forEach(::remove) }
+    }
+
     override fun prepare(row: Any) {
         val bubble = descendants(row as? View ?: return).firstOrNull { it.javaClass.simpleName == "FixWidthFrameLayout" } ?: return
         val column = bubble.parent as? LinearLayout ?: return
         val host = column.parent as? ViewGroup ?: return
-        if (host.findViewWithTag<View>(TAG) != null) return
+        if (closed) return
+        host.findViewWithTag<Pill>(TAG)?.let {
+            if (it.column === column && it.bubble === bubble) return
+            remove(it)
+        }
         val pill = pill(column, bubble)
         host.addView(pill, ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         // The column changes size when a recycled row is bound to another message, and the box has no size until it
         // is first laid out; both move where the box belongs.
-        column.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> place(pill) }
-        pill.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> place(pill) }
+        pills[pill] = Unit
+        pill.listener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> place(pill) }
+        column.addOnLayoutChangeListener(pill.listener)
+        pill.addOnLayoutChangeListener(pill.listener)
     }
 
     // Puts the box level with the bottom of the bubble, one gap away from the column on the open side, kept inside the
@@ -61,6 +89,7 @@ internal class AndroidRepeatMarks(private val strings: ModuleStrings) : RepeatMa
         }
         var lastFired = 0L
         pill.setOnClickListener { view ->
+            if (closed || !view.isAttachedToWindow || !view.isShown || pill !in pills) return@setOnClickListener
             val now = SystemClock.uptimeMillis()
             if (now - lastFired < DEBOUNCE_MS) return@setOnClickListener
             lastFired = now
@@ -112,6 +141,7 @@ internal class AndroidRepeatMarks(private val strings: ModuleStrings) : RepeatMa
 
     // The box, with the column it sits beside and the bubble in it, and the side it was last bound for.
     private class Pill(val column: LinearLayout, val bubble: View) : TextView(column.context) {
+        lateinit var listener: View.OnLayoutChangeListener
         var mine = false
     }
 

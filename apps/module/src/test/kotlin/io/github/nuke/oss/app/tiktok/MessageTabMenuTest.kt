@@ -8,6 +8,7 @@ import com.ss.android.ugc.aweme.homepage.tab.ui.bottom.TabContent
 import io.github.nuke.oss.R
 import io.github.nuke.oss.app.tiktok.feature.chat.BackgroundRunner
 import io.github.nuke.oss.app.tiktok.feature.chat.MessageTabMenu
+import io.github.nuke.oss.app.tiktok.feature.chat.TabOperations
 import io.github.nuke.oss.app.tiktok.feature.chat.installTabLongPress
 import io.github.nuke.oss.runtime.FeatureScope
 import io.github.nuke.oss.runtime.RuntimeFeature
@@ -54,11 +55,32 @@ class MessageTabMenuTest : HookHarness() {
         closenessTargets = { listOf(ClosenessTarget("c1")) },
     )
 
+    private val operations = TabOperations()
     private fun feature(runner: BackgroundRunner = BackgroundRunner { _, task -> task() }) =
-        MessageTabMenu(loader, { menu }, claims, prompts, Logger { logged += it }, runner, TabContent::class.java)
+        MessageTabMenu(loader, { menu }, claims, prompts, Logger { logged += it }, runner, TabContent::class.java, operations = operations)
 
     // Chooses the row with that label in the menu the test opened.
     private fun pick(label: Int) = menu.shown.single().single { it.label == label }.run()
+
+    @Test fun `reopening a menu cannot start a second operation while its predecessor drains`() {
+        val runner = BackgroundRunner { _, task -> queued += task }
+        val original = feature(runner)
+        enable(original)
+        backend.call(plainPress, newTab("homepage_notification").getView())
+        val old = menu.shown.single().first().run
+        old()
+        disable(original)
+        assertTrue(manager.replace(feature(runner)))
+        backend.call(plainPress, newTab("homepage_notification").getView())
+        val current = menu.shown.last().first().run
+        current()
+        assertEquals(1, queued.size)
+        queued.removeAt(0)()
+        old()
+        assertTrue(queued.isEmpty())
+        current()
+        assertEquals(1, queued.size)
+    }
 
     @Test fun `profile and message long presses coexist and release independently`() {
         val profile = RecordingTabMenu()

@@ -4,18 +4,24 @@ import io.github.nuke.oss.core.FeatureState
 import io.github.nuke.oss.core.FeatureStatus
 
 enum class ActivationTiming(val needsRestart: Boolean) {
-    RESTART(true), NEW_PROCESS(true), FORCE_STOP(true), NEXT_EVENT(false), REBIND(false), IMMEDIATE(false),
+    RESTART(true), NEW_PROCESS(true), FORCE_STOP(true), NEXT_EVENT(false), REBIND(false), REFRESH(false), PRESET(false), IMMEDIATE(false),
 }
+
+internal class ActivationTarget(val enabled: Boolean, val options: OptionValues?)
 
 internal class ActivationPolicy(
     val timing: ActivationTiming,
     private val options: Map<String, ActivationTiming> = emptyMap(),
+    val project: ((Boolean, OptionValues?, OptionValues) -> ActivationTarget?)? = null,
 ) {
     // Until a feature explicitly separates independent groups, never publish half a draft.
     fun resolve(switchChanged: Boolean, keys: Set<String>): ActivationTiming {
         val timings = keys.mapTo(mutableSetOf()) { options[it] ?: timing }
         if (switchChanged || timings.isEmpty()) timings += timing
-        if (timings == setOf(ActivationTiming.NEXT_EVENT, ActivationTiming.REBIND)) return ActivationTiming.REBIND
+        if (timings.none { it.needsRestart }) {
+            if (ActivationTiming.REBIND in timings) return ActivationTiming.REBIND
+            if (ActivationTiming.REFRESH in timings) return ActivationTiming.REFRESH
+        }
         return timings.singleOrNull() ?: ActivationTiming.RESTART
     }
 }
@@ -32,7 +38,7 @@ internal class FeatureChange(
     val isCurrent: () -> Boolean,
 )
 
-internal enum class ActivationResult { APPLIED, RESTART, MISSING_TARGET, FAILED }
+internal enum class ActivationResult { APPLIED, PRESET, RESTART, MISSING_TARGET, FAILED }
 
 // One coordinator per host generation. The caller serializes edits to the same switch group.
 // An applier must not wait for a worker or the UI thread. It must use isCurrent at the point
@@ -68,7 +74,7 @@ internal class FeatureActivationCoordinator(
         val timing = current?.timing ?: feature.policy.timing.takeIf { it.needsRestart } ?: ActivationTiming.IMMEDIATE
         return HostFeature(
             feature.id, enabled, status?.state, status?.reason, rows, group,
-            timing, hold ?: pendingHold(feature.id) ?: current?.failure, current?.number ?: 0,
+            timing, hold ?: pendingHold(feature.id) ?: current?.failure?.takeIf { enabled || group == feature.id }, current?.number ?: 0,
         )
     }
 
@@ -79,20 +85,26 @@ internal class FeatureActivationCoordinator(
 
     fun saved(feature: FeatureDefault, before: HostFeature, enabled: Boolean, options: OptionValues?) {
         val active = before.state == FeatureState.ACTIVE
-        val keys = before.options.filter { it.running != null && it.running != options?.get(it.option) }
+        val running = if (active && before.options.isNotEmpty()) {
+            OptionValues(before.options.associate { it.option.key to checkNotNull(it.running) })
+        } else null
+        val project = feature.policy.project
+        val projection = if (project != null && options != null && (active || enabled)) {
+            project(enabled, running, options)
+        } else ActivationTarget(enabled, options)
+        val target = projection?.options
+        val activate = projection?.enabled ?: enabled
+        val keys = before.options.filter { it.running != null && it.running != target?.get(it.option) }
             .mapTo(linkedSetOf()) { it.option.key }
-        val timing = feature.policy.resolve(active != enabled, keys)
+        val timing = if (projection == null) ActivationTiming.RESTART else feature.policy.resolve(active != activate, keys)
         val revision = synchronized(this) {
             Revision(++sequence, if (timing.needsRestart) timing else ActivationTiming.IMMEDIATE)
                 .also { revisions[before.group] = it }
         }
         if (timing.needsRestart || before.hold == FeatureHold.SAFE_MODE) return
-        if (active == enabled && (!active || keys.isEmpty())) return
-        val running = if (active && before.options.isNotEmpty()) {
-            OptionValues(before.options.associate { it.option.key to checkNotNull(it.running) })
-        } else null
+        if (active == activate && (!active || keys.isEmpty()) && feature.id == before.group) return
         val change = FeatureChange(
-            feature.id, revision.number, enabled, options, FeatureStatus(feature.id, checkNotNull(before.state), before.reason),
+            feature.id, revision.number, activate, target, FeatureStatus(feature.id, checkNotNull(before.state), before.reason),
             running, keys, timing,
         ) {
             synchronized(this) {
@@ -108,9 +120,9 @@ internal class FeatureActivationCoordinator(
         synchronized(this) {
             if (!change.isCurrent()) return
             revisions[before.group] = when (result) {
-                ActivationResult.APPLIED -> {
-                    if (enabled && options != null) accepted[feature.id] = options
-                    Revision(revision.number, timing)
+                ActivationResult.APPLIED, ActivationResult.PRESET -> {
+                    if (activate && target != null) accepted[feature.id] = target
+                    Revision(revision.number, if (result == ActivationResult.PRESET) ActivationTiming.PRESET else timing)
                 }
                 ActivationResult.RESTART -> Revision(revision.number, ActivationTiming.RESTART)
                 ActivationResult.MISSING_TARGET -> Revision(revision.number, timing, FeatureHold.OPTIONS_UNAVAILABLE)

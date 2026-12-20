@@ -7,15 +7,17 @@ import io.github.nuke.oss.R
 import io.github.nuke.oss.app.shared.activity.HostPrompts
 import io.github.nuke.oss.app.shared.activity.TaskScheduler
 import io.github.nuke.oss.app.shared.activity.Timers
+import io.github.nuke.oss.app.shared.activity.onMainForCleanup
 import io.github.nuke.oss.app.shared.dex.DexResolver
 import io.github.nuke.oss.app.shared.dex.UsesDexQueries
 import io.github.nuke.oss.app.shared.dex.methodLists
 import io.github.nuke.oss.app.shared.dex.methods
 import io.github.nuke.oss.app.shared.reflect.NamedCall
-import io.github.nuke.oss.app.shared.reflect.NamedField
+import io.github.nuke.oss.app.shared.reflect.NamedFieldAlias
 import io.github.nuke.oss.app.shared.registry.HookEntry
 import io.github.nuke.oss.app.shared.settings.OptionValues
 import io.github.nuke.oss.app.shared.settings.ToggleOption
+import io.github.nuke.oss.app.tiktok.feature.LiveRule
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeatureServices
 import io.github.nuke.oss.app.tiktok.query.FeedQueries
@@ -25,7 +27,6 @@ import io.github.nuke.oss.hook.api.HookSpec
 import io.github.nuke.oss.runtime.FeatureScope
 import io.github.nuke.oss.runtime.RuntimeFeature
 import java.lang.ref.WeakReference
-import java.lang.reflect.Method
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
@@ -35,7 +36,7 @@ import kotlin.math.abs
 // host; the speed it wants goes out through callbacks. Touch and timer callbacks all arrive on the main thread.
 internal class SpeedGesture(
     private val timers: Timers,
-    private val topFast: Boolean,
+    private var topFast: Boolean,
     private val onSpeed: (Float) -> Unit,
     private val onLocked: (Float) -> Unit,
     private val onKept: (Float) -> Unit,
@@ -52,7 +53,8 @@ internal class SpeedGesture(
     // True while the gesture owns the touch, so the host should not see it.
     val active get() = phase == Phase.ACTIVE
 
-    fun down(x: Float, y: Float, width: Int, height: Int) {
+    fun down(x: Float, y: Float, width: Int, height: Int, direction: Boolean = topFast) {
+        topFast = direction
         reset()
         if (width <= 0 || height <= 0 || (x >= width * EDGE && x <= width * (1 - EDGE))) return
         phase = Phase.ARMED
@@ -104,7 +106,7 @@ internal class SpeedGesture(
 
     private fun speedAt(index: Int): Float = (if (topFast) STEPS - index else index + 1) * STEP_SIZE
 
-    private fun reset() {
+    fun reset() {
         timers.cancel(ARM)
         timers.cancel(LOCK)
         phase = Phase.IDLE
@@ -136,11 +138,12 @@ internal class LongPressSpeed(
     private val scheduler: TaskScheduler,
     options: OptionValues,
     private val rootViewName: String = ROOT_VIEW,
-) : RuntimeFeature, UsesDexQueries {
+) : RuntimeFeature, UsesDexQueries, LiveRule {
     override val id = ID
     override val dexQueries = listOf(FeedQueries.PLAYER_SPEED, FeedQueries.PLAYER_PREPARED) + FeedEvents.VIDEO_CHANGED
-    private val topFast = options.toggle(TOP_FAST)
-    private val awemeId = NamedField("aweme_id")
+    @Volatile private var topFast = options.toggle(TOP_FAST)
+    override fun update(options: OptionValues) { topFast = options.toggle(TOP_FAST) }
+    private val awemeId = NamedFieldAlias("aid", "aweme_id")
     private val width = NamedCall("getWidth")
     private val height = NamedCall("getHeight")
     private val action = NamedCall("getActionMasked")
@@ -169,12 +172,36 @@ internal class LongPressSpeed(
         })
         val current = AtomicReference<String?>()
         val timers = scope.own(Timers(scheduler))
+        var held: WeakReference<Any>? = null
+        val applied = AtomicReference<WeakReference<Any>?>()
+        val writing = ThreadLocal<Boolean>()
+        fun release() {
+            val owner = applied.getAndSet(null) ?: return
+            val player = owner.get() ?: return
+            if (current.get()?.let { players[it] } === owner) setter.invoke(player, SpeedGesture.NORMAL)
+        }
+        fun speed(value: Float) {
+            val owner = held ?: return
+            val player = owner.get() ?: return
+            if (scope.isClosed || current.get()?.let { players[it] } !== owner) return
+            writing.set(true)
+            try {
+                setter.invoke(player, value)
+                applied.set(owner.takeUnless { value == SpeedGesture.NORMAL })
+            } finally {
+                writing.remove()
+            }
+        }
+        scope.hooks.install(setter, HookSpec(id = "ObserveHostSpeed", before = { call ->
+            val owner = applied.get()
+            if (writing.get() != true && owner?.get() === call.receiver) applied.compareAndSet(owner, null)
+        }))
         val gesture = SpeedGesture(
             timers, topFast,
-            onSpeed = { speed -> setSpeed(setter, players, current.get(), speed) },
-            onLocked = { speed -> prompts.toast(R.string.host_notice_speed_locked, speedText(speed)) },
+            onSpeed = ::speed,
+            onLocked = { speed -> if (held != null && held === current.get()?.let { players[it] }) prompts.toast(R.string.host_notice_speed_locked, speedText(speed)) },
             onKept = { speed ->
-                setSpeed(setter, players, current.get(), speed)
+                speed(speed)
                 prompts.toast(R.string.host_notice_speed_kept, speedText(speed))
             },
         )
@@ -184,41 +211,61 @@ internal class LongPressSpeed(
             scope.hooks.install(method, HookSpec(id = "TrackPlayer:${method.name}", before = { call ->
                 val player = call.receiver
                 val video = call.argument(0)?.let { VIDEO_ID.find(it.toString())?.groupValues?.get(1) }
-                if (player != null && video != null) players[video] = WeakReference(player)
+                if (player != null) synchronized(players) {
+                    players.entries.removeAll { it.value.get() === player }
+                    if (!video.isNullOrBlank() && video != "null") players[video] = WeakReference(player)
+                }
             }))
         }
-        events.onVideoChanged(scope, ID) { aweme -> current.set(awemeId.of(aweme)?.get(aweme) as? String) }
+        fun cancel() {
+            gesture.reset()
+            release()
+            held = null
+        }
+        events.onVideoChanged(scope, ID, onUnknown = { cancel(); current.set(null) }) { aweme ->
+            val id = awemeId.of(aweme)?.get(aweme) as? String
+            if (current.get() != id) cancel()
+            current.set(id)
+        }
+        scope.own(AutoCloseable {
+            if (scope.lifetime.hostPackage == null) cancel() else onMainForCleanup(::cancel)
+        })
         scope.hooks.install(touch, HookSpec(
             id = "EdgeLongPress",
             requiredCapabilities = setOf(HookCapability.EARLY_RETURN),
             before = { call ->
                 val view = call.receiver
                 val event = call.argument(0)
-                if (view != null && event != null && handle(gesture, view, event)) call.returnEarly(true)
+                if (view == null || event == null || scope.isClosed) return@HookSpec
+                val kind = action.of(event)?.invoke(event) as? Int ?: return@HookSpec
+                val player = current.get()?.let { players[it] }
+                if (kind == MotionEvent.ACTION_DOWN) held = player
+                if (player?.get() == null || held !== player) {
+                    cancel()
+                    return@HookSpec
+                }
+                if (kind == MotionEvent.ACTION_CANCEL) {
+                    if (gesture.active) call.returnEarly(true)
+                    cancel()
+                } else if (handle(gesture, view, event, kind)) call.returnEarly(true)
             },
         ))
     }
 
-    private fun handle(gesture: SpeedGesture, view: Any, event: Any): Boolean {
-        val kind = action.of(event)?.invoke(event) as? Int ?: return false
+    private fun handle(gesture: SpeedGesture, view: Any, event: Any, kind: Int): Boolean {
         val x = eventX.of(event)?.invoke(event) as? Float
         val y = eventY.of(event)?.invoke(event) as? Float
         return when (kind) {
             MotionEvent.ACTION_DOWN -> {
                 val w = width.of(view)?.invoke(view) as? Int
                 val h = height.of(view)?.invoke(view) as? Int
-                if (w != null && h != null && x != null && y != null) gesture.down(x, y, w, h)
+                if (w != null && h != null && x != null && y != null) gesture.down(x, y, w, h, topFast)
                 false
             }
             MotionEvent.ACTION_MOVE -> x != null && y != null && gesture.move(x, y)
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> gesture.finish()
+            MotionEvent.ACTION_UP -> gesture.finish()
             else -> gesture.active
         }
-    }
-
-    private fun setSpeed(setter: Method, players: Map<String, WeakReference<Any>>, video: String?, speed: Float) {
-        val player = video?.let { players[it]?.get() } ?: return
-        setter.invoke(player, speed)
     }
 
     private fun speedText(speed: Float) = if (speed % 1f == 0f) speed.toInt().toString() else speed.toString()

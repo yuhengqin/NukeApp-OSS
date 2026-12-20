@@ -1,6 +1,7 @@
 package io.github.nuke.oss.app.tiktok
 
 import io.github.nuke.oss.app.tiktok.feature.comment.CommentPanelLook
+import io.github.nuke.oss.app.tiktok.feature.comment.CommentRoots
 import io.github.nuke.oss.app.tiktok.query.CommentQueries
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -24,6 +25,7 @@ class CommentPanelLookTest : HookHarness() {
     class OtherPage : SharedFragment()
     class NoView { fun reset(param: Any?) {} }
 
+    private val roots = CommentRoots()
     private val style = RecordingCommentPanelStyle()
     private val reset = method(Page::class.java, "reset", Any::class.java)
     private val created = method(Page::class.java, "onCreateView", android.view.LayoutInflater::class.java, android.view.ViewGroup::class.java, android.os.Bundle::class.java)
@@ -36,8 +38,21 @@ class CommentPanelLookTest : HookHarness() {
 
     private fun feature(anchor: java.lang.reflect.Method = reset, vararg saved: Pair<String, Any>) = CommentPanelLook(
         resolver(CommentQueries.LIST_PAGE to listOf(anchor)), loader, { style }, values(CommentPanelLook.ID, CommentPanelLook.OPTIONS, *saved),
-        backgroundFile, entries, { picker }, prompts, io.github.nuke.oss.core.Logger {},
+        backgroundFile, entries, { picker }, prompts, io.github.nuke.oss.core.Logger {}, roots,
     )
+
+    @Test fun `a live change restyles the surviving root and reset follows the new binding`() {
+        enable(feature())
+        val page = Page()
+        val root = backend.call(created, page, null, null, null)!!
+        assertTrue(manager.replace(feature(reset, CommentPanelLook.TEXT_COLOR to "#336699")))
+        backend.call(reset, page, null)
+        assertEquals(listOf(null, 0xFF336699.toInt(), 0xFF336699.toInt()), style.applied.map { it.third })
+        assertTrue(style.applied.all { it.first === root })
+        assertTrue(manager.replace(feature(reset, CommentPanelLook.TRANSPARENT to false)))
+        backend.call(reset, page, null)
+        assertEquals(3, style.applied.size)
+    }
 
     @Test fun `the created page view is styled with the chosen options`() {
         val feature = feature(reset, CommentPanelLook.TEXT_COLOR to "#112233")

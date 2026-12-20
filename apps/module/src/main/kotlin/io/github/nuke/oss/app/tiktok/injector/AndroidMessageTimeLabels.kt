@@ -7,16 +7,37 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
+import io.github.nuke.oss.app.shared.activity.onMainForCleanup
 import io.github.nuke.oss.app.tiktok.feature.chat.MessageTimeLabels
 
 // Adds the label under the bubble: the host's bubble sits in a FixWidthFrameLayout inside a LinearLayout, and the label
 // becomes that LinearLayout's last child. Rows without that shape are left alone. All View work runs on the main thread.
 internal class AndroidMessageTimeLabels : MessageTimeLabels {
+    private val labels = java.util.WeakHashMap<TextView, Unit>()
+    @Volatile private var closed = false
+
+    override fun clear(row: Any) {
+        (row as? View)?.findViewWithTag<TextView>(TAG)?.text = ""
+    }
+
+    override fun close() {
+        closed = true
+        onMainForCleanup {
+            labels.keys.toList().forEach { (it.parent as? ViewGroup)?.removeView(it) }
+            labels.clear()
+        }
+    }
+
     override fun prepare(row: Any, color: Int?) {
         val bubble = descendants(row as? View ?: return).firstOrNull { it.javaClass.simpleName == BUBBLE } ?: return
         val column = bubble.parent as? LinearLayout ?: return
-        if (column.findViewWithTag<View>(TAG) != null) return
+        if (closed) return
+        column.findViewWithTag<TextView>(TAG)?.let {
+            it.setTextColor(color ?: Color.GRAY)
+            return
+        }
         column.addView(TextView(column.context).apply {
+            labels[this] = Unit
             tag = TAG
             setTextSize(TypedValue.COMPLEX_UNIT_SP, TEXT_SP)
             setTextColor(color ?: Color.GRAY)

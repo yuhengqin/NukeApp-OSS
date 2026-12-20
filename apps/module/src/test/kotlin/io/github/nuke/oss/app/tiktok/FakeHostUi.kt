@@ -211,7 +211,12 @@ internal class RecordingMessageLabels : io.github.nuke.oss.app.tiktok.feature.ch
 internal class RecordingChatSwipe : io.github.nuke.oss.app.tiktok.feature.chat.ChatSwipe {
     val lists = ArrayList<Any>()
     val handlers = ArrayList<(Any) -> Unit>()
-    override fun attach(list: Any, onSwipe: (row: Any) -> Unit) { lists += list; handlers += onSwipe }
+    val starts = ArrayList<(Any) -> () -> Unit>()
+    override fun attach(list: Any, begin: (row: Any) -> () -> Unit) {
+        lists += list
+        starts += begin
+        handlers += { row -> begin(row)() }
+    }
 }
 
 internal class RecordingAuthorRow : io.github.nuke.oss.app.tiktok.feature.feed.AuthorRow {

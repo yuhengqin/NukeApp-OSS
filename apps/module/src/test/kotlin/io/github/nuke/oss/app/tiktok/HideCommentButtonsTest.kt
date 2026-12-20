@@ -48,6 +48,16 @@ class HideCommentButtonsTest : HookHarness() {
         return checkNotNull(State.last)
     }
 
+    @Test fun `disabling restores only the flags the feature cleared`() {
+        val feature = feature("like" to true, "dislike" to true)
+        enable(feature)
+        val state = build(dislike = false)
+        assertFalse(state.like)
+        disable(feature)
+        assertTrue(state.like)
+        assertFalse(state.dislike)
+    }
+
     @Test fun `the newer panel's like and dislike flags are cleared after the state is built`() {
         enable(feature("like" to true, "dislike" to true))
         val state = build()

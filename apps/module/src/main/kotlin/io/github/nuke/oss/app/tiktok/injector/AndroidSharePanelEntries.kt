@@ -63,6 +63,8 @@ internal class AndroidSharePanelEntries(
     private val strings: ModuleStrings,
     private val logger: Logger,
 ) : SharePanelEntries {
+    private val injected = InjectedShareRows()
+
     override fun add(scope: FeatureScope, featureId: String, entry: SharePanelEntry) {
         val (bind, initialize, label, clickName, factory) = resolver.methods(hostClassLoader, SharePanelEntries.QUERIES)
         listOf(bind, initialize, label, clickName, factory).forEach { it.isAccessible = true }
@@ -118,8 +120,8 @@ internal class AndroidSharePanelEntries(
                 val rows = call.argument(0) as? List<*> ?: return@HookSpec
                 val firstRow = rows.firstOrNull() as? List<*> ?: return@HookSpec
                 if (firstRow.any { it == null || !functionClass.isInstance(it) }) return@HookSpec
-                val previous = panels.remove(panel)?.get()
-                val nativeRows = firstRow.filterNot { it === previous }
+                panels.remove(panel)
+                val nativeRows = injected.withoutPrevious(firstRow, entry.key)
                 if (nativeRows.size != firstRow.size) call.setArgument(0, rows.toMutableList().apply { this[0] = nativeRows })
                 val shareArgs = panelArgs.get(panel) ?: return@HookSpec
                 val sharePackage = argsPackage.get(shareArgs) ?: return@HookSpec
@@ -180,6 +182,7 @@ internal class AndroidSharePanelEntries(
                 contextActivity.set(state, activity)
                 // Both lists are copied: the host's lists may be immutable or shared with another panel.
                 call.setArgument(0, rows.toMutableList().apply { this[0] = listOf(function) + nativeRows })
+                injected.remember(function, entry.key, active)
                 panels[panel] = WeakReference(function)
             },
         ))
@@ -202,5 +205,23 @@ internal class AndroidSharePanelEntries(
 
     private companion object {
         const val SHARE_PACKAGE = "com.ss.android.ugc.aweme.sharer.ui.SharePackage"
+    }
+}
+
+// A host can pass a previously rewritten list back to a different dialog or installation.
+// Never compare proxy values with equals or hashCode, which dispatch to the host.
+internal class InjectedShareRows {
+    private class Row(val value: WeakReference<Any>, val key: String, val active: AtomicBoolean)
+    private val rows = mutableListOf<Row>()
+
+    fun remember(value: Any, key: String, active: AtomicBoolean) {
+        rows.add(Row(WeakReference(value), key, active))
+    }
+
+    fun withoutPrevious(values: List<*>, key: String): List<Any?> {
+        rows.removeAll { it.value.get() == null }
+        return values.filterNot { value ->
+            rows.any { (it.key == key || !it.active.get()) && it.value.get() === value }
+        }
     }
 }

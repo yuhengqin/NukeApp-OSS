@@ -2,6 +2,7 @@ package io.github.nuke.oss.app.tiktok.feature.playback
 
 import com.highcapable.kavaref.KavaRef.Companion.resolve
 import com.highcapable.kavaref.extension.toClass
+import io.github.nuke.oss.app.shared.activity.recoverHostViews
 import io.github.nuke.oss.app.shared.dex.UsesDexQueries
 import io.github.nuke.oss.app.shared.registry.HookEntry
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
@@ -15,7 +16,8 @@ import io.github.nuke.oss.runtime.RuntimeFeature
 
 // The time label under the feed's progress bar. attach is called with the bar whenever it moves; show sets the text of
 // the label of the last attached bar.
-internal interface ProgressLabel {
+internal interface ProgressLabel : AutoCloseable {
+    override fun close() = Unit
     fun attach(seekBar: Any)
     fun show(text: String)
 }
@@ -42,7 +44,8 @@ internal class ProgressTime(
             }.map { it.self }
         }
         check(setters.isNotEmpty()) { "No progress bar declares setProgress" }
-        val shown = label()
+        val shown = scope.own(label())
+        bars.forEach { recoverHostViews(scope, it, shown::attach) }
         setters.forEachIndexed { index, method ->
             method.isAccessible = true
             scope.hooks.install(method, HookSpec(id = "AttachTime$index", after = { call ->

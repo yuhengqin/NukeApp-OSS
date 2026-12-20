@@ -20,6 +20,30 @@ class CleanModeTest : HookHarness() {
     private fun root(vararg children: CleanNode) = node("DecorView", Kind.FRAME, children = children)
     private val defaults = CleanOptions(keepSeekBar = false, hideDanmaku = false, keepVideoInfo = false)
 
+    @Test fun `an immediate pause that never resumes still restores the controls`() {
+        screen.root = root(node("FeedRightScaleView", Kind.LINEAR))
+        enable(clean(CleanMode.HIDE_STATUS_BAR))
+        val engine = Engine()
+        backend.call(play, engine)
+        scheduler.advance(10)
+        backend.call(pause, engine)
+        scheduler.advance(1000)
+        assertEquals(1, screen.restores)
+        assertEquals(listOf(false, true), bars.visible)
+    }
+
+    @Test fun `a retired player cannot restore over the active one`() {
+        screen.root = root(node("FeedRightScaleView", Kind.LINEAR))
+        enable(clean())
+        val old = Engine()
+        backend.call(play, old)
+        backend.call(play, Engine())
+        backend.call(pause, old)
+        scheduler.advance(1000)
+        assertEquals(0, screen.restores)
+        assertTrue(screen.hidden.isNotEmpty())
+    }
+
     @Test fun `known containers fade and unknown layouts stay`() {
         val right = node("FeedRightScaleView", Kind.LINEAR)
         val other = node("SomeLayout", Kind.LINEAR)
@@ -111,17 +135,18 @@ class CleanModeTest : HookHarness() {
     @Test fun `playing hides the controls and a settled pause brings them back`() {
         screen.root = root(node("FeedRightScaleView", Kind.LINEAR))
         enable(clean(CleanMode.HIDE_STATUS_BAR, CleanMode.KEEP_CLICKABLE))
-        backend.call(play, Engine())
+        val engine = Engine()
+        backend.call(play, engine)
         scheduler.advance(10)
         assertEquals(1, screen.hidden.size)
         assertTrue(screen.hidden[0].second)
         assertEquals(listOf(false), bars.visible)
-        backend.call(pause, Engine())
+        backend.call(pause, engine)
         scheduler.advance(100)
-        backend.call(play, Engine())
+        backend.call(play, engine)
         scheduler.advance(1000)
         assertEquals(0, screen.restores)
-        backend.call(pause, Engine())
+        backend.call(pause, engine)
         scheduler.advance(1000)
         assertEquals(1, screen.restores)
         assertEquals(listOf(false, false, true), bars.visible)
@@ -130,13 +155,14 @@ class CleanModeTest : HookHarness() {
     @Test fun `late controls are hidden and no pending rebind survives pause`() {
         screen.root = root()
         enable(clean(CleanMode.KEEP_CLICKABLE))
-        backend.call(play, Engine())
+        val engine = Engine()
+        backend.call(play, engine)
         scheduler.advance(100)
         val rail = node("FeedRightScaleView", Kind.LINEAR)
         screen.root = root(rail)
         scheduler.advance(350)
         assertEquals(listOf(rail.handle), screen.hidden.last().first.fade)
-        backend.call(pause, Engine())
+        backend.call(pause, engine)
         scheduler.advance(2000)
         assertEquals(1, screen.restores)
         assertEquals(2, screen.hidden.size)
@@ -312,7 +338,10 @@ class CleanModeTest : HookHarness() {
     class FollowAuthor(@JvmField var follow_status: Int)
     class FollowVideo(@JvmField var author: Any?)
     open class FollowPresenterBase { @JvmField var current: FollowVideo? = null }
-    class FollowPresenter : FollowPresenterBase() { fun setup() {} }
+    class FollowPresenter : FollowPresenterBase() {
+        var seen: Int? = null
+        fun setup() { seen = (current?.author as? FollowAuthor)?.follow_status }
+    }
 
     private fun hideControls(
         hidden: Set<String> = emptySet(), quickShare: Boolean = false, follow: Boolean = false,
@@ -359,7 +388,8 @@ class CleanModeTest : HookHarness() {
         val author = FollowAuthor(0)
         val presenter = FollowPresenter().also { it.current = FollowVideo(author) }
         backend.call(method(FollowPresenter::class.java, "setup"), presenter)
-        assertEquals(1, author.follow_status)
+        assertEquals(1, presenter.seen)
+        assertEquals(0, author.follow_status)
         backend.call(method(FollowPresenter::class.java, "setup"), FollowPresenter())
     }
 

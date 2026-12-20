@@ -37,10 +37,13 @@ internal class CleanMode(
     @Volatile private var lastPlay = Long.MIN_VALUE / 2
 
     override fun install(scope: FeatureScope) {
+        val timers = scope.own(Timers(scheduler))
+        screen.onResume {
+            timers.replace("resume", 0) { if (events.isPlaying && applies()) hide(true) }
+        }
         screen.install(scope, ID)
         foreground.install(scope, ID)
         if (hideStatusBar) bars.install(scope, ID)
-        val timers = scope.own(Timers(scheduler))
         scope.own(AutoCloseable { if (hideStatusBar) bars.setStatusBarVisible(true) })
         events.onPlayback(scope, ID,
             onPlay = {
@@ -48,14 +51,14 @@ internal class CleanMode(
                 timers.cancel(RESTORE)
                 // The first play can precede inflation of the action rail and music cover.
                 for ((index, delay) in BIND_DELAYS.withIndex()) {
-                    timers.replace("$HIDE-$index", delay) { if (applies()) hide(index == 0) }
+                    timers.replace("$HIDE-$index", delay) { if (events.isPlaying && applies()) hide(index == 0) }
                 }
             },
             onPause = {
                 for (index in BIND_DELAYS.indices) timers.cancel("$HIDE-$index")
-                timers.replace(RESTORE, SETTLE_MS) {
-                    // A pause right after a play is a video change, not the user stopping it.
-                    if (clock() - lastPlay >= RESUME_WINDOW_MS) {
+                timers.replace(RESTORE, maxOf(SETTLE_MS, RESUME_WINDOW_MS - (clock() - lastPlay))) {
+                    // Wait out a rapid video transition, then restore if playback never resumed.
+                    if (!events.isPlaying) {
                         screen.restore()
                         if (hideStatusBar) bars.setStatusBarVisible(true)
                     }

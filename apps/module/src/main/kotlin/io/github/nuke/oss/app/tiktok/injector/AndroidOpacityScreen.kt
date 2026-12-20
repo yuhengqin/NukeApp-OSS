@@ -33,6 +33,21 @@ internal class FeedAlphas : View.OnAttachStateChangeListener {
     @Volatile var onControlsRestored: (() -> Unit)? = null
     private val states = WeakHashMap<View, AlphaState>()
     private var writing: View? = null
+    private class Visibility(val original: Int, val owners: MutableSet<Any> = mutableSetOf())
+    private val hiddenControls = WeakHashMap<View, Visibility>()
+
+    // Clean mode and the permanent hide list may select the same control.
+    fun visibility(view: View, owner: Any, hide: Boolean) {
+        if (hide) {
+            hiddenControls.getOrPut(view) { Visibility(view.visibility) }.owners.add(owner)
+            view.visibility = View.GONE
+        } else {
+            val state = hiddenControls[view] ?: return
+            if (!state.owners.remove(owner) || state.owners.isNotEmpty()) return
+            hiddenControls.remove(view)
+            if (view.visibility == View.GONE) view.visibility = state.original
+        }
+    }
 
     fun request(view: View, value: Float): Float? =
         if (view === writing) null else states[view]?.request(value)
@@ -74,11 +89,13 @@ internal class AndroidOpacityScreen(private val loader: ClassLoader, private val
 
     override fun install(scope: FeatureScope, featureId: String, capTitle: Boolean, refresh: () -> Unit) {
         activities.install(scope, featureId, resumedActivity = { refresh() }, pausedActivity = { alphas.bind(emptyMap()) })
-        alphas.onControlsRestored = refresh
-        scope.own(AutoCloseable {
-            alphas.onControlsRestored = null
-            onMainForCleanup { if (alphas.onControlsRestored == null) alphas.bind(emptyMap()) }
-        })
+        scope.onActivated {
+            alphas.onControlsRestored = refresh
+            scope.own(AutoCloseable {
+                if (alphas.onControlsRestored === refresh) alphas.onControlsRestored = null
+                onMainForCleanup { alphas.bind(emptyMap()) }
+            })
+        }
         if (!capTitle) return
         val title = loader.loadClass("com.ss.android.ugc.aweme.homepage.tab.top.ui.titlebar.MainTitleBarContainer")
         val setter = title.getDeclaredMethod("setAlpha", Float::class.javaPrimitiveType)

@@ -20,7 +20,7 @@ import kotlin.math.ceil
 // its accessibility text, which the host's binder writes as the publish time prefix plus the exact text, so no resource
 // ID of a particular version is needed. Tracked labels are weak and restored on the main thread when the feature closes.
 internal class AndroidLocationLabels : LocationLabels {
-    private val decorated = WeakHashMap<TextView, Boolean>()
+    private val decorated = WeakHashMap<TextView, GradientSpan>()
 
     override fun clear(root: Any) {
         (root as? View)?.let(::textViews)?.forEach(::clearGradient)
@@ -35,16 +35,22 @@ internal class AndroidLocationLabels : LocationLabels {
         }
         val (label, range) = matches.singleOrNull() ?: return false
         val styled = SpannableString(label.text)
-        styled.setSpan(GradientSpan(startColor, endColor), range.first, range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        val span = GradientSpan(startColor, endColor)
+        styled.setSpan(span, range.first, range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         // Tracked first, so a setter that fails halfway can still be restored.
-        synchronized(decorated) { decorated[label] = true }
+        synchronized(decorated) { decorated[label] = span }
         label.text = styled
         return true
     }
 
     override fun restoreAll() {
-        val labels = synchronized(decorated) { decorated.keys.toList().also { decorated.clear() } }
-        onMainForCleanup { labels.forEach(::clearGradient) }
+        val labels = synchronized(decorated) { decorated.toMap().also { decorated.clear() } }
+        onMainForCleanup {
+            labels.forEach { (label, span) ->
+                val text = label.text as? Spanned ?: return@forEach
+                if (text.getSpanStart(span) >= 0) label.text = SpannableString(text).apply { removeSpan(span) }
+            }
+        }
     }
 
     private fun textViews(root: View): List<TextView> = buildList {

@@ -7,6 +7,7 @@ import android.util.TypedValue
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import io.github.nuke.oss.app.shared.activity.onMainForCleanup
 import io.github.nuke.oss.app.tiktok.feature.feed.BottomInfoLabels
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
@@ -18,13 +19,24 @@ internal class AndroidBottomInfoLabels : BottomInfoLabels {
     private val labels = WeakHashMap<ViewGroup, WeakReference<TextView>>()
     @Volatile private var lastText = ""
 
+    @Volatile private var closed = false
+
+    override fun close() {
+        closed = true
+        main.removeCallbacksAndMessages(null)
+        onMainForCleanup {
+            for ((group, label) in labels) label.get()?.let(group::removeView)
+            labels.clear()
+        }
+    }
+
     override fun attach(layout: Any) {
         val group = layout as? ViewGroup ?: return
         main.post { tryAttach(group, ATTEMPTS) }
     }
 
     private fun tryAttach(group: ViewGroup, attemptsLeft: Int) {
-        if (labels[group]?.get() != null) return
+        if (closed || labels[group]?.get() != null) return
         val resources = group.context.resources
         val descId = resources.getIdentifier("desc", "id", group.context.packageName)
         if (descId != 0 && group.findViewById<View>(descId) == null) {
@@ -46,6 +58,7 @@ internal class AndroidBottomInfoLabels : BottomInfoLabels {
     override fun show(text: String) {
         lastText = text
         main.post {
+            if (closed || lastText != text) return@post
             for ((group, label) in labels.entries.toList()) {
                 val view = label.get() ?: continue
                 // An empty line would still take a line of height, so it is hidden instead.

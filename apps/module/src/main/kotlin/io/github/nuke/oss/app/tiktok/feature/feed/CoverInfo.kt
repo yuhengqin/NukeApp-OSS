@@ -45,7 +45,9 @@ internal fun compactCount(count: Long): String {
 }
 
 // Puts extra lines on a profile video cover. decorate is called with the cover's holder View whenever a video is bound.
-internal interface CoverDecorator {
+internal interface CoverDecorator : AutoCloseable {
+    override fun close() = Unit
+    fun clear(root: Any) = Unit
     fun decorate(itemView: Any, createdAt: String?, stats: List<Pair<CoverStat, String>>, hideLikeCount: Boolean)
 }
 
@@ -59,13 +61,14 @@ internal class CoverInfo(
     private val awemeName: String = AWEME,
 ) : RuntimeFeature, UsesDexQueries {
     override val id = ID
-    override val dexQueries = listOf(FeedQueries.COVER_HOLDER)
     private val shown = options.multi(SHOW)
     private val hideLike = options.toggle(HIDE_LIKE)
     private val createTime = NamedFieldAlias("createTime", "create_time")
     private val statistics = NamedField("statistics")
     private val counts = CoverStat.values().associateWith { StatCount("${it.option}Count", "${it.option}_count") }
     private val itemView = NamedField("itemView")
+
+    override val dexQueries = if (shown.isEmpty() && !hideLike) emptyList() else listOf(FeedQueries.COVER_HOLDER)
 
     override fun install(scope: FeatureScope) {
         if (shown.isEmpty() && !hideLike) return
@@ -81,12 +84,13 @@ internal class CoverInfo(
             isSynthetic = false
         }.map { it.self }
         check(binders.isNotEmpty()) { "No bind method taking ${aweme.simpleName} in ${holder.name}" }
-        val decorate = decorator()
+        val decorate = scope.own(decorator())
         binders.forEachIndexed { index, method ->
             method.isAccessible = true
             scope.hooks.install(method, HookSpec(id = "DecorateCover$index", after = { call ->
                 val view = call.receiver?.let { itemView.of(it)?.get(it) }
                 val video = call.argument(0)
+                if (view != null) decorate.clear(view)
                 if (call.outcome is CallOutcome.Returned && view != null && video != null) describe(view, video, decorate)
             }))
         }

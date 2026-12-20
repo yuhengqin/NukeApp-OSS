@@ -26,6 +26,16 @@ class ChatRowsTest {
     private val b = Message()
     private val c = Message()
 
+    @Test fun `reusing the holder position reads the current data instead of a previous message`() {
+        val shown = mutableListOf(Cell(a))
+        val store = Wrapper(Controller(emptyList(), shown))
+        assertSame(a, rows.messageAt(store, 0, 1))
+        shown[0] = Cell(c)
+        assertSame(c, rows.messageAt(store, 0, 1))
+        shown.clear()
+        assertNull(rows.messageAt(store, 0, 0))
+    }
+
     @Test fun `the list behind a wrapper store is searched and rows count from the newest`() {
         val store = Wrapper(Controller(emptyList(), listOf(Cell(a), Cell(b), Cell(c))))
         assertSame(c, rows.messageAt(store, 0, 3))

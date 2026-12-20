@@ -84,6 +84,18 @@ class PreventMessageRecall2Test : HookHarness() {
     private fun command(uuid: String? = "u1", clientId: String = "cmd-1") =
         Body(mapOf("s:target_client_message_id" to uuid, "s:client_message_id" to clientId), 40001)
 
+    @Test fun `stopping before the queued refresh commits the held record exactly once`() {
+        val instance = feature()
+        enable(instance)
+        backend.call(recall, processor, 0, null, command())
+        disable(instance)
+        val stored = memory.read(PreventMessageRecall2.ID, "notices")
+        assertEquals(listOf(RecallNoticeKey("42", "c1", "u1", 100)), RecallNoticeIndex.decode(stored))
+        memory.write(PreventMessageRecall2.ID, "notices", "[]")
+        scheduler.advance(0)
+        assertEquals("[]", memory.read(PreventMessageRecall2.ID, "notices"))
+    }
+
     @Test fun `a recall command for an incoming message is answered as handled and the message is kept`() {
         enable(feature())
         val completion = backend.call(recall, processor, 0, null, command()) as Completion

@@ -3,6 +3,7 @@ package io.github.nuke.oss.app.tiktok
 import io.github.nuke.oss.R
 import io.github.nuke.oss.app.tiktok.feature.ads.*
 import io.github.nuke.oss.app.tiktok.query.FeedQueries
+import io.github.nuke.oss.app.tiktok.sdk.feed.FeedEvents
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -36,16 +37,40 @@ class ChapterAdsTest : HookHarness() {
         Boolean::class.javaPrimitiveType!!, Boolean::class.javaPrimitiveType!!, Int::class.javaPrimitiveType!!, FakePlayer::class.java,
     )
     private val prompts = RecordingPrompts()
-    private val foreground = FakeForeground()
+    private val foreground = FakeForeground("com.example.MainActivity")
+
+    class Changer { fun change(video: FakeAweme?) {} }
+    private val change = method(Changer::class.java, "change", FakeAweme::class.java)
+    private val select = FeedEventFeaturesTest.Pager::class.java.declaredMethods.single { it.name == "setCurrentItemInternal" }
+    private val events = FeedEvents(resolver(FeedQueries.AWEME_CHANGED to listOf(change), FeedQueries.PAGER_SELECT to listOf(select)),
+        loader, FakeAweme::class.java.name)
 
     private fun skipper(target: java.lang.reflect.Method = tick) =
-        SkipChapterAds(resolver(FeedQueries.CHAPTER_PROGRESS to listOf(target)), loader, prompts, foreground)
+        SkipChapterAds(resolver(FeedQueries.CHAPTER_PROGRESS to listOf(target)), loader, prompts, foreground, events)
 
-    private fun call(aweme: FakeAweme, position: Long, player: FakePlayer) =
+    private fun call(aweme: FakeAweme, position: Long, player: FakePlayer) {
+        backend.call(change, Changer(), aweme)
         backend.call(tick, Ticker(), aweme, position, false, false, false, 0, player)
+    }
 
     private fun video(ads: List<Int>, vararg starts: Int, id: String = "v") =
         FakeAweme(id, starts.map(::Chapter), ChapterData(ads))
+
+    @Test fun `unknown foreground does not consume a chapter and reactivation cannot seek it twice`() {
+        val feature = skipper()
+        enable(feature)
+        val player = FakePlayer()
+        val aweme = video(listOf(1), 0, 20_000, 60_000)
+        foreground.name = null
+        call(aweme, 30_000, player)
+        assertTrue(player.seeks.isEmpty())
+        foreground.name = "com.example.MainActivity"
+        call(aweme, 30_000, player)
+        disable(feature)
+        manager.setEnabled(feature.id, true)
+        call(aweme, 31_000, player)
+        assertEquals(listOf(60f), player.seeks)
+    }
 
     @Test fun `an ad chapter is skipped once to its end with a notice`() {
         enable(skipper())

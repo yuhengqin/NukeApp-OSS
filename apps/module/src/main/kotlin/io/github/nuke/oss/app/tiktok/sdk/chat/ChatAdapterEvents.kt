@@ -137,9 +137,11 @@ internal class ChatAdapterEvents(
     private val messageName: String = MESSAGE,
 ) {
     private val itemView = NamedField("itemView")
+    // An adapter can outlive a switch or a change of row style. Neither side is held strongly.
+    private val stores = Collections.synchronizedMap(WeakHashMap<Any, WeakReference<Any>>())
 
     // onCreated gets the list the row was created for (the RecyclerView) and the row; onBound gets the row and message.
-    fun install(scope: FeatureScope, featureId: String, onCreated: (list: Any?, row: Any) -> Unit, onBound: (row: Any, message: Any) -> Unit) {
+    fun install(scope: FeatureScope, featureId: String, onCreated: (list: Any?, row: Any) -> Unit, onBound: (row: Any, message: Any) -> Unit, onUnbound: (Any) -> Unit = {}) {
         val adapter = adapterName.toClass(hostClassLoader)
         val members = adapter.resolve().optional(silent = true)
         val create = members.method {
@@ -156,7 +158,7 @@ internal class ChatAdapterEvents(
         check(constructors.isNotEmpty()) { "${adapter.name} declares no constructor that takes a data store" }
         val rows = ChatRows(ChatMessageFinder(messageName.toClass(hostClassLoader)))
         // The data store is the second constructor argument; each adapter keeps its own, weakly.
-        val stores = Collections.synchronizedMap(WeakHashMap<Any, WeakReference<Any>>())
+
         constructors.forEachIndexed { index, constructor ->
             constructor.isAccessible = true
             scope.hooks.install(constructor, HookSpec(
@@ -174,7 +176,7 @@ internal class ChatAdapterEvents(
         scope.hooks.install(create, HookSpec(id = "$featureId:RowCreated", after = { call ->
             val holder = (call.outcome as? CallOutcome.Returned)?.value
             val row = holder?.let { itemView.of(it)?.get(it) }
-            if (row != null) onCreated(call.argument(0), row)
+            if (!scope.isClosed && row != null) onCreated(call.argument(0), row)
         }))
         scope.hooks.install(bind, HookSpec(id = "$featureId:RowBound", after = { call ->
             val holder = call.argument(0)
@@ -182,9 +184,10 @@ internal class ChatAdapterEvents(
             val row = holder?.let { itemView.of(it)?.get(it) }
             val adapterInstance = call.receiver
             val store = adapterInstance?.let { stores[it]?.get() }
-            if (call.outcome is CallOutcome.Returned && row != null && position != null && store != null) {
-                rows.messageAt(store, position, rowCount(adapterInstance))?.let { onBound(row, it) }
-            }
+            if (scope.isClosed || row == null) return@HookSpec
+            val message = if (call.outcome is CallOutcome.Returned && position != null && store != null)
+                rows.messageAt(store, position, rowCount(adapterInstance)) else null
+            if (message != null) onBound(row, message) else onUnbound(row)
         }))
     }
 

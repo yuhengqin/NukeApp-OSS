@@ -5,6 +5,7 @@ import com.highcapable.kavaref.extension.makeAccessible
 import com.highcapable.kavaref.extension.toClass
 import io.github.nuke.oss.app.shared.activity.TaskScheduler
 import io.github.nuke.oss.app.shared.activity.Timers
+import io.github.nuke.oss.app.shared.activity.recoverHostViews
 import io.github.nuke.oss.app.shared.dex.UsesDexQueries
 import io.github.nuke.oss.app.shared.reflect.NamedField
 import io.github.nuke.oss.app.shared.reflect.NamedFieldAlias
@@ -50,6 +51,14 @@ internal interface PlaybackPage {
     fun visible(pager: Any): Boolean
 }
 
+// Scoped to one host generation. Button edits must keep the manual choice and the
+// already constructed host switch, never the old click listener or dwell timer.
+internal class AutoPlayState {
+    @Volatile var manual: Boolean? = null
+    @Volatile var host: WeakReference<Any>? = null
+    @Volatile var update: ((OptionValues) -> Unit)? = null
+}
+
 // Autoplay, in one of two schemes. Douyin's scheme turns the host's own autoplay on every time its view model is
 // created; the view model exposes the setting as its only no-argument getter of the host's live data type. The module
 // scheme moves the feed on itself: when the panel confirms completion, and after a set time on live rooms and image posts. The
@@ -67,6 +76,7 @@ internal class KeepAutoPlayOn(
     private val rightBarName: String = HideFeedComponents.RIGHT_BAR,
     private val page: PlaybackPage = AndroidPlaybackPage(),
     private val presenterName: String = CommentDialog.PRESENTER,
+    private val state: AutoPlayState = AutoPlayState(),
 ) : RuntimeFeature, UsesDexQueries {
     override val id = ID
     private val scheme = options.choice(SCHEME)
@@ -75,26 +85,31 @@ internal class KeepAutoPlayOn(
     } else emptyList()
     private val showButton = options.toggle(BUTTON)
     private val embedded = options.choice(STYLE) == EMBEDDED
-    private val remember = showButton && options.toggle(REMEMBER)
-    private val liveMillis = options.number(LIVE_SECONDS) * 1000
-    private val imagesMillis = options.number(IMAGES_SECONDS) * 1000
+    @Volatile private var policy = options
+    private val remember get() = showButton && policy.toggle(REMEMBER)
+    private var update: (OptionValues) -> Unit = { policy = it }
     private val awemeId = NamedFieldAlias("aid", "aweme_id")
     private val awemeType = NamedFieldAlias("awemeType", "aweme_type")
     private val images = NamedField("images")
     // An invisible switch must never leave the feature stuck off.
     @Volatile private var switchedOn = true
-    @Volatile private var hostSwitch: WeakReference<Any>? = null
     @Volatile private var hostPost: Method? = null
 
     override fun install(scope: FeatureScope) {
-        switchedOn = !remember || memory.read(ID, ACTIVE)?.toBooleanStrictOrNull() != false
-        hostSwitch = null
-        hostPost = null
+        switchedOn = !showButton || (state.manual ?: (!remember || memory.read(ID, ACTIVE)?.toBooleanStrictOrNull() != false))
         if (scheme == MODULE) {
             installModuleScheme(scope)
         } else {
             installHostScheme(scope)
             if (showButton) installButton(scope, ::postToHost)
+        }
+        scope.onActivated {
+            val previous = state.manual
+            switchedOn = !showButton || (previous ?: switchedOn)
+            state.manual = switchedOn
+            state.update = update
+            scope.own(AutoCloseable { if (state.update === update) state.update = null })
+            if (scheme == HOST && previous == false && !showButton) postToHost(true)
         }
     }
 
@@ -111,6 +126,18 @@ internal class KeepAutoPlayOn(
         }
         val constructors = bar.resolve().optional(silent = true).constructor { isSynthetic = false }.map { it.self }
         if (constructors.isEmpty()) return ui.unavailable()
+        fun attach(view: Any) {
+            ui.attach(view, { switchedOn }) {
+                if (open.get() && !scope.isClosed) {
+                    switchedOn = !switchedOn
+                    state.manual = switchedOn
+                    onToggle(switchedOn)
+                    ui.update(switchedOn)
+                    if (remember) memory.write(ID, ACTIVE, switchedOn.toString())
+                }
+            }
+        }
+        recoverHostViews(scope, bar, ::attach)
         constructors.forEachIndexed { index, constructor ->
             constructor.isAccessible = true
             scope.hooks.install(constructor, HookSpec(
@@ -119,14 +146,7 @@ internal class KeepAutoPlayOn(
                 after = { call ->
                     val view = call.receiver
                     if (call.outcome is CallOutcome.Returned && view != null) {
-                        ui.attach(view, { switchedOn }) {
-                            if (open.get()) {
-                                switchedOn = !switchedOn
-                                onToggle(switchedOn)
-                                ui.update(switchedOn)
-                                if (remember) memory.write(ID, ACTIVE, switchedOn.toString())
-                            }
-                        }
+                        attach(view)
                     }
                 },
             ))
@@ -135,7 +155,7 @@ internal class KeepAutoPlayOn(
 
     // Douyin's scheme keeps its own setting; the module scheme reads the switch itself.
     private fun postToHost(value: Boolean) {
-        val target = hostSwitch?.get() ?: return
+        val target = state.host?.get() ?: return
         hostPost?.invoke(target, value)
     }
 
@@ -164,7 +184,8 @@ internal class KeepAutoPlayOn(
                     val model = call.receiver
                     if (call.outcome is CallOutcome.Returned && model != null) {
                         getter.invoke(model)?.let {
-                            hostSwitch = WeakReference(it)
+                            if (scope.isClosed) return@HookSpec
+                            state.host = WeakReference(it)
                             post.invoke(it, switchedOn)
                         }
                     }
@@ -182,6 +203,7 @@ internal class KeepAutoPlayOn(
         var foreground = false
         var comments = false
         var dwell: Long? = null
+        var dwellKey: String? = null
         var advanced = false
         class Sample(val page: FeedPager.Page, val position: Long, val duration: Long) {
             fun atTail() = duration - position <= minOf(duration / 2, SAMPLE_SLACK_MS)
@@ -207,7 +229,7 @@ internal class KeepAutoPlayOn(
                 val selected = expected ?: pager.page ?: return@replace
                 if (panelId != null && panelId() != target) return@replace
                 synchronized(lock) {
-                    if (ticket != generation || !foreground || !switchedOn || comments || advanced || current != target) return@replace
+                    if (scope.isClosed || ticket != generation || !foreground || !switchedOn || comments || advanced || current != target) return@replace
                     if (dwell == null && !playing) return@replace
                     // The host can synchronously report a new page inside next().
                     advanced = true
@@ -224,6 +246,18 @@ internal class KeepAutoPlayOn(
             if (foreground && !comments && switchedOn && !advanced && delay != null && delay > 0) scheduleMove(delay)
         }
 
+        // Dwell and memory edits keep the player, page and button. Only a change to
+        // this post's timer cancels it, and the new interval begins on the next post.
+        update = { next ->
+            synchronized(lock) {
+                val key = dwellKey
+                if (key != null && policy.number(key) != next.number(key)) {
+                    invalidate()
+                    dwell = 0L
+                }
+                policy = next
+            }
+        }
         page.install(scope) { active ->
             synchronized(lock) {
                 foreground = active
@@ -238,16 +272,29 @@ internal class KeepAutoPlayOn(
                 }
             }
         }
-        events.onVideoChanged(scope, ID) { aweme ->
+        val previousId = if (scope.replacing) events.idOf(events.currentVideo) else null
+        var lastId = previousId
+        events.onVideoChanged(scope, ID, onUnknown = {
+            synchronized(lock) {
+                lastId = null
+                current = null
+                dwell = null
+                dwellKey = null
+                playing = false
+                invalidate()
+            }
+        }) { aweme ->
             val videoId = awemeId.of(aweme)?.get(aweme) as? String
-            val wait = when {
-                awemeType.of(aweme)?.get(aweme) == LIVE_TYPE -> liveMillis
-                (images.of(aweme)?.get(aweme) as? List<*>)?.isNotEmpty() == true -> imagesMillis
+            val key = when {
+                awemeType.of(aweme)?.get(aweme) == LIVE_TYPE -> LIVE_SECONDS
+                (images.of(aweme)?.get(aweme) as? List<*>)?.isNotEmpty() == true -> IMAGES_SECONDS
                 else -> null
             }
             synchronized(lock) {
                 current = videoId?.takeIf { it.isNotBlank() }
-                dwell = wait
+                dwellKey = key
+                dwell = key?.let { if (lastId == videoId) 0L else policy.number(it) * 1000 }
+                lastId = videoId
                 advanced = false
                 resetTimer()
             }
@@ -345,7 +392,7 @@ internal class KeepAutoPlayOn(
         )
 
         override fun create(services: TikTokFeatureServices) = with(services) {
-            listOf(KeepAutoPlayOn(hostClassLoader, events, scheduler, autoPlayButton, options(ID, OPTIONS), memory))
+            listOf(KeepAutoPlayOn(hostClassLoader, events, scheduler, autoPlayButton, options(ID, OPTIONS), memory, state = autoPlayState))
         }
     }
 }

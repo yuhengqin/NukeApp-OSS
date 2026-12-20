@@ -11,6 +11,7 @@ import io.github.nuke.oss.app.tiktok.query.FeedQueries
 import io.github.nuke.oss.app.tiktok.sdk.feed.FeedEvents
 import io.github.nuke.oss.core.Logger
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -52,6 +53,29 @@ class AddDislikeButtonTest : HookHarness() {
     }
 
     private fun built() = backend.call(RightBar::class.java.getDeclaredConstructor())
+
+    @Test fun `confirmation is single-use and cannot follow a switched post or a retired button`() {
+        val original = feature(saved = arrayOf("confirm" to true))
+        enable(original)
+        built()
+        val click = ui.attached.single().onClick
+        backend.call(change, Changer(), Aweme("a"), "")
+        click(Any())
+        backend.call(change, Changer(), Aweme("b"), "")
+        Action.last = null
+        prompts.confirms.last().third()
+        assertNull(Action.last)
+        click(Any())
+        prompts.confirms.last().third()
+        assertNotNull(Action.last)
+        Action.last = null
+        prompts.confirms.last().third()
+        assertNull(Action.last)
+        click(Any())
+        disable(original)
+        prompts.confirms.last().third()
+        assertNull(Action.last)
+    }
 
     @Test fun `a built right column gets the button at the chosen place`() {
         enable(feature(saved = arrayOf("position" to "like")))

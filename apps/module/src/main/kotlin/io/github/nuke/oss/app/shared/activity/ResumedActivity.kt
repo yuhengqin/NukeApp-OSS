@@ -57,7 +57,9 @@ internal class ResumedActivity {
                 }
             }
         }
-        if (scope.recovering) {
+        if (scope.replacing && scope.lifetime.hostPackage != null) {
+            scope.onActivated { onMainForCleanup(::recover) }
+        } else if (scope.recovering) {
             if (recoverImmediately) onMainAndWait(io.github.nuke.oss.runtime.ReloadDeadline(5_000), ::recover)
             else scope.lifetime.onRecovery(::recover)
         }
@@ -108,16 +110,26 @@ private fun activityOf(context: Context): Activity? {
     return current as? Activity
 }
 
-// On a generation handoff, the focused Activity can keep its original views without
-// running a single constructor. Walk it once at recovery, never on feed changes.
+// A surviving Activity may not run any constructors after the settings page closes or
+// a generation handoff. Look for existing views on resume or recovery, never per frame.
 internal fun recoverHostViews(scope: FeatureScope, type: Class<*>, visit: (View) -> Unit) {
-    if (!scope.recovering) return
-    scope.lifetime.onRecovery {
-        val activity = focusedHostActivity(scope.lifetime.hostPackage) ?: return@onRecovery
+    fun scan(activity: Activity) {
+        if (scope.isClosed || activity.isFinishing || activity.isDestroyed) return
         fun walk(view: View) {
             if (type.isInstance(view)) visit(view)
             if (view is ViewGroup) for (i in 0 until view.childCount) walk(view.getChildAt(i))
         }
         walk(activity.window.decorView)
+    }
+    if (scope.replacing && scope.lifetime.hostPackage != null) {
+        // Settings occupies its own Activity. The surviving feed is normally paused until the user returns.
+        val resumed = ResumedActivity()
+        resumed.install(scope, "RecoverViews", resumedActivity = { activity ->
+            activity.window.decorView.post {
+                if (resumed.get() === activity && activity.window.decorView.isAttachedToWindow) scan(activity)
+            }
+        })
+    } else if (scope.recovering) {
+        scope.lifetime.onRecovery { focusedHostActivity(scope.lifetime.hostPackage)?.let(::scan) }
     }
 }

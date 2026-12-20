@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.View
+import io.github.nuke.oss.app.shared.activity.onMainForCleanup
 import io.github.nuke.oss.app.tiktok.feature.feed.AvatarPreviews
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
@@ -36,7 +37,7 @@ internal class AndroidAvatarPreviews : AvatarPreviews {
 
     override fun clear() {
         val all = synchronized(previews) { previews.values.toList().also { previews.clear() } }
-        all.forEach { it.cancel() }
+        onMainForCleanup { all.forEach { it.cancel() } }
     }
 
     private fun activityOf(context: android.content.Context): Activity? {

@@ -54,8 +54,10 @@ internal class HideFeedComponents(
     override fun install(scope: FeatureScope) {
         if (names.isNotEmpty()) {
             installComponentSets(scope)
-            if (presets.isNotEmpty()) scope.own(Timers(scheduler)).after(DIAGNOSTIC_MS) {
-                for (name in presets - seen) logger.log("feature=$ID component_not_seen name=$name")
+            if (presets.isNotEmpty()) scope.onActivated {
+                scope.own(Timers(scheduler)).after(DIAGNOSTIC_MS) {
+                    for (name in presets - seen) logger.log("feature=$ID component_not_seen name=$name")
+                }
             }
         }
         if (hideComment || hideShare) installRightButtons(scope)

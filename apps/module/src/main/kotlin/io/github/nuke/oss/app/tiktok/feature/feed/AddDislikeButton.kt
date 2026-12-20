@@ -4,6 +4,7 @@ import com.highcapable.kavaref.KavaRef.Companion.resolve
 import com.highcapable.kavaref.extension.toClass
 import io.github.nuke.oss.R
 import io.github.nuke.oss.app.shared.activity.HostPrompts
+import io.github.nuke.oss.app.shared.activity.recoverHostViews
 import io.github.nuke.oss.app.shared.dex.DexResolver
 import io.github.nuke.oss.app.shared.dex.UsesDexQueries
 import io.github.nuke.oss.app.shared.dex.methods
@@ -23,6 +24,7 @@ import io.github.nuke.oss.runtime.FeatureScope
 import io.github.nuke.oss.runtime.RuntimeFeature
 import java.lang.ref.WeakReference
 import java.lang.reflect.Method
+import java.util.concurrent.atomic.AtomicBoolean
 
 // Where the button goes in the right-hand column. The option value is the choice ID.
 internal enum class DislikePlacement(val option: String) {
@@ -136,7 +138,24 @@ internal class AddDislikeButton(
         check(constructors.isNotEmpty()) { "${bar.name} declares no constructor" }
         val current = java.util.concurrent.atomic.AtomicReference<WeakReference<Any>?>()
         val ui = scope.own(button())
-        events.onVideoChanged(scope, ID) { aweme -> current.set(WeakReference(aweme)) }
+        events.onVideoChanged(scope, ID, onUnknown = { current.set(null) }) { aweme ->
+            current.set(WeakReference(aweme.takeIf { events.idOf(it) != null }))
+        }
+        if (scope.replacing) scope.onActivated { events.currentVideo?.let { current.set(WeakReference(it)) } }
+        fun attach(view: Any) {
+            ui.attach(view, placement) { context ->
+                if (scope.isClosed) return@attach
+                val binding = current.get()
+                val video = binding?.get() ?: return@attach prompts.toast(R.string.host_dislike_failed)
+                val id = events.idOf(video)
+                clicked(action, video, context) {
+                    !scope.isClosed && current.get() === binding && id != null && events.idOf(video) == id &&
+                        events.idOf(events.currentVideo) == id &&
+                        (view !is android.view.View || view.isShown && view.isAttachedToWindow)
+                }
+            }
+        }
+        recoverHostViews(scope, bar, ::attach)
         constructors.forEachIndexed { index, constructor ->
             constructor.isAccessible = true
             scope.hooks.install(constructor, HookSpec(
@@ -145,7 +164,7 @@ internal class AddDislikeButton(
                 after = { call ->
                     val view = call.receiver
                     if (call.outcome is CallOutcome.Returned && view != null) {
-                        ui.attach(view, placement) { context -> clicked(action, current.get()?.get(), context) }
+                        attach(view)
                     }
                 },
             ))
@@ -153,9 +172,10 @@ internal class AddDislikeButton(
     }
 
     // Runs on the main thread when the user taps the button.
-    private fun clicked(action: DislikeAction, video: Any?, context: Any) {
-        if (video == null) return prompts.toast(R.string.host_dislike_failed)
-        val run = {
+    private fun clicked(action: DislikeAction, video: Any, context: Any, valid: () -> Boolean) {
+        val pending = AtomicBoolean(true)
+        val run = perform@{
+            if (!pending.compareAndSet(true, false) || !valid()) return@perform
             try {
                 action.run(video, context)
             } catch (failure: ReflectiveOperationException) {
@@ -164,7 +184,7 @@ internal class AddDislikeButton(
                 fail(failure)
             }
         }
-        if (confirm) prompts.confirm(R.string.host_confirm_title, R.string.host_confirm_dislike, emptyArray(), R.string.host_confirm_action_dislike, onUnavailable = run, onConfirm = run)
+        if (confirm) prompts.confirm(R.string.host_confirm_title, R.string.host_confirm_dislike, emptyArray(), R.string.host_confirm_action_dislike, onUnavailable = { pending.set(false) }, onConfirm = run)
         else run()
     }
 

@@ -15,7 +15,9 @@ import java.time.format.DateTimeFormatter
 
 // The label under a chat message. prepare adds it to a message row when the row is created; show fills it in each time
 // the row is bound to a message. Rows are recycled, so show runs for every bind.
-internal interface MessageTimeLabels {
+internal interface MessageTimeLabels : AutoCloseable {
+    override fun close() = Unit
+    fun clear(row: Any) = Unit
     fun prepare(row: Any, color: Int?)
     fun show(row: Any, text: String, mine: Boolean)
 }
@@ -39,15 +41,17 @@ internal class MessageSendTime(
         // A bad pattern or color fails the install before anything is hooked.
         val formatter = try { DateTimeFormatter.ofPattern(pattern) } catch (_: IllegalArgumentException) { error("$pattern is not a time pattern") }
         val color = colorText.takeIf { it.isNotBlank() }?.let { parseColor(it) ?: error("$it is not a #RRGGBB color") }
-        val ui = labels()
+        val ui = scope.own(labels())
         events.install(scope, ID,
             onCreated = { _, row -> ui.prepare(row, color) },
+            onUnbound = ui::clear,
             onBound = { row, message ->
                 val millis = created.of(message)?.invoke(message) as? Long
                 if (millis != null) {
+                    ui.prepare(row, color)
                     val mine = self.of(message)?.invoke(message) as? Boolean ?: false
                     ui.show(row, formatter.format(Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault())), mine)
-                }
+                } else ui.clear(row)
             },
         )
     }

@@ -61,8 +61,9 @@ class VideoBottomInfoTest : HookHarness() {
         assertEquals(emptyList<String>(), labels.shown)
     }
 
-    @Test fun `with neither the line nor the host label on the install fails`() {
-        failsToInstall(hostLabelFeature("line" to false, "host-label" to false), "Neither the added line nor the host label")
+    @Test fun `turning off both labels removes all subscriptions`() {
+        enable(hostLabelFeature("line" to false, "host-label" to false))
+        assertEquals(0, backend.attachments.get())
     }
 
     private fun install(template: String = "{published}|{duration}", hostLabel: Boolean = false) {

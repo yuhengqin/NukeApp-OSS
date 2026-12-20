@@ -133,7 +133,7 @@ class FeatureManager(
             }
             val owner = HookOwner(id, generationId)
             val batch = checkNotNull(service as? DefaultHookService) { "Hook service cannot stage subscriptions" }.Replacement(owner)
-            val candidate = FeatureScope(owner, batch, lifetime, recovering && !lifetime.recovered)
+            val candidate = FeatureScope(owner, batch, lifetime, recovering && !lifetime.recovered, replacing = true)
             var accepted = false
             try {
                 feature.install(candidate)
@@ -155,6 +155,12 @@ class FeatureManager(
                 } catch (error: Throwable) {
                     reportFailure(id, FailurePhase.UNINSTALL, error)
                     if (error is VirtualMachineError || error is ThreadDeath) throw error
+                }
+                try {
+                    candidate.activate()
+                } catch (error: Throwable) {
+                    disableIfCurrent(owner) { reportFailure(id, FailurePhase.INSTALL, error) }
+                    throw error
                 }
                 true
             } finally {

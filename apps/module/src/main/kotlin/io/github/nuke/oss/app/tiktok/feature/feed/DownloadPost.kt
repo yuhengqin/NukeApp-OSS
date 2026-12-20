@@ -32,6 +32,7 @@ internal class DownloadPost(
         entries.add(scope, ID, SharePanelEntry(ID, R.string.host_download_post, android.R.drawable.stat_sys_download_done,
             binding = VideoFieldsReader::downloads, deferDismiss = true, onStale = stale,
         ) { activity, post, panel ->
+            if (scope.isClosed) return@SharePanelEntry
             val bound = VideoFieldsReader.downloads(post) ?: return@SharePanelEntry stale()
             val choices = buildList {
                 if (bound.video.isNotEmpty()) add(R.string.host_download_video to MediaRequest(MediaKind.VIDEO, bound.video, bound.postId))
@@ -49,7 +50,7 @@ internal class DownloadPost(
             // Keep the native panel alive behind the chooser so a rebound or dismissed panel invalidates it.
             val pending = AtomicBoolean(true)
             prompts.choose(title, choices.map { it.first }, R.string.home_cancel, stale, { pending.set(false) }) { index ->
-                if (!pending.compareAndSet(true, false)) return@choose
+                if (scope.isClosed || !pending.compareAndSet(true, false)) return@choose
                 val request = choices.getOrNull(index)?.second ?: return@choose stale()
                 if (!panel.isCurrent()) return@choose stale()
                 panel()

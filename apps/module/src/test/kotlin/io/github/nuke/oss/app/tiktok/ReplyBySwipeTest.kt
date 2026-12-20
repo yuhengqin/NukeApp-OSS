@@ -55,6 +55,32 @@ class ReplyBySwipeTest : HookHarness() {
         return holder.itemView
     }
 
+    @Test fun `recycling a row between down and up cancels the reply`() {
+        Provider.replies.clear()
+        enable(feature())
+        val row = chat(Msg(5, false))
+        val release = swipe.starts.single()(row)
+        val other = Msg(9, true)
+        backend.call(constructor, null, null, Store(listOf(Entry(Cell(other)))))
+        backend.call(bind, checkNotNull(Adapter.last), Holder(row), 0, emptyList<Any>())
+        release()
+        assertTrue(Provider.replies.isEmpty())
+        swipe.handlers.single()(row)
+        assertSame(other, Provider.replies.single().second)
+    }
+
+    @Test fun `a swipe started in a retired chat cannot reply after reactivation`() {
+        Provider.replies.clear()
+        val original = feature()
+        enable(original)
+        val row = chat(Msg(5, false))
+        val swipeOld = swipe.starts.single()(row)
+        disable(original)
+        manager.setEnabled(original.id, true)
+        swipeOld()
+        assertTrue(Provider.replies.isEmpty())
+    }
+
     @Test fun `a swipe on a bound row replies to its message through the provider`() {
         Provider.replies.clear()
         enable(feature())

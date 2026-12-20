@@ -40,16 +40,37 @@ internal class FeedEvents(
         }?.self?.apply { makeAccessible() }
     }
 
+    // Only retain observations while at least one subscription covers the event. A staged
+    // replacement overlaps the outgoing subscription, a disable/enable gap does not.
+    private var videoObservers = 0
+    private var playbackObservers = 0
+    @Volatile private var video = WeakReference<Any>(null)
+    @Volatile private var engine = WeakReference<Any>(null)
+    @Volatile private var playing = false
+    val isPlaying get() = engine.get() != null && playing
+    val currentVideo get() = video.get()?.takeIf { idOf(it) != null }
+
     // The listener gets the video's Aweme once per change. The player reports the video it switches to; the pager
     // reports the page it settles on. Both may report the same video, which is passed on once.
-    fun onVideoChanged(scope: FeatureScope, featureId: String, listener: (aweme: Any) -> Unit) {
+    fun onVideoChanged(scope: FeatureScope, featureId: String, onUnknown: () -> Unit = {}, listener: (aweme: Any) -> Unit) {
         val aweme = awemeName.toClass(hostClassLoader)
         val (changed, page) = resolver.methods(hostClassLoader, VIDEO_CHANGED)
+        synchronized(this) { videoObservers++ }
+        scope.own(AutoCloseable {
+            synchronized(this) { if (--videoObservers == 0) video.clear() }
+        })
         val last = AtomicReference<String?>()
         val deliver = { video: Any? ->
-            if (video != null && aweme.isInstance(video)) {
-                val id = awemeId.of(video)?.get(video) as? String
-                if (id == null || last.getAndSet(id) != id) listener(video)
+            if (!scope.isClosed) {
+                if (video != null && aweme.isInstance(video)) {
+                    val id = idOf(video)
+                    this.video = WeakReference(video.takeIf { id != null })
+                    if (last.getAndSet(id) != id || id == null) listener(video)
+                } else {
+                    this.video.clear()
+                    last.set(null)
+                    onUnknown()
+                }
             }
         }
         changed.isAccessible = true
@@ -79,11 +100,24 @@ internal class FeedEvents(
         val engine = resolver.methods(hostClassLoader, PLAYBACK).single().declaringClass
         val play = engine.noArgument("play")
         val pause = engine.noArgument("pause")
-        scope.hooks.install(play, HookSpec(id = "$featureId:Play", before = { onPlay() }))
-        scope.hooks.install(pause, HookSpec(id = "$featureId:Pause", before = { onPause() }))
+        synchronized(this) { playbackObservers++ }
+        scope.own(AutoCloseable {
+            synchronized(this) { if (--playbackObservers == 0) this.engine.clear() }
+        })
+        scope.hooks.install(play, HookSpec(id = "$featureId:Play", before = { call ->
+            if (scope.isClosed) return@HookSpec
+            this.engine = WeakReference(call.receiver)
+            playing = true
+            onPlay()
+        }))
+        scope.hooks.install(pause, HookSpec(id = "$featureId:Pause", before = { call ->
+            if (scope.isClosed || this.engine.get()?.let { it !== call.receiver } == true) return@HookSpec
+            playing = false
+            onPause()
+        }))
     }
 
-    private fun idOf(video: Any?): String? = video?.let { awemeId.of(it)?.get(it) as? String }?.takeIf { it.isNotBlank() }
+    fun idOf(video: Any?): String? = video?.let { awemeId.of(it)?.get(it) as? String }?.takeIf { it.isNotBlank() }
 
     // The media engine's completion cannot identify the post. Only the panel event has both a
     // named post ID and a way to check the panel again when the main thread consumes the event.

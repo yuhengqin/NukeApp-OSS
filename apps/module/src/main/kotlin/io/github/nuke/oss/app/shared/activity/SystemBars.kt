@@ -14,6 +14,7 @@ import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 
 internal interface SystemBars {
+    fun onResume(refresh: () -> Unit) = Unit
     fun install(scope: FeatureScope, featureId: String)
     fun setStatusBarVisible(visible: Boolean)
     fun setNavigationBarTransparent()
@@ -128,7 +129,9 @@ internal class AndroidSystemBars(private val bars: WindowBars) : SystemBars {
     @Volatile private var installed = false
 
     override fun install(scope: FeatureScope, featureId: String) {
-        activities.install(scope, featureId, pausedActivity = { if (it.window === bound.get()) release() })
+        activities.install(scope, featureId, resumedActivity = { activity ->
+            if (activity.javaClass.simpleName in FEED_ACTIVITIES) refresh?.invoke()
+        }, pausedActivity = { if (it.window === bound.get()) release() })
         installed = true
         scope.own(AutoCloseable {
             installed = false
@@ -136,11 +139,14 @@ internal class AndroidSystemBars(private val bars: WindowBars) : SystemBars {
         })
     }
 
+    private var refresh: (() -> Unit)? = null
+    override fun onResume(refresh: () -> Unit) { this.refresh = refresh }
+
     override fun setStatusBarVisible(visible: Boolean) = request(hidden = !visible)
     override fun setNavigationBarTransparent() = request(navigation = true)
 
     private fun request(hidden: Boolean = false, navigation: Boolean = false) {
-        val activity = activities.get() ?: return
+        val activity = activities.get()?.takeIf { it.javaClass.simpleName in FEED_ACTIVITIES } ?: return
         main.post {
             if (!installed || activities.get() !== activity) return@post
             val window = activity.window
@@ -148,6 +154,10 @@ internal class AndroidSystemBars(private val bars: WindowBars) : SystemBars {
             bound = WeakReference(window)
             bars.update(window, this, hidden, navigation)
         }
+    }
+
+    private companion object {
+        val FEED_ACTIVITIES = setOf("MainActivity", "DetailActivity", "UltraDetailActivity")
     }
 
     private fun release() {

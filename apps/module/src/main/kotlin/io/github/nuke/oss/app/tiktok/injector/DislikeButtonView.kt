@@ -46,6 +46,7 @@ internal class AndroidDislikeButton(private val build: BuildIdentity, private va
 
     override fun close() {
         closed = true
+        main.removeCallbacksAndMessages(null)
         onMainForCleanup {
             for ((column, listener) in columns) {
                 column.removeOnLayoutChangeListener(listener)
@@ -68,7 +69,7 @@ internal class AndroidDislikeButton(private val build: BuildIdentity, private va
         val children = (0 until column.childCount).map { index -> descriptions(column.getChildAt(index)) }
         val slot = dislikeSlot(placement, children)
         val button = build(module, column.context, icon)
-        button.setOnClickListener { if (!closed) onClick(column.context) }
+        button.setOnClickListener { if (!closed && button.isShown && column.hasWindowFocus()) onClick(column.context) }
         if (slot >= 0) column.addView(button, slot) else column.addView(button)
     }
 

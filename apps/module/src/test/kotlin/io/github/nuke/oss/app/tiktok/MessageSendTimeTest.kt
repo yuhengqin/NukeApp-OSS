@@ -48,6 +48,20 @@ class MessageSendTimeTest : HookHarness() {
         return checkNotNull(Adapter.last)
     }
 
+    @Test fun `an existing adapter can rebind a recycled row with a replacement color and format`() {
+        val events = ChatAdapterEvents(loader, Adapter::class.java.name, Msg::class.java.name)
+        fun timed(color: String, pattern: String) = MessageSendTime(events, { labels },
+            values(MessageSendTime.ID, MessageSendTime.OPTIONS, "color" to color, "pattern" to pattern))
+        enable(timed("#FF8800", "HH:mm"))
+        val receiver = built(Store(listOf(Entry(Cell(Msg(1000, true))))))
+        val row = Holder(Any())
+        backend.call(bind, receiver, row, 0, emptyList<Any>())
+        assertTrue(manager.replace(timed("", "ss")))
+        backend.call(bind, receiver, row, 0, emptyList<Any>())
+        assertEquals(listOf(row.itemView to 0xFFFF8800.toInt(), row.itemView to null), labels.prepared)
+        assertEquals(Triple(row.itemView, "01", true), labels.shown.last())
+    }
+
     @Test fun `a bound row shows the time of its message formatted with the pattern`() {
         enable(feature("pattern" to "HH:mm:ss"))
         val older = Msg(1_700_000_000_000, true)

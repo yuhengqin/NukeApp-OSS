@@ -2,7 +2,12 @@ package io.github.nuke.oss.app.tiktok
 
 import io.github.nuke.oss.app.shared.registry.HostProcess
 import io.github.nuke.oss.app.shared.settings.ActivationPolicy
+import io.github.nuke.oss.app.shared.settings.ActivationTarget
 import io.github.nuke.oss.app.shared.settings.ActivationTiming
+import io.github.nuke.oss.app.shared.settings.ActivationTiming.NEXT_EVENT
+import io.github.nuke.oss.app.shared.settings.ActivationTiming.REFRESH
+import io.github.nuke.oss.app.shared.settings.ActivationTiming.RESTART
+import io.github.nuke.oss.app.shared.settings.FeatureChange
 import io.github.nuke.oss.app.shared.settings.OptionValues
 import io.github.nuke.oss.app.tiktok.feature.FixedResultIds
 import io.github.nuke.oss.app.tiktok.feature.chat.CustomChatBubble
@@ -22,8 +27,10 @@ import io.github.nuke.oss.app.tiktok.feature.comment.CommentPreciseTime
 import io.github.nuke.oss.app.tiktok.feature.feed.DisableDoubleTapDigg
 import io.github.nuke.oss.app.tiktok.feature.feed.FeedFilter
 import io.github.nuke.oss.app.tiktok.feature.feed.FilterFeedVideos
+import io.github.nuke.oss.app.tiktok.feature.feed.HideFeedComponents
 import io.github.nuke.oss.app.tiktok.feature.feed.VideoBottomInfo
 import io.github.nuke.oss.app.tiktok.feature.navigation.HideHomeTabs
+import io.github.nuke.oss.app.tiktok.feature.playback.KeepAutoPlayOn
 import io.github.nuke.oss.app.tiktok.feature.playback.PauseOnPlaybackCompleted
 import io.github.nuke.oss.app.tiktok.feature.screen.CustomDpi
 import io.github.nuke.oss.app.tiktok.feature.sharing.ShareFriendGroups
@@ -39,6 +46,37 @@ internal fun activationPolicy(id: String, processes: Set<HostProcess>): Activati
     HostProcess.ALL -> ActivationPolicy(ActivationTiming.FORCE_STOP)
     HostProcess.MAIN_AND_MINI_APP -> ActivationPolicy(ActivationTiming.NEW_PROCESS)
     HostProcess.MAIN_ONLY -> when (id) {
+        KeepAutoPlayOn.ID -> ActivationPolicy(
+            NEXT_EVENT, mapOf("scheme" to RESTART, "button" to REFRESH, "button-style" to REFRESH),
+        ) { enabled, running, saved ->
+            when {
+                running == null -> ActivationTarget(true, saved).takeIf { saved.choice("scheme") == KeepAutoPlayOn.MODULE }
+                !enabled -> ActivationTarget(false, running).takeIf { running.choice("scheme") == KeepAutoPlayOn.MODULE }
+                running.choice("scheme") != saved.choice("scheme") ->
+                    ActivationTarget(true, saved.retaining(running, setOf("scheme", "live-seconds", "images-seconds")))
+                else -> ActivationTarget(true, saved)
+            }
+        }
+        HideFeedComponents.ID -> ActivationPolicy(
+            REFRESH, componentKeys.associateWith { RESTART },
+        ) { enabled, running, saved ->
+            val defaults = OptionValues.defaults(HideFeedComponents.OPTIONS)
+            val baseline = running ?: defaults
+            when {
+                !enabled -> {
+                    // Release the two reversible View overrides even if the component tree must survive.
+                    val tree = defaults.retaining(baseline, componentKeys)
+                    ActivationTarget(tree != defaults, tree)
+                }
+                running == null && !saved.toggle("comment") && !saved.toggle("share") &&
+                    saved.retaining(defaults, componentKeys) != saved -> null
+                else -> ActivationTarget(true, saved.retaining(baseline, componentKeys))
+            }
+        }
+        "PreventMessageRecall" -> ActivationPolicy(ActivationTiming.REBIND, mapOf("own" to NEXT_EVENT))
+        "AddDislikeButton" -> ActivationPolicy(REFRESH, mapOf("confirm" to NEXT_EVENT))
+        "HideVideoControls" -> ActivationPolicy(ActivationTiming.REBIND, mapOf("hidden" to REFRESH))
+        "VideoBottomInfo" -> ActivationPolicy(ActivationTiming.REBIND, mapOf("template" to REFRESH, "time-pattern" to REFRESH))
         "HideAvatarRings" -> ActivationPolicy(ActivationTiming.REBIND, mapOf("daily" to ActivationTiming.NEXT_EVENT))
         "ShowPreciseCounts" -> ActivationPolicy(ActivationTiming.NEXT_EVENT, mapOf("live" to ActivationTiming.REBIND))
         else -> ActivationPolicy(mainTiming(id))
@@ -46,7 +84,38 @@ internal fun activationPolicy(id: String, processes: Set<HostProcess>): Activati
     else -> error("Missing activation policy for $id")
 }
 
+private val componentKeys = setOf("components", "like", "favorite", "music")
+
+// Saving an inactive sub-option must not tear down a gesture, timer or existing View.
+internal fun FeatureChange.onlyPresets(): Boolean {
+    val values = saved ?: return false
+    if (!enabled || running == null || changedKeys.isEmpty()) return false
+    return changedKeys.all { key ->
+        when (id) {
+            KeepAutoPlayOn.ID -> when (key) {
+                "button-style", "remember" -> !values.toggle("button")
+                "live-seconds", "images-seconds" -> values.choice("scheme") != KeepAutoPlayOn.MODULE
+                else -> false
+            }
+            VideoBottomInfo.ID -> when (key) {
+                "host-label" -> values.toggle("line")
+                "template", "time-pattern" -> !values.toggle("line")
+                else -> false
+            }
+            "ControlOpacity" -> key == "caption" && !values.toggle("separate-caption")
+            else -> false
+        }
+    }
+}
+
 private fun mainTiming(id: String): ActivationTiming = when (id) {
+    "SettingsVideoEntry", "SettingsSidebarEntry", "SettingsProfileEntry", "HideStatusBar", "ProgressTime",
+    "TransparentNavigationBar", "CleanMode", "ControlOpacity", "MessageTabMenu", "CommentPanelLook" -> REFRESH
+    "SkipChapterAds", "LongPressSpeed", "PauseOnCommentOpen" -> NEXT_EVENT
+    "DisableChatEffects", "DownloadPost", "CopyMediaLinks", "CoverInfo", "MessageSendTime", "ReplyBySwipe",
+    "AddAuthorInfoRow", "HideCommentButtons", "CommentDetails", "DanmakuMoreInfo", "RepeatMessage",
+    "SaveCommentAudio", "SaveStickerDetail", "SaveFavoriteSticker", "SaveCommentEmoji", "LongPressCopy",
+    "RandomLocationGradient", "SaveOtherAvatar", "PreventMessageRecall2", "ShowVideoFields" -> ActivationTiming.REBIND
     "ForceHighVideoQuality", "BlockReadStatusUpload", "CustomPlaybackSpeed", "OfflineCacheCount",
     "LongVideoNotice", "ConfirmBeforeActions", "CommentPreciseTime", "CustomCommentStyle" -> ActivationTiming.NEXT_EVENT
     "RemoveShortDramaAds", "HideChatQuickEmoji", "ShowHiddenEmoji", "DanmakuBlockWords",

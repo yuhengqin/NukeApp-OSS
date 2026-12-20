@@ -26,15 +26,17 @@ internal class AndroidCleanScreen(private val alphas: FeedAlphas) : CleanScreen 
     private val main by lazy { Handler(Looper.getMainLooper()) }
     private class Hidden(view: View) {
         val target = WeakReference(view)
-        val original = view.visibility
     }
     private var faded = emptyList<Hidden>()
     private var gone = emptyList<Hidden>()
     private var transparent = false
     @Volatile private var closed = false
 
+    private var refresh: (() -> Unit)? = null
+    override fun onResume(refresh: () -> Unit) { this.refresh = refresh }
+
     override fun install(scope: FeatureScope, featureId: String) {
-        activities.install(scope, featureId, pausedActivity = { restoreNow() })
+        activities.install(scope, featureId, resumedActivity = { refresh?.invoke() }, pausedActivity = { restoreNow() })
         scope.own(AutoCloseable {
             closed = true
             main.removeCallbacksAndMessages(null)
@@ -59,8 +61,8 @@ internal class AndroidCleanScreen(private val alphas: FeedAlphas) : CleanScreen 
             transparent = keepClickable
             faded = plan.fade.filterIsInstance<View>().map(::Hidden)
             gone = plan.gone.filterIsInstance<View>().map(::Hidden)
-            for (entry in faded) entry.target.get()?.let { if (keepClickable) alphas.hide(it, true) else it.visibility = View.GONE }
-            for (entry in gone) entry.target.get()?.visibility = View.GONE
+            for (entry in faded) entry.target.get()?.let { if (keepClickable) alphas.hide(it, true) else alphas.visibility(it, this, true) }
+            for (entry in gone) entry.target.get()?.let { alphas.visibility(it, this, true) }
         }
     }
 
@@ -75,7 +77,7 @@ internal class AndroidCleanScreen(private val alphas: FeedAlphas) : CleanScreen 
 
     private fun restoreNow() {
         fun restoreVisibility(entry: Hidden) {
-            entry.target.get()?.let { if (it.visibility == View.GONE) it.visibility = entry.original }
+            entry.target.get()?.let { alphas.visibility(it, this, false) }
         }
         for (entry in faded) {
             if (transparent) entry.target.get()?.let { alphas.hide(it, false) } else restoreVisibility(entry)

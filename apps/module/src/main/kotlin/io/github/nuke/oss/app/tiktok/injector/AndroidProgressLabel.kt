@@ -7,6 +7,7 @@ import android.util.TypedValue
 import android.view.ViewGroup
 import android.widget.SeekBar
 import android.widget.TextView
+import io.github.nuke.oss.app.shared.activity.onMainForCleanup
 import io.github.nuke.oss.app.tiktok.feature.playback.ProgressLabel
 import java.lang.ref.WeakReference
 
@@ -17,11 +18,23 @@ internal class AndroidProgressLabel : ProgressLabel {
     @Volatile private var bar: WeakReference<SeekBar>? = null
     @Volatile private var label: WeakReference<TextView>? = null
 
+    private val labels = java.util.WeakHashMap<TextView, Unit>()
+    @Volatile private var closed = false
+
+    override fun close() {
+        closed = true
+        main.removeCallbacksAndMessages(null)
+        onMainForCleanup {
+            labels.keys.toList().forEach { (it.parent as? ViewGroup)?.removeView(it) }
+            labels.clear()
+        }
+    }
+
     override fun attach(seekBar: Any) {
         val view = seekBar as? SeekBar ?: return
         if (bar?.get() === view) return
         main.post {
-            if (view.x + view.y == 0f) return@post
+            if (closed || view.x + view.y == 0f) return@post
             val parent = view.parent as? ViewGroup ?: return@post
             val existing = parent.findViewWithTag<TextView>(TAG)
             val added = existing ?: TextView(view.context).apply {
@@ -34,14 +47,17 @@ internal class AndroidProgressLabel : ProgressLabel {
                 y = view.y + 30
                 parent.addView(this)
             }
+            labels[added] = Unit
             bar = WeakReference(view)
             label = WeakReference(added)
         }
     }
 
     override fun show(text: String) {
-        val view = label?.get() ?: return
-        main.post { if (view.text.toString() != text) view.text = text }
+        main.post {
+            val view = label?.get() ?: return@post
+            if (!closed && view.text.toString() != text) view.text = text
+        }
     }
 
     private companion object {

@@ -1,8 +1,6 @@
 package io.github.nuke.oss.app.tiktok.injector
 
 import android.graphics.Color
-import android.os.Handler
-import android.os.Looper
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.View
@@ -21,33 +19,43 @@ import io.github.nuke.oss.core.Logger
 // the line whose text has "点赞" (like) as its content description. The cover is bound before its children exist, so
 // the search repeats briefly. All View work runs on the main thread.
 internal class AndroidCoverDecorator(private val build: BuildIdentity, private val logger: Logger) : CoverDecorator {
-    private val main by lazy { Handler(Looper.getMainLooper()) }
+
+    private val rows = InjectedRows()
+    override fun close() = rows.close()
+
+    override fun clear(root: Any) { (root as? View)?.let(rows::clear) }
 
     override fun decorate(itemView: Any, createdAt: String?, stats: List<Pair<CoverStat, String>>, hideLikeCount: Boolean) {
-        val root = itemView as? View ?: return
-        main.post { attempt(root, createdAt, stats, hideLikeCount, ATTEMPTS) }
-    }
-
-    private fun attempt(root: View, createdAt: String?, stats: List<Pair<CoverStat, String>>, hide: Boolean, left: Int) {
-        val line = findLikeLine(root)
-        if (line == null) {
-            if (left > 0) main.postDelayed({ attempt(root, createdAt, stats, hide, left - 1) }, RETRY_MS)
-            return
-        }
-        val strings = when (val opened = ModulePackage.open(root.context, build)) {
-            is ModulePackage.Opened.Ready -> opened.context
-            is ModulePackage.Opened.Unavailable -> return logger.log("feature=${CoverInfo.ID} cover_skipped ${opened.reason}")
-        }
-        val (container, like) = line
-        container.orientation = LinearLayout.VERTICAL
-        if (hide) like.visibility = View.GONE
-        if (createdAt != null) line(container, TIME_TAG).text = createdAt
-        if (stats.isNotEmpty()) {
-            val labels = mapOf(
-                CoverStat.DIGG to R.string.host_cover_stat_digg, CoverStat.SHARE to R.string.host_cover_stat_share,
-                CoverStat.COLLECT to R.string.host_cover_stat_collect, CoverStat.COMMENT to R.string.host_cover_stat_comment,
-            )
-            line(container, STATS_TAG).text = stats.joinToString(" ") { (stat, value) -> strings.getString(labels.getValue(stat), value) }
+        rows.bind(itemView as? View ?: return, ATTEMPTS, RETRY_MS) { root ->
+            val line = findLikeLine(root)
+            if (line == null) return@bind false
+            val strings = when (val opened = ModulePackage.open(root.context, build)) {
+                is ModulePackage.Opened.Ready -> opened.context
+                is ModulePackage.Opened.Unavailable -> {
+                    logger.log("feature=${CoverInfo.ID} cover_skipped ${opened.reason}")
+                    return@bind true
+                }
+            }
+            val (container, like) = line
+            val oldOrientation = container.orientation
+            val oldVisibility = like.visibility
+            val parent = java.lang.ref.WeakReference(container)
+            val count = java.lang.ref.WeakReference(like)
+            restore = {
+                parent.get()?.let { if (it.orientation == LinearLayout.VERTICAL) it.orientation = oldOrientation }
+                count.get()?.let { if (hideLikeCount && it.visibility == View.GONE) it.visibility = oldVisibility }
+            }
+            container.orientation = LinearLayout.VERTICAL
+            if (hideLikeCount) like.visibility = View.GONE
+            if (createdAt != null) line(container, TIME_TAG).also(::track).text = createdAt
+            if (stats.isNotEmpty()) {
+                val labels = mapOf(
+                    CoverStat.DIGG to R.string.host_cover_stat_digg, CoverStat.SHARE to R.string.host_cover_stat_share,
+                    CoverStat.COLLECT to R.string.host_cover_stat_collect, CoverStat.COMMENT to R.string.host_cover_stat_comment,
+                )
+                line(container, STATS_TAG).also(::track).text = stats.joinToString(" ") { (stat, value) -> strings.getString(labels.getValue(stat), value) }
+            }
+            true
         }
     }
 

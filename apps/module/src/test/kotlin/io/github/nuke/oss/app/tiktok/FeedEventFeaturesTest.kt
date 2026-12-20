@@ -6,6 +6,7 @@ import io.github.nuke.oss.R
 import io.github.nuke.oss.app.tiktok.feature.feed.*
 import io.github.nuke.oss.app.tiktok.feature.general.*
 import io.github.nuke.oss.app.tiktok.feature.playback.*
+import io.github.nuke.oss.app.tiktok.feature.playback.AutoPlayState
 import io.github.nuke.oss.app.tiktok.feature.screen.*
 import io.github.nuke.oss.app.tiktok.query.FeedQueries
 import io.github.nuke.oss.app.tiktok.query.TikTokQueries
@@ -56,6 +57,60 @@ class FeedEventFeaturesTest : HookHarness() {
         ),
         loader,
     )
+
+    @Test fun `dwell edits only cancel the affected timer and never catch up on the current post`() {
+        val feed = FeedEvents(resolver(
+            FeedQueries.AWEME_CHANGED to listOf(change), FeedQueries.PAGER_SELECT to listOf(select),
+            *panelQueries, FeedQueries.VIDEO_ENGINE to listOf(method(Engine::class.java, "marker")),
+            FeedQueries.PLAY_PROGRESS to listOf(progress),
+        ), loader, HostPost::class.java.name)
+        val feature = module(feed, false, "live-seconds" to 5L)
+        enable(feature)
+        val pager = Pager(PagerAdapter(listOf(HostPost("first", 101), HostPost("second", 101), HostPost("third", 101))))
+        fun selectPost(index: Int) = backend.call(select, pager, index, true, false, 0)
+        fun edit(live: Long) = checkNotNull(autoplayState.update)(values(KeepAutoPlayOn.ID, KeepAutoPlayOn.OPTIONS,
+            "scheme" to KeepAutoPlayOn.MODULE, "live-seconds" to live, "images-seconds" to 30L))
+        selectPost(0)
+        scheduler.advance(3000)
+        edit(5)
+        scheduler.advance(2000)
+        assertEquals(listOf(1), pager.moves)
+        selectPost(1)
+        scheduler.advance(3000)
+        edit(0)
+        edit(1)
+        scheduler.advance(10000)
+        assertEquals(listOf(1), pager.moves)
+        selectPost(2)
+        scheduler.advance(1000)
+        assertEquals(listOf(1, 3), pager.moves)
+        disable(feature)
+        assertNull(autoplayState.update)
+    }
+
+    @Test fun `editing dwell cancels the old room and waits for the next page`() {
+        val events = FeedEvents(
+            resolver(
+                FeedQueries.AWEME_CHANGED to listOf(method(LivePlayer::class.java, "change", LiveAweme::class.java, String::class.java)),
+                FeedQueries.PAGER_SELECT to listOf(select), *panelQueries,
+                FeedQueries.VIDEO_ENGINE to listOf(method(Engine::class.java, "marker")),
+                FeedQueries.PLAY_PROGRESS to listOf(progress),
+            ), loader, LiveAweme::class.java.name,
+        )
+        enable(module(events, false, "live-seconds" to 3L))
+        val rooms = Pager(PagerAdapter(listOf(LiveAweme("a", aweme_type = 101), LiveAweme("b", aweme_type = 101))))
+        backend.call(select, rooms, 0, true, false, 0)
+        scheduler.advance(1000)
+        assertTrue(manager.replace(module(events, false, "live-seconds" to 2L)))
+        backend.call(select, rooms, 0, true, false, 0)
+        scheduler.advance(5000)
+        assertTrue(rooms.moves.isEmpty())
+        backend.call(select, rooms, 1, true, false, 0)
+        scheduler.advance(1999)
+        assertTrue(rooms.moves.isEmpty())
+        scheduler.advance(1)
+        assertEquals(listOf(2), rooms.moves)
+    }
 
     @Test fun `editing the long video threshold keeps the first event and last post checks`() {
         fun limit(minutes: Long) = values(LongVideoNotice.ID, LongVideoNotice.OPTIONS, "minutes" to minutes)
@@ -227,10 +282,11 @@ class FeedEventFeaturesTest : HookHarness() {
     private fun tick(at: Long = 29_500L, total: Long = 30_000L, id: String? = "a") =
         backend.call(progress, Progress(), id, at, total)
 
+    private val autoplayState = AutoPlayState()
     private fun module(events: FeedEvents, button: Boolean = true, vararg options: Pair<String, Any>) = KeepAutoPlayOn(
         loader, events, scheduler, { ui },
         values(KeepAutoPlayOn.ID, KeepAutoPlayOn.OPTIONS, "scheme" to KeepAutoPlayOn.MODULE, "button" to button, *options),
-        MemoryFeatureMemory(), rightBarName = RightBar::class.java.name, page = page, presenterName = presenter.name,
+        MemoryFeatureMemory(), rightBarName = RightBar::class.java.name, page = page, presenterName = presenter.name, state = autoplayState,
     )
 
     private val feed by lazy { events(FeedQueries.PLAY_PROGRESS to listOf(progress), *panelQueries) }

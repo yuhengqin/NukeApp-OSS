@@ -32,14 +32,15 @@ internal class ControlOpacity(
     options: OptionValues,
 ) : RuntimeFeature, UsesDexQueries {
     override val id = ID
-    override val dexQueries = FeedEvents.VIDEO_CHANGED
     private val bottom = options.number(BOTTOM) / 100f
     private val caption = if (options.toggle(SEPARATE_CAPTION)) options.number(CAPTION) / 100f else bottom
     private val top = options.number(TOP) / 100f
     private val right = options.number(RIGHT) / 100f
 
+    override val dexQueries = if (bottom == 1f && caption == 1f && top == 1f && right == 1f) emptyList() else FeedEvents.VIDEO_CHANGED
+
     override fun install(scope: FeatureScope) {
-        if (bottom == 1f && caption == 1f && top == 1f && right == 1f) return
+        if (dexQueries.isEmpty()) return
         val timers = scope.own(Timers(scheduler))
         fun refresh() {
             for ((index, delay) in REAPPLY_MS.withIndex()) timers.replace("apply-$index", delay) { sweep() }

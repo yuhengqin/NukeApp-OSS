@@ -39,7 +39,9 @@ internal class AuthorFullInfo(val json: () -> String?, val save: (context: Any, 
 // Adds a row of copy buttons at the top of an author's profile. attach is called with the page's root View and the
 // author each time the header is set up; the row appears once the header has grown, so it retries briefly. full is
 // null unless the full-information option is on.
-internal interface AuthorRow {
+internal interface AuthorRow : AutoCloseable {
+    override fun close() = Unit
+    fun clear(root: Any) = Unit
     fun attach(root: Any, info: AuthorInfo, full: AuthorFullInfo?)
 }
 
@@ -101,13 +103,14 @@ internal class AddAuthorInfoRow(
         val print = if (full) printer(hostClassLoader) else null
         if (print != null) prompts.install(scope)
         val media = if (print != null) files() else null
-        val ui = row()
+        val ui = scope.own(row())
         headers.forEachIndexed { index, header ->
             scope.hooks.install(header, HookSpec(id = "AuthorHeader$index", after = { call ->
                 val page = call.receiver
                 val author = call.argument(0)?.takeIf(userType::isInstance)
                 val root = page?.let { infoContainer(it) ?: firstView(it) }
                 val uidText = author?.let { text(it, uid) }
+                if (root != null) ui.clear(root)
                 if (call.outcome is CallOutcome.Returned && author != null && root != null && uidText != null) {
                     val details = if (print != null && media != null) fullInfo(author, uidText, print, media) else null
                     ui.attach(root, AuthorInfo(uidText, text(author, nickname).orEmpty(), text(author, signature).orEmpty(), avatarUrl(author)), details)
@@ -122,7 +125,7 @@ internal class AddAuthorInfoRow(
         return AuthorFullInfo(
             json = {
                 try {
-                    held.get()?.let(print)
+                    held.get()?.takeIf { text(it, this.uid) == uid }?.let(print)
                 } catch (failure: ReflectiveOperationException) {
                     logger.log("feature=$ID print_failed ${(failure.cause ?: failure).javaClass.simpleName}")
                     null

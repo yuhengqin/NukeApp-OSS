@@ -7,8 +7,10 @@ import io.github.nuke.oss.app.shared.dex.DexQuery
 import io.github.nuke.oss.app.shared.dex.DexResolver
 import io.github.nuke.oss.app.shared.dex.UsesDexQueries
 import io.github.nuke.oss.app.shared.dex.methods
+import io.github.nuke.oss.app.shared.reflect.FieldOverride
 import io.github.nuke.oss.app.shared.reflect.NamedField
 import io.github.nuke.oss.app.shared.reflect.declaredMethodsNamed
+import io.github.nuke.oss.app.shared.reflect.temporaryField
 import io.github.nuke.oss.app.shared.registry.HookEntry
 import io.github.nuke.oss.app.shared.settings.MultiOption
 import io.github.nuke.oss.app.shared.settings.OptionValues
@@ -55,11 +57,13 @@ internal class HideVideoControls(
 
     override fun install(scope: FeatureScope) {
         if (views.isNotEmpty()) {
-            screen.install(scope, ID)
             val timers = scope.own(Timers(scheduler))
-            events.onVideoChanged(scope, ID) {
+            fun refresh() {
                 for ((index, delay) in REAPPLY_MS.withIndex()) timers.replace("hide-$index", delay) { sweep(views) }
             }
+            screen.onResume(::refresh)
+            screen.install(scope, ID)
+            events.onVideoChanged(scope, ID) { refresh() }
         }
         if (hideQuickShare) installQuickShare(scope)
         if (hideFollow) installFollowButton(scope)
@@ -98,12 +102,13 @@ internal class HideVideoControls(
             .single()
             .apply { isAccessible = true }
         setup.isAccessible = true
-        scope.hooks.install(setup, HookSpec(id = "MarkAuthorFollowed", before = { call ->
+        scope.hooks.install(setup, temporaryField("MarkAuthorFollowed") { call ->
             val video = call.receiver?.let { videoField.get(it) }
             val owner = video?.let { author.of(it)?.get(it) }
             val status = owner?.let { followStatus.of(it) }
-            if (owner != null && status != null && status.type == Int::class.javaPrimitiveType && status.getInt(owner) != FOLLOWED) status.setInt(owner, FOLLOWED)
-        }))
+            if (owner != null && status != null && status.type == Int::class.javaPrimitiveType && status.getInt(owner) != FOLLOWED)
+                FieldOverride(owner, status, FOLLOWED) else null
+        })
     }
 
     companion object : TikTokFeature {

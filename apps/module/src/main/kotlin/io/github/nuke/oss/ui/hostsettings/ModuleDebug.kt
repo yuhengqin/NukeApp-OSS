@@ -78,8 +78,9 @@ internal fun debugStatus(feature: HostFeature, record: FailureRecord?): DebugSta
     if (record != null) return DebugStatus.LOCKED
     return when (feature.display()) {
         FeatureDisplay.LOCKED, FeatureDisplay.MISSING_ADAPTATION, FeatureDisplay.FAILED -> DebugStatus.LOCKED
-        FeatureDisplay.ACTIVE, FeatureDisplay.OFF, FeatureDisplay.PRESET,
-        FeatureDisplay.NEXT_EVENT, FeatureDisplay.REBIND -> DebugStatus.NORMAL
+        FeatureDisplay.ACTIVE, FeatureDisplay.OFF, FeatureDisplay.PRESET, FeatureDisplay.OPTION_PRESET,
+        FeatureDisplay.NEXT_EVENT, FeatureDisplay.REBIND, FeatureDisplay.REFRESH,
+        FeatureDisplay.WAITING_SHORTCUT, FeatureDisplay.FALLBACK -> DebugStatus.NORMAL
         else -> DebugStatus.UNAVAILABLE
     }
 }
@@ -174,10 +175,26 @@ internal fun activationText(feature: HostFeature): String = when (feature.displa
     }
     FeatureDisplay.OPTIONS_AFTER_RESTART -> stringResource(R.string.host_feature_options_pending)
     FeatureDisplay.ACTIVE -> stringResource(R.string.host_feature_active)
+    FeatureDisplay.OPTION_PRESET -> stringResource(R.string.host_feature_option_preset)
     FeatureDisplay.PRESET -> stringResource(R.string.host_feature_preset)
     FeatureDisplay.APPLYING -> stringResource(R.string.host_feature_applying)
-    FeatureDisplay.NEXT_EVENT -> stringResource(R.string.host_feature_next_event)
-    FeatureDisplay.REBIND -> stringResource(R.string.host_feature_rebind)
+    FeatureDisplay.NEXT_EVENT -> stringResource(when (feature.id) {
+        "SkipChapterAds", "PauseOnCommentOpen", "LongPressSpeed" -> R.string.host_feature_next_player_event
+        "KeepAutoplayOn" -> R.string.host_feature_autoplay_next
+        else -> R.string.host_feature_next_event
+    })
+    FeatureDisplay.REFRESH -> stringResource(when (feature.id) {
+        "ProgressTime" -> R.string.host_feature_progress_next
+        "AddDislikeButton" -> R.string.host_feature_dislike_next
+        else -> R.string.host_feature_refresh
+    })
+    FeatureDisplay.WAITING_SHORTCUT -> stringResource(R.string.host_feature_shortcut_waiting)
+    FeatureDisplay.FALLBACK -> stringResource(R.string.host_feature_shortcut_fallback)
+    FeatureDisplay.REBIND -> stringResource(when (feature.id) {
+        "DisableChatEffects", "ReplyBySwipe", "MessageSendTime", "RepeatMessage", "PreventMessageRecall", "PreventMessageRecall2" ->
+            R.string.host_feature_rebind_chat
+        else -> R.string.host_feature_rebind
+    })
     FeatureDisplay.OFF -> stringResource(
         if (feature.timing == ActivationTiming.REBIND) R.string.host_feature_off_rebind else R.string.host_feature_off,
     )

@@ -24,6 +24,25 @@ import java.lang.reflect.Method
 import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
+// All installations in this generation share one index. An old deferred write can only
+// flush the latest snapshot, including commands that finished during a handoff.
+internal class RecallJournal(private val memory: FeatureMemory) {
+    private val index by lazy { RecallNoticeIndex(RecallNoticeIndex.decode(memory.read(PreventMessageRecall2.ID, "notices"))) }
+    private var pending: List<RecallNoticeKey>? = null
+
+    fun contains(key: RecallNoticeKey) = index.contains(key)
+
+    @Synchronized fun mark(key: RecallNoticeKey) {
+        pending = index.mark(key)
+    }
+
+    @Synchronized fun flush() {
+        val keys = pending ?: return
+        memory.write(PreventMessageRecall2.ID, "notices", RecallNoticeIndex.encode(keys))
+        pending = null
+    }
+}
+
 // A decoration on one message row.
 internal interface RecallNotice {
     // Flare rows measure their own children and ignore padding, so their measured height is extended afterwards.
@@ -57,9 +76,10 @@ internal class PreventMessageRecall2(
     private val resolver: DexResolver,
     private val hostClassLoader: ClassLoader,
     private val scheduler: TaskScheduler,
-    private val memory: FeatureMemory,
+    memory: FeatureMemory,
     private val ui: () -> RecallNoticeUi,
     private val logger: Logger,
+    private val journal: RecallJournal = RecallJournal(memory),
 ) : RuntimeFeature, UsesDexQueries {
     override val id = ID
     override val dexQueries = listOf(
@@ -69,7 +89,6 @@ internal class PreventMessageRecall2(
         RecallQueries.COMPLETE, RecallQueries.PRE_COMPLETE,
     )
     private val active = AtomicBoolean()
-    private val index = RecallNoticeIndex(RecallNoticeIndex.decode(memory.read(ID, NOTICES)))
     private val bindings = WeakHashMap<Any, Binding>()
     private val ext = NamedField("ext")
     private val messageType = NamedField("message_type")
@@ -96,7 +115,14 @@ internal class PreventMessageRecall2(
         val completion = complete.declaringClass.resolve().firstConstructor { emptyParameters() }
         val outcome = complete.parameterTypes.single().resolve().constructor { parameterCount = 1 }.single()
         active.set(true)
-        scope.own(AutoCloseable { active.set(false); releaseNotices() })
+        scope.own(AutoCloseable {
+            active.set(false)
+            try {
+                journal.flush()
+            } finally {
+                releaseNotices()
+            }
+        })
 
         for ((slot, command) in listOf(recall, updateExt).withIndex()) {
             scope.hooks.install(command, HookSpec(id = "Command$slot", requiredCapabilities = setOf(HookCapability.EARLY_RETURN), before = { call ->
@@ -209,7 +235,7 @@ internal class PreventMessageRecall2(
                 adapter.callByName("notifyItemChanged", place)
             }
         }
-        scheduler.schedule(0) { if (active.get()) noticeRefresh() }
+        scope.onActivated { scheduler.schedule(0) { if (active.get()) noticeRefresh() } }
     }
 
     // Set when the row hooks went in; null-safe no-ops otherwise.
@@ -232,7 +258,7 @@ internal class PreventMessageRecall2(
         val key = keyOf(account, message) ?: return
         val binding = Binding(key, adapter, holder)
         synchronized(bindings) { bindings[root] = binding }
-        if (!index.contains(key)) return
+        if (!journal.contains(key)) return
         binding.notice = rows.show(root, flareType.isInstance(root))
     }
 
@@ -246,15 +272,14 @@ internal class PreventMessageRecall2(
         scheduler.schedule(0) { all.forEach { it.notice?.remove() } }
     }
 
-    // Remembers the message and refreshes the rows that show it. Runs inside the host's command handling, so the
-    // storing and the View work are handed to the main thread; a failure there never undoes the interception.
+    // Keep file writes off the command hook. Only the row refresh may be abandoned.
     private fun record(processor: Any, message: Any) {
         val account = (processor.callByName("getUid") as? Number)?.toLong()?.takeIf { it > 0 }?.toString() ?: return
         val key = keyOf(account, message) ?: return
-        val keys = index.mark(key)
+        journal.mark(key)
         scheduler.schedule(0) {
+            journal.flush()
             if (!active.get()) return@schedule
-            memory.write(ID, NOTICES, RecallNoticeIndex.encode(keys))
             if (currentAccount() == account) {
                 noticeRefresh()
                 refreshVisibleRows(key)
@@ -297,7 +322,6 @@ internal class PreventMessageRecall2(
 
     companion object : TikTokFeature {
         const val ID = "PreventMessageRecall2"
-        private const val NOTICES = "notices"
         private const val MESSAGE = "com.bytedance.im.core.model.Message"
         private const val CELL_ADAPTER = "com.ss.android.ugc.aweme.im.business.chat.msgcell.common.CellComposeAdapter"
         private const val VIEW_HOLDER = "androidx.recyclerview.widget.RecyclerView\$ViewHolder"
@@ -306,7 +330,7 @@ internal class PreventMessageRecall2(
         private const val ACCOUNT_SERVICE = "com.ss.android.ugc.aweme.account.AccountProxyService"
 
         override fun create(services: TikTokFeatureServices) = with(services) {
-            listOf(PreventMessageRecall2(resolver, hostClassLoader, scheduler, memory, recallNoticeUi, logger))
+            listOf(PreventMessageRecall2(resolver, hostClassLoader, scheduler, memory, recallNoticeUi, logger, recallJournal))
         }
     }
 }

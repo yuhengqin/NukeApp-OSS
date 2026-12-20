@@ -2,6 +2,7 @@ package io.github.nuke.oss.app.tiktok.feature.feed
 
 import com.highcapable.kavaref.KavaRef.Companion.resolve
 import com.highcapable.kavaref.extension.toClass
+import io.github.nuke.oss.app.shared.activity.recoverHostViews
 import io.github.nuke.oss.app.shared.dex.DexResolver
 import io.github.nuke.oss.app.shared.dex.UsesDexQueries
 import io.github.nuke.oss.app.shared.reflect.NamedField
@@ -51,7 +52,8 @@ internal object BottomInfoDefaults {
 
 // The line under a feed video's description. attach is called with the intro layout the host built; show sets the text
 // of every attached label that is on screen.
-internal interface BottomInfoLabels {
+internal interface BottomInfoLabels : AutoCloseable {
+    override fun close() = Unit
     fun attach(layout: Any)
     fun show(text: String)
 }
@@ -85,13 +87,12 @@ internal class VideoBottomInfo(
     @Volatile private var current: WeakReference<Any>? = null
 
     override fun install(scope: FeatureScope) {
-        check(line || hostLabel) { "Neither the added line nor the host label is turned on" }
         if (hostLabel) HostTimeLabel(resolver, hostClassLoader).install(scope)
         if (line) installLine(scope)
     }
 
     private fun installLine(scope: FeatureScope) {
-        val shown = labels()
+        val shown = scope.own(labels())
         val layout = layoutName.toClass(hostClassLoader)
         val constructors = layout.resolve().optional(silent = true).constructor { isSynthetic = false }.map { it.self }
         check(constructors.isNotEmpty()) { "${layout.name} declares no constructor" }
@@ -107,11 +108,20 @@ internal class VideoBottomInfo(
                 },
             ))
         }
-        events.onVideoChanged(scope, ID) { aweme ->
+        recoverHostViews(scope, layout, shown::attach)
+        fun bind(aweme: Any) {
             current = WeakReference(aweme)
             shown.show(render(aweme, 0))
         }
-        events.onProgress(scope, ID) { _, position, _ -> current?.get()?.let { shown.show(render(it, position)) } }
+        events.onVideoChanged(scope, ID, onUnknown = {
+            current = null
+            shown.show("")
+        }, listener = ::bind)
+        if (scope.replacing) scope.onActivated { events.currentVideo?.let(::bind) }
+        events.onProgress(scope, ID) { id, position, _ ->
+            val aweme = current?.get() ?: return@onProgress
+            if (!id.isNullOrBlank() && id == events.idOf(aweme)) shown.show(render(aweme, position))
+        }
     }
 
     private fun render(aweme: Any, playedMillis: Long): String {

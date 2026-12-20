@@ -236,8 +236,9 @@ private class StickerButtons(
             val original = preview.layoutParams as? LinearLayout.LayoutParams ?: return
             val height = (40 * row.resources.displayMetrics.density).toInt()
             if (original.height <= height) return
-            preview.layoutParams = LinearLayout.LayoutParams(original).also { it.height -= height }
-            button.restore = { preview.layoutParams = original }
+            val shortened = LinearLayout.LayoutParams(original).also { it.height -= height }
+            preview.layoutParams = shortened
+            button.restore = { if (preview.layoutParams === shortened) preview.layoutParams = original }
             // A popup can retain and reuse its content after dismissal. Do not hold its last cell or sticker.
             button.onPopupClosed = {
                 Handler(Looper.getMainLooper()).post {

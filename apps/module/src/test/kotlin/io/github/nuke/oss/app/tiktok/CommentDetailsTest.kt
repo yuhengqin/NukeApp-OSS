@@ -43,6 +43,18 @@ class CommentDetailsTest : HookHarness() {
 
     private val comment = Comment("c9", "p1", "nice", 1_700_000_000, 12, 3, "上海", 1, User("Ann", "42"))
 
+    @Test fun `a clear confirmation from a retired menu cannot remove saved bookmarks`() {
+        val feature = details()
+        enable(feature)
+        val saved = CommentRecord("p1", "c9", "nice", 1)
+        marks.add(saved)
+        entries.added.single().onClick(Any(), Any()) {}
+        prompts.choices.single().onChosen(0)
+        disable(feature)
+        prompts.confirms.single().third()
+        assertEquals(listOf(saved), marks.read())
+    }
+
     @Test fun `a comment's menu gets a details row that copies the text`() {
         enable(details())
         backend.call(menuItems, null, MenuModel(comment), null)

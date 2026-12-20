@@ -22,6 +22,8 @@ import io.github.nuke.oss.hook.api.HookCapability
 import io.github.nuke.oss.hook.api.HookSpec
 import io.github.nuke.oss.runtime.FeatureScope
 import io.github.nuke.oss.runtime.RuntimeFeature
+import java.lang.ref.WeakReference
+import java.util.WeakHashMap
 
 // Adds a save entry to the long-press menu of voice comments (audio) or sticker comments (emoji). Both ride on the
 // host's "save image" menu item: it is shown for a comment that has something to save, its white-list gains
@@ -51,10 +53,18 @@ internal class SaveCommentMedia(
         listOf(visible, click, whiteList).forEach { it.isAccessible = true }
         listOfNotNull(paramsField, commentField, contentField).forEach { it.isAccessible = true }
         val media = files()
+        // Only a menu assembled by this installation can start a save. Audio and emoji
+        // share the host action but keep independent bindings.
+        val menus = WeakHashMap<Any, WeakReference<Any>>()
         fun commentOf(item: Any) = paramsField.get(item)?.let(commentField::get)
         scope.hooks.install(visible, HookSpec(id = "Visible", requiredCapabilities = setOf(HookCapability.OUTCOME_REWRITE), after = { call ->
-            val comment = call.receiver?.let(::commentOf) ?: return@HookSpec
-            if (call.outcome is CallOutcome.Returned && urls(comment, contentField).isNotEmpty()) call.returnValue(true)
+            val item = call.receiver ?: return@HookSpec
+            menus.remove(item)
+            val comment = commentOf(item) ?: return@HookSpec
+            if (!scope.isClosed && call.outcome is CallOutcome.Returned && urls(comment, contentField).isNotEmpty()) {
+                menus[item] = WeakReference(comment)
+                call.returnValue(true)
+            }
         }))
         scope.hooks.install(whiteList, HookSpec(id = "WhiteList", requiredCapabilities = setOf(HookCapability.OUTCOME_REWRITE), after = { call ->
             val comment = call.argument(0)?.let(commentField::get) ?: return@HookSpec
@@ -63,7 +73,9 @@ internal class SaveCommentMedia(
         }))
         scope.hooks.install(click, HookSpec(id = "Click", requiredCapabilities = setOf(HookCapability.EARLY_RETURN), before = { call ->
             val item = call.receiver ?: return@HookSpec
-            val addresses = commentOf(item)?.let { urls(it, contentField) }.orEmpty()
+            val comment = commentOf(item) ?: return@HookSpec
+            if (scope.isClosed || menus[item]?.get() !== comment) return@HookSpec
+            val addresses = urls(comment, contentField)
             if (addresses.isEmpty()) return@HookSpec
             call.returnEarly(null)
             val activity = item.callByName("getActivity")

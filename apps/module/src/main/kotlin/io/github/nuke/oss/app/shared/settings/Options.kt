@@ -76,6 +76,9 @@ class OptionValues internal constructor(private val values: Map<String, Any>) {
     fun friends(key: String): List<String> = typed(key)
     fun text(key: String): String = typed(key)
 
+    internal fun retaining(source: OptionValues, keys: Set<String>) =
+        OptionValues(values.mapValues { (key, value) -> if (key in keys) source.values.getValue(key) else value })
+
     internal operator fun get(option: Option): Any = values.getValue(option.key)
 
     private inline fun <reified T> typed(key: String): T =

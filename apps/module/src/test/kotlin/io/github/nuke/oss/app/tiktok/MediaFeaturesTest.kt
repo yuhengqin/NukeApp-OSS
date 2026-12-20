@@ -58,6 +58,28 @@ class MediaFeaturesTest : HookHarness() {
         loader, scheduler, { permission }, logger, Requester::class.java,
     )
 
+    @Test fun `comment save requires a fresh binding and the other media action survives a switch`() {
+        val files = RecordingMediaFiles()
+        val audio = commentMedia(true, files)
+        enable(audio)
+        enable(commentMedia(false, files))
+        val visible = method(SaveItem::class.java, "visible")
+        val click = method(SaveItem::class.java, "click", Int::class.javaPrimitiveType!!)
+        val old = SaveItem(Params(voice))
+        val other = SaveItem(Params(sticker))
+        backend.call(visible, old)
+        backend.call(visible, other)
+        disable(audio)
+        backend.call(click, other, 0)
+        assertEquals(MediaKind.STICKER, files.saved.single().kind)
+        assertTrue(manager.replace(commentMedia(true, files)))
+        backend.call(click, old, 0)
+        assertEquals(1, files.saved.size)
+        backend.call(visible, old)
+        backend.call(click, old, 0)
+        assertEquals(listOf(MediaKind.STICKER, MediaKind.VOICE), files.saved.map { it.kind })
+    }
+
     @Test fun `the guide and the alert are closed through the host's failure path on the main thread`() {
         enable(notifications())
         val listener = GuideListener()

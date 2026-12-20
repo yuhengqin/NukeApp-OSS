@@ -21,7 +21,8 @@ import java.util.concurrent.atomic.AtomicReference
 
 // The "More" entry in the danmaku bubble menu. attach adds it to a popover the host has just shown; the entry's tap
 // calls onClick with the entry's Context. copy puts text on the clipboard.
-internal interface DanmakuMenu {
+internal interface DanmakuMenu : AutoCloseable {
+    override fun close() = Unit
     fun attach(popover: Any, onClick: (context: Any) -> Unit)
     fun copy(context: Any, text: String)
 }
@@ -61,7 +62,7 @@ internal class DanmakuMoreInfo(
             isSynthetic = false
         }.map { it.self }
         check(show.isNotEmpty()) { "$popoverName declares no show(View, int, boolean)" }
-        val ui = menu()
+        val ui = scope.own(menu())
         val latest = AtomicReference<String?>()
         // One line per kind of outcome keeps the log bounded while still saying which step the feature reached.
         val handlerFound = AtomicBoolean()
@@ -83,7 +84,8 @@ internal class DanmakuMoreInfo(
                 val popover = call.receiver
                 if (popover != null) {
                     if (shownOnce.compareAndSet(false, true)) logger.log("feature=$id popover_shown danmaku=${latest.get() != null}")
-                    ui.attach(popover) { context -> open(ui, context, latest.get()) }
+                    val printed = latest.get()
+                    ui.attach(popover) { context -> if (!scope.isClosed && latest.get() === printed) open(scope, ui, context, printed) }
                 }
             }))
         }
@@ -92,11 +94,11 @@ internal class DanmakuMoreInfo(
     private fun Class<*>.isHostType() = !isPrimitive && !isArray && !name.startsWith("java.") && !name.startsWith("android.") && !name.startsWith("kotlin.")
 
     // Runs on the main thread when the entry is tapped.
-    private fun open(ui: DanmakuMenu, context: Any, printed: String?) {
+    private fun open(scope: FeatureScope, ui: DanmakuMenu, context: Any, printed: String?) {
         if (printed == null) return prompts.toast(R.string.host_danmaku_unavailable)
         val uid = danmakuUserId(printed)
         prompts.confirm(R.string.host_danmaku_title, R.string.host_danmaku_info, arrayOf(printed), R.string.host_danmaku_copy_uid, onUnavailable = {}) {
-            ui.copy(context, uid ?: printed)
+            if (!scope.isClosed) ui.copy(context, uid ?: printed)
         }
     }
 

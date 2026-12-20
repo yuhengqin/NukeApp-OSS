@@ -45,7 +45,8 @@ internal class RowButton(val label: Int, val onClick: () -> Unit)
 
 // Adds a row of buttons to a long-press menu. attach is called with the menu's scroll view right after it is built; the
 // row goes in once the menu has its content. Main thread only.
-internal interface CommentDetailsRow {
+internal interface CommentDetailsRow : AutoCloseable {
+    override fun close() = Unit
     fun attach(panel: Any, buttons: List<RowButton>)
 }
 
@@ -94,7 +95,7 @@ internal class CommentDetails(
         prompts.install(scope)
         val clipboard = copier()
         clipboard.install(scope, ID)
-        val ui = row()
+        val ui = scope.own(row())
         val comment = AtomicReference<Seen<CommentInfo>?>()
         val view = AtomicReference<Seen<WeakReference<Any>>?>()
         fun pair() {
@@ -105,13 +106,15 @@ internal class CommentDetails(
             val target = shown.value.get() ?: return
             val info = asked.value
             val details = RowButton(R.string.host_comment_details_entry) {
+                if (scope.isClosed) return@RowButton
                 prompts.confirm(
                     R.string.host_comment_details_title, R.string.host_comment_details_message,
                     arrayOf<Any>(info.author, info.authorId, info.time, info.likes, info.replies, info.region, info.status, info.commentId, info.postId, info.text),
                     R.string.host_comment_details_copy,
-                ) { clipboard.copy(info.text) }
+                ) { if (!scope.isClosed) clipboard.copy(info.text) }
             }
             val bookmark = RowButton(R.string.host_comment_bookmark) {
+                if (scope.isClosed) return@RowButton
                 runner.run(0) {
                     try {
                         marks.add(CommentRecord(info.postId, info.commentId, info.text, info.createdAt))
@@ -147,6 +150,7 @@ internal class CommentDetails(
     private fun listBookmarks(scope: FeatureScope) {
         val ui = pages()
         entries.add(scope, ID, SharePanelEntry(ID, R.string.host_comment_bookmarks_entry, android.R.drawable.btn_star) { activity, _, dismiss ->
+            if (scope.isClosed) return@SharePanelEntry
             dismiss()
             val held = WeakReference(activity)
             runner.run(0) {
@@ -154,12 +158,16 @@ internal class CommentDetails(
                     logger.log("feature=$ID read_failed ${failure.javaClass.simpleName}")
                     return@run prompts.toast(R.string.host_comment_bookmark_failed)
                 }
+                if (scope.isClosed) return@run
                 if (kept.isEmpty()) return@run prompts.toast(R.string.host_comment_bookmarks_empty)
                 val items = listOf<Any>(R.string.host_comment_bookmarks_clear) + kept.map { it.text.take(PREVIEW).ifBlank { it.cid } }
                 prompts.choose(R.string.host_comment_bookmarks_entry, items, android.R.string.cancel, onUnavailable = {}, onCancel = {}) { index ->
+                    if (scope.isClosed) return@choose
                     if (index == 0) {
                         prompts.confirm(R.string.host_comment_bookmarks_entry, R.string.host_comment_bookmarks_clear_confirm, emptyArray(), R.string.host_comment_bookmarks_clear) {
-                            runner.run(0) {
+                            if (scope.isClosed) return@confirm
+                            runner.run(0) clear@{
+                                if (scope.isClosed) return@clear
                                 try { marks.clear() } catch (failure: IOException) { logger.log("feature=$ID clear_failed ${failure.javaClass.simpleName}") }
                             }
                         }

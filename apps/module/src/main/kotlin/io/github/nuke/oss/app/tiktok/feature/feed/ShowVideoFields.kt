@@ -45,6 +45,7 @@ internal class ShowVideoFields(
         prompts.install(scope)
         val media = files()
         entries.add(scope, ID, SharePanelEntry(ID, R.string.host_video_fields_entry, android.R.drawable.ic_menu_info_details) { activity, aweme, dismiss ->
+            if (scope.isClosed) return@SharePanelEntry
             dismiss()
             val metadata = try {
                 VideoFieldsReader.read(aweme)
@@ -53,6 +54,7 @@ internal class ShowVideoFields(
                 return@SharePanelEntry prompts.toast(R.string.host_video_fields_error, failure.javaClass.simpleName)
             }
             prompts.sheet({ string -> sheetOf(metadata, string) }) { text, done ->
+                if (scope.isClosed) return@sheet
                 val name = "post_${metadata.aid.filter { it.isLetterOrDigit() }.ifEmpty { "video" }}_${System.currentTimeMillis()}.txt"
                 runner.run(0) {
                     val (message, argument) = try {
