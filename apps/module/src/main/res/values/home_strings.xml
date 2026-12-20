@@ -45,7 +45,7 @@
     <string name="host_debug_clean_message">Every NukeApp-OSS switch, option, appearance setting, failure record, background image and compatibility result in this app is deleted, and the app restarts with the defaults. Nuke will check feature compatibility again at the next launch. Export the configuration first to keep your settings.</string>
     <string name="host_debug_clean_confirm">Clean and restart</string>
     <string name="host_restart_prompt_title">Restart host app?</string>
-    <string name="host_restart_prompt_message">Restart the current host app to apply configuration changes?</string>
+    <string name="host_restart_prompt_message">These changes from this visit need a restart.</string>
     <string name="host_restart_prompt_confirm">Restart</string>
     <string name="host_restart_prompt_leave">Leave</string>
     <string name="home_about_community">Community</string>
@@ -79,10 +79,10 @@
     <string name="host_debug_empty_title">No matching features</string>
     <string name="host_debug_empty_message">Try another name or keyword.</string>
     <string name="host_debug_normal_count">Normal %1$d</string>
-    <string name="host_debug_unavailable_count">Unavailable %1$d</string>
+    <string name="host_debug_unavailable_count">Pending %1$d</string>
     <string name="host_debug_locked_count">Error %1$d</string>
     <string name="host_debug_status_normal">Normal</string>
-    <string name="host_debug_status_unavailable">Unavailable</string>
+    <string name="host_debug_status_unavailable">Pending</string>
     <string name="host_debug_status_locked">Error</string>
     <string name="host_debug_reason_record">%1$s: %2$s</string>
     <string name="host_debug_reason_safe_mode">Not loaded in safe mode</string>

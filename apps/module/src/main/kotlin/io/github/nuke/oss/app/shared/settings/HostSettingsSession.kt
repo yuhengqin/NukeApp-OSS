@@ -14,6 +14,8 @@ import io.github.nuke.oss.app.shared.init.SetupStore
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 
+internal class SettingsUpdate(val features: List<HostFeature>, val protection: SettingsProtection)
+
 // What a host adapter hands to the settings Activity that runs inside the same host process.
 internal class HostSettingsSession(
     val host: String,
@@ -54,9 +56,19 @@ internal class HostSettingsSession(
     val promptKeywords get() = controller.promptKeywords
     fun environment(version: ModuleVersion): EnvironmentInfo = readEnvironment(version)
     fun account(): HostAccount = readAccount()
-    fun entries(): List<HostFeature> = controller.entries()
-    fun set(featureId: String, enabled: Boolean): List<HostFeature> = controller.set(featureId, enabled)
-    fun setOption(featureId: String, key: String, value: Any): List<HostFeature> = controller.setOption(featureId, key, value)
+    fun entries(protection: SettingsProtection = SettingsProtection(diagnostics)) = controller.entries(protection)
+    fun set(featureId: String, enabled: Boolean) = update { controller.set(featureId, enabled, it) }
+    fun setOptions(featureId: String, values: Map<String, Any>) = update { controller.setOptions(featureId, values, it) }
+    fun importConfig(text: String) = config.import(text).also { controller.imported() }
+
+    // Failure recording may finish during an edit. Use the same holds for the rows and the debug report.
+    private inline fun update(write: (SettingsProtection) -> List<HostFeature>): SettingsUpdate {
+        val before = SettingsProtection(diagnostics)
+        val rows = write(before)
+        val after = SettingsProtection(diagnostics)
+        val changed = rows.any { before.hold(it.id) != after.hold(it.id) }
+        return SettingsUpdate(if (changed) entries(after) else rows, after)
+    }
 }
 
 // The session travels in the launch Intent as a Binder, which stays a plain object reference inside this process.

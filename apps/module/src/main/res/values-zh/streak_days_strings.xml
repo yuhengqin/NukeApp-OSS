@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="host_streak_days_hint">在会话右边的框里填要显示的火花天数，留空就显示真实天数。这些数字只有你自己看得到，不会发送给任何人，重启抖音后生效。</string>
+    <string name="host_streak_days_hint">在会话右边的框里填要显示的火花天数，留空就显示真实天数。这些数字只有你自己看得到，不会发送给任何人。</string>
     <string name="host_streak_days_all">所有会话</string>
     <string name="host_streak_days_all_hint">没有单独填写天数的会话都显示这个数字。</string>
     <string name="host_streak_days_placeholder">真实</string>

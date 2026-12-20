@@ -3,6 +3,8 @@ package io.github.nuke.oss.ui.hostsettings
 import io.github.nuke.oss.app.shared.diagnostics.FailurePhases
 import io.github.nuke.oss.app.shared.diagnostics.FailureRecord
 import io.github.nuke.oss.app.shared.settings.HostFeature
+import io.github.nuke.oss.app.shared.settings.OptionEntry
+import io.github.nuke.oss.app.shared.settings.ToggleOption
 import io.github.nuke.oss.core.FeatureState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,7 +27,18 @@ class ModuleDebugTest {
     @Test fun `running as switched is normal, on or off`() {
         assertEquals(DebugStatus.NORMAL, debugStatus(HostFeature("f", true, FeatureState.ACTIVE), null))
         assertEquals(DebugStatus.NORMAL, debugStatus(HostFeature("f", false, FeatureState.DISABLED), null))
-        assertEquals(DebugStatus.NORMAL, debugStatus(HostFeature("f", false, FeatureState.ACTIVE), null))
+        assertEquals(DebugStatus.UNAVAILABLE, debugStatus(HostFeature("f", false, FeatureState.ACTIVE), null))
+    }
+
+    @Test fun `an active hook with pending options is not reported as fully applied`() {
+        val feature = HostFeature("a", true, FeatureState.ACTIVE, options = listOf(
+            OptionEntry(ToggleOption("show"), true, false),
+        ))
+        val status = debugStatus(feature, null)
+        assertEquals(DebugStatus.UNAVAILABLE, status)
+        val text = DebugItem(feature, "Test", "Test", status, "Pending", null).detailText(false, "host")
+        assertTrue(text.contains("Runtime state: ACTIVE"))
+        assertTrue(text.contains("Pending options: show"))
     }
 
     @Test fun `search covers the name, ID, reason and the recorded error`() {

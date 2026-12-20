@@ -2,25 +2,49 @@ package io.github.nuke.oss.app.shared.settings
 
 import io.github.nuke.oss.core.FeatureState
 
-// One host feature as seen by the settings screen: the stored switch and the state in the running host process.
+// The switch and saved options describe intent. Only an active instance has running option values.
 data class HostFeature(
     val id: String,
     val configured: Boolean,
     val state: FeatureState?,
     val reason: String? = null,
     val options: List<OptionEntry> = emptyList(),
+    val group: String = id,
+    val timing: ActivationTiming = ActivationTiming.RESTART,
+    val hold: FeatureHold? = null,
+    val revision: Long = 0,
 )
 
-enum class FeatureDisplay { ACTIVE, OFF, ON_AFTER_RESTART, OFF_AFTER_RESTART, FAILED }
+enum class FeatureHold { LOCKED, MISSING_ADAPTATION, SAFE_MODE, APPLY_FAILED, SAVE_FAILED }
 
-// Switches are read once when the host starts, so a changed switch is pending until the host restarts.
+enum class FeatureDisplay {
+    ACTIVE, OFF, PRESET, APPLYING, NEXT_EVENT, REBIND,
+    ON_AFTER_RESTART, OFF_AFTER_RESTART, OPTIONS_AFTER_RESTART,
+    LOCKED, MISSING_ADAPTATION, SAFE_MODE, FAILED, UNAVAILABLE,
+}
+
+internal val HostFeature.editable: Boolean
+    get() = hold != FeatureHold.LOCKED && hold != FeatureHold.MISSING_ADAPTATION &&
+        (state == FeatureState.ACTIVE || state == FeatureState.DISABLED)
+
 fun HostFeature.display(): FeatureDisplay {
-    val running = state == FeatureState.ACTIVE
+    when (hold) {
+        FeatureHold.LOCKED -> return FeatureDisplay.LOCKED
+        FeatureHold.MISSING_ADAPTATION -> return FeatureDisplay.MISSING_ADAPTATION
+        FeatureHold.SAFE_MODE -> return FeatureDisplay.SAFE_MODE
+        FeatureHold.APPLY_FAILED, FeatureHold.SAVE_FAILED -> return FeatureDisplay.FAILED
+        null -> Unit
+    }
     return when {
-        configured && state == FeatureState.FAILED -> FeatureDisplay.FAILED
-        configured && running -> FeatureDisplay.ACTIVE
-        configured -> FeatureDisplay.ON_AFTER_RESTART
-        running -> FeatureDisplay.OFF_AFTER_RESTART
-        else -> FeatureDisplay.OFF
+        state == null || state == FeatureState.CLOSED -> FeatureDisplay.UNAVAILABLE
+        state == FeatureState.FAILED -> FeatureDisplay.FAILED
+        state == FeatureState.INSTALLING -> FeatureDisplay.APPLYING
+        configured && state != FeatureState.ACTIVE -> FeatureDisplay.ON_AFTER_RESTART
+        !configured && state == FeatureState.ACTIVE -> FeatureDisplay.OFF_AFTER_RESTART
+        !configured -> if (options.any { it.saved != it.option.defaultValue() }) FeatureDisplay.PRESET else FeatureDisplay.OFF
+        options.any { it.pending } -> FeatureDisplay.OPTIONS_AFTER_RESTART
+        timing == ActivationTiming.NEXT_EVENT -> FeatureDisplay.NEXT_EVENT
+        timing == ActivationTiming.REBIND -> FeatureDisplay.REBIND
+        else -> FeatureDisplay.ACTIVE
     }
 }

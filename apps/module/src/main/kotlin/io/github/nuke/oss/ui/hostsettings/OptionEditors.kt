@@ -26,6 +26,8 @@ import io.github.nuke.oss.R
 import io.github.nuke.oss.app.shared.settings.ChoiceOption
 import io.github.nuke.oss.app.shared.settings.ConversationsOption
 import io.github.nuke.oss.app.shared.settings.FriendsOption
+import io.github.nuke.oss.app.shared.settings.FeatureDisplay
+import io.github.nuke.oss.app.shared.settings.display
 import io.github.nuke.oss.app.shared.settings.HostContactList
 import io.github.nuke.oss.app.shared.settings.HostFeature
 import io.github.nuke.oss.app.shared.settings.LinesOption
@@ -47,15 +49,23 @@ import io.github.nuke.oss.designsystem.NukeSwitch
 import io.github.nuke.oss.designsystem.NukeTextField
 import io.github.nuke.oss.designsystem.NukeTheme
 
-// A feature's options in one dialog, laid out like NukeApp's configuration dialogs: switches and choices are edited
-// in place, while lists, numbers, text and chats open a second-level dialog that replaces this one until it closes.
-// Everything is edited on a draft and written together on Save; the running feature reads its options when the host
-// starts, which the body says.
+@Composable
+internal fun optionsHint(feature: HostFeature): String = when (feature.display()) {
+    FeatureDisplay.OFF, FeatureDisplay.PRESET -> stringResource(R.string.host_options_preset_hint)
+    FeatureDisplay.OPTIONS_AFTER_RESTART -> {
+        val names = feature.options.filter { it.pending }.map { optionTitle(feature.id, it.option) }
+        stringResource(R.string.host_options_pending_hint, names.joinToString(", "))
+    }
+    FeatureDisplay.ACTIVE -> stringResource(R.string.host_options_save_hint)
+    else -> activationText(feature)
+}
+
+// Keep the entire draft until the controller accepts it.
 @Composable
 internal fun FeatureOptionsDialog(
     feature: HostFeature,
     title: String,
-    onSave: (Map<String, Any>) -> Unit,
+    onSave: (Map<String, Any>) -> Boolean,
     onDismiss: () -> Unit,
     loadContacts: suspend () -> HostContactList,
 ) {
@@ -69,9 +79,8 @@ internal fun FeatureOptionsDialog(
     val single = options.singleOrNull() as? MultiOption
     val open = editing
     when {
-        single != null -> MultiEditor(feature.id, single, title, draft.getValue(single.key).asSet(), onDismiss, saves = true) {
-            onSave(mapOf(single.key to it))
-            onDismiss()
+        single != null -> MultiEditor(feature.id, single, title, draft.getValue(single.key).asSet(), onDismiss, hint = optionsHint(feature)) {
+            if (onSave(mapOf(single.key to it))) onDismiss()
         }
         open is MultiOption -> MultiEditor(feature.id, open, optionTitle(feature.id, open), draft.getValue(open.key).asSet(),
             { editing = null }) { set(open, it); editing = null }
@@ -101,9 +110,9 @@ internal fun FeatureOptionsDialog(
             title = title,
             onDismiss = onDismiss,
             saveEnabled = draft != initial,
+            hint = optionsHint(feature),
             onSave = {
-                onSave(draft.filter { (key, value) -> initial[key] != value })
-                onDismiss()
+                if (onSave(draft.filter { (key, value) -> initial[key] != value })) onDismiss()
             },
         ) {
             NukeSettingGroup {
@@ -158,7 +167,7 @@ internal fun OptionsDialog(
     onDismiss: () -> Unit,
     onSave: () -> Unit,
     saveEnabled: Boolean = true,
-    hint: String? = stringResource(R.string.host_options_save_hint),
+    hint: String? = null,
     content: @Composable () -> Unit,
 ) {
     NukeDialog(
@@ -189,12 +198,11 @@ private fun MultiEditor(
     title: String,
     initial: Set<String>,
     onDismiss: () -> Unit,
-    saves: Boolean = false,
+    hint: String? = null,
     onSave: (Set<String>) -> Unit,
 ) {
     val label = optionLabel(featureId, option.key)
     var picked by remember(option) { mutableStateOf(initial) }
-    val hint = if (saves) stringResource(R.string.host_options_save_hint) else null
     OptionsDialog(title, onDismiss, { onSave(picked) }, saveEnabled = picked != initial, hint = hint) {
         OptionsBodyText(stringResource(R.string.host_option_selected_count, picked.size))
         label?.description?.let { OptionsBodyText(stringResource(it)) }

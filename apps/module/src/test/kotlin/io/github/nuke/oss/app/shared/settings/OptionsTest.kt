@@ -80,11 +80,11 @@ class OptionsTest {
         assertThrows(IllegalArgumentException::class.java) { multi.normalize(listOf(1)) }
         assertThrows(IllegalArgumentException::class.java) { number.normalize("5") }
         assertThrows(IllegalArgumentException::class.java) { lines.normalize("a") }
-        assertEquals(1L, number.normalize(-5))
-        assertEquals(120L, number.normalize(500L))
+        assertThrows(IllegalArgumentException::class.java) { number.normalize(-5) }
+        assertThrows(IllegalArgumentException::class.java) { number.normalize(500L) }
         assertEquals(listOf("a", "b", "c"), lines.normalize(listOf(" a ", "", "b\nc")))
         assertEquals("a b", text.normalize(" a\nb "))
-        assertEquals("abcdef", text.normalize("abcdefgh"))
+        assertThrows(IllegalArgumentException::class.java) { text.normalize("abcdefgh") }
     }
 
     @Test fun `declarations that cannot be stored are rejected`() {
@@ -107,7 +107,7 @@ class OptionsTest {
         assertEquals(30L, running.number("minutes"))
         val feature = registry.features().single()
         assertEquals("f", feature.featureId)
-        assertEquals(running, feature.running)
+        assertEquals(running, feature.initial)
     }
 
     private val store = MemoryOptionStore()
@@ -118,12 +118,12 @@ class OptionsTest {
     private val controller = HostSettingsController(
         listOf(FeatureDefault("f", false), FeatureDefault("plain", false)), switches,
         listOf(FeatureOptions("f", listOf(number, multi), store.load("f", listOf(number, multi)))), store,
-    ) { listOf(FeatureStatus("f", FeatureState.ACTIVE)) }
+    ) { listOf(FeatureStatus("f", FeatureState.ACTIVE), FeatureStatus("plain", FeatureState.DISABLED)) }
 
     @Test fun `a saved option differs from the running one until the host restarts`() {
         val before = controller.entries().first { it.id == "f" }.options
         assertTrue(before.none { it.pending })
-        val after = controller.setOption("f", "minutes", 45L).first { it.id == "f" }.options
+        val after = controller.setOptions("f", mapOf("minutes" to 45L)).first { it.id == "f" }.options
         val minutes = after.first { it.option.key == "minutes" }
         assertEquals(45L, minutes.saved)
         assertEquals(10L, minutes.running)
@@ -132,16 +132,22 @@ class OptionsTest {
         assertEquals("45", store.stored["f/minutes"])
     }
 
+    @Test fun `equal normalized options do not create stored defaults`() {
+        controller.setOptions("f", mapOf("minutes" to 10))
+        controller.setOptions("f", mapOf("hidden" to listOf("mall", "mall")))
+        assertTrue(store.stored.isEmpty())
+    }
+
     @Test fun `saving the running value again is not pending`() {
-        controller.setOption("f", "minutes", 45L)
-        val back = controller.setOption("f", "minutes", 10L).first { it.id == "f" }.options.first { it.option.key == "minutes" }
+        controller.setOptions("f", mapOf("minutes" to 45L))
+        val back = controller.setOptions("f", mapOf("minutes" to 10L)).first { it.id == "f" }.options.first { it.option.key == "minutes" }
         assertFalse(back.pending)
     }
 
     @Test fun `an unknown feature or option is rejected without a write`() {
-        assertThrows(IllegalArgumentException::class.java) { controller.setOption("plain", "minutes", 1L) }
-        assertThrows(IllegalArgumentException::class.java) { controller.setOption("f", "missing", 1L) }
-        assertThrows(IllegalArgumentException::class.java) { controller.setOption("f", "minutes", "soon") }
+        assertThrows(IllegalArgumentException::class.java) { controller.setOptions("plain", mapOf("minutes" to 1L)) }
+        assertThrows(IllegalArgumentException::class.java) { controller.setOptions("f", mapOf("missing" to 1L)) }
+        assertThrows(IllegalArgumentException::class.java) { controller.setOptions("f", mapOf("minutes" to "soon")) }
         assertTrue(store.stored.isEmpty())
         assertTrue(controller.entries().first { it.id == "plain" }.options.isEmpty())
     }
@@ -159,5 +165,65 @@ class OptionsTest {
                 listOf(FeatureOptions("f", listOf(number), OptionValues.defaults(listOf(number)))), null,
             ) { emptyList() }
         }
+    }
+
+    @Test fun `a partial write restores raw values including missing and empty keys without publication`() {
+        for (throws in listOf(true, false)) {
+            val memory = MemoryOptionStore()
+            memory.write("f", multi.key, "")
+            memory.write("f", number.key, "005")
+            val broken = object : OptionStore by memory {
+                override fun write(featureId: String, key: String, value: String) {
+                    if (key == lines.key && !throws) return
+                    memory.write(featureId, key, value)
+                    if (key == lines.key) error("partial write")
+                }
+            }
+            val previous = memory.stored.toMap()
+            val controller = HostSettingsController(
+                listOf(FeatureDefault("f", true, ActivationPolicy(ActivationTiming.IMMEDIATE))), switches,
+                listOf(FeatureOptions("f", all, memory.load("f", all))), broken,
+                FeatureActivationCoordinator { fail("published a failed write"); ActivationResult.FAILED },
+            ) { listOf(FeatureStatus("f", FeatureState.ACTIVE)) }
+            val before = controller.entries()
+            val failure = assertThrows(SettingsWriteException::class.java) {
+                controller.setOptions("f", mapOf(toggle.key to false, multi.key to setOf("home"), number.key to 18, lines.key to listOf("x")))
+            }
+            assertTrue(failure.restored)
+            assertEquals(previous, memory.stored)
+            assertEquals(before, controller.entries())
+        }
+    }
+
+    @Test fun `an incomplete rollback is not reported as unchanged`() {
+        val memory = MemoryOptionStore()
+        val broken = object : OptionStore by memory {
+            override fun write(featureId: String, key: String, value: String) {
+                memory.write(featureId, key, value)
+                error("write")
+            }
+            override fun remove(featureId: String, key: String) = error("rollback")
+        }
+        val controller = HostSettingsController(
+            listOf(FeatureDefault("f", true)), switches,
+            listOf(FeatureOptions("f", all, memory.load("f", all))), broken,
+        ) { listOf(FeatureStatus("f", FeatureState.ACTIVE)) }
+        val failure = assertThrows(SettingsWriteException::class.java) { controller.setOptions("f", mapOf("minutes" to 30)) }
+        assertFalse(failure.restored)
+        assertEquals(1, failure.cause!!.suppressed.size)
+        val feature = controller.entries().single()
+        assertEquals(FeatureHold.SAVE_FAILED, feature.hold)
+        assertEquals(FeatureDisplay.FAILED, feature.display())
+        assertEquals(10L, feature.options.single { it.option == number }.running)
+    }
+
+    @Test fun `a new draft rejects invalid fields without changing legacy decoding`() {
+        for (value in listOf(0, 121L, "30")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                controller.setOptions("f", mapOf("hidden" to emptySet<String>(), "minutes" to value))
+            }
+        }
+        assertTrue(store.stored.isEmpty())
+        assertEquals(120L, number.decode("121"))
     }
 }

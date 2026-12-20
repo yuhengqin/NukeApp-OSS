@@ -7,6 +7,9 @@ import android.content.Context
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -51,6 +54,10 @@ import io.github.nuke.oss.R
 import io.github.nuke.oss.BuildConfig
 import io.github.nuke.oss.app.shared.init.ManualRescan
 import io.github.nuke.oss.app.shared.settings.ActivityRecord
+import io.github.nuke.oss.app.shared.settings.ActivationTiming
+import io.github.nuke.oss.app.shared.settings.FeatureDisplay
+import io.github.nuke.oss.app.shared.settings.editable
+import io.github.nuke.oss.app.shared.settings.display
 import io.github.nuke.oss.app.shared.integrity.DeviceTrust
 import io.github.nuke.oss.app.shared.settings.HostAccount
 import io.github.nuke.oss.app.shared.settings.PetConsole
@@ -110,7 +117,7 @@ internal fun HostSettingsScreen(
     query: String,
     onQueryChange: (String) -> Unit,
     onToggle: (String, Boolean) -> Unit,
-    onOptions: (String, Map<String, Any>) -> Unit,
+    onOptions: (String, Map<String, Any>) -> Boolean,
     onKeywords: (List<String>) -> Unit,
     loadContacts: suspend () -> HostContactList,
     loadActivity: suspend (String) -> List<ActivityRecord>,
@@ -142,7 +149,8 @@ internal fun HostSettingsScreen(
         // Leaving with changes that only a restart applies asks first, as the old module's home screen did. A page that is
         // open takes the back gesture before this does.
         var confirmRestart by rememberSaveable { mutableStateOf(false) }
-        val restartNeeded = live && state.restartNeeded
+        val changes = state.restartChanges
+        val restartNeeded = live && changes.isNotEmpty()
         val close: () -> Unit = { if (restartNeeded) confirmRestart = true else onClose() }
         BackHandler(enabled = restartNeeded) { confirmRestart = true }
         var optionsFor by rememberSaveable { mutableStateOf<String?>(null) }
@@ -194,24 +202,30 @@ internal fun HostSettingsScreen(
                 }
             },
         )
-        if (confirmRestart) {
+        if (confirmRestart && restartNeeded) {
+            val leave = { confirmRestart = false; onClose() }
             NukeDialog(
-                onDismissRequest = {
-                    confirmRestart = false
-                    onClose()
-                },
+                visible = true,
+                onDismissRequest = leave,
                 title = stringResource(R.string.host_restart_prompt_title),
-                contentText = stringResource(R.string.host_restart_prompt_message),
-                confirmButtonText = stringResource(R.string.host_restart_prompt_confirm),
-                dismissButtonText = stringResource(R.string.host_restart_prompt_leave),
-                onConfirm = {
-                    confirmRestart = false
-                    onRestartHost()
+                actions = {
+                    NukeDialogTextButton(stringResource(R.string.host_restart_prompt_leave), leave, Modifier.weight(1f))
+                    NukeDialogAccentButton(stringResource(R.string.host_restart_prompt_confirm), {
+                        confirmRestart = false
+                        onRestartHost()
+                    }, Modifier.weight(1f))
                 },
-            )
+            ) {
+                val names = changes.map { feature -> featureLabels[feature.id]?.let { stringResource(it.title) } ?: feature.id }
+                val message = stringResource(R.string.host_restart_prompt_message) + "\n" + names.joinToString("\n")
+                val forceStop = if (changes.any { it.timing == ActivationTiming.FORCE_STOP }) stringResource(R.string.host_feature_force_stop) else null
+                val miniApp = if (changes.any { it.timing == ActivationTiming.NEW_PROCESS }) stringResource(R.string.host_feature_new_process) else null
+                OptionsBodyText(
+                    listOfNotNull(message, forceStop, miniApp).joinToString("\n\n"),
+                    Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                )
+            }
         }
-        // Both exports and the import answer here, whichever page asked, so the notice cannot be lost behind a page change.
-        state.configNotice?.let { notice -> ConfigNoticeDialog(notice, onDismissConfigNotice, onRestartHost) }
         val editing = optionsFor?.let { id -> state.features.firstOrNull { it.id == id } }
         if (editing != null && live) {
             val title = featureLabels[editing.id]?.let { stringResource(it.title) } ?: editing.id
@@ -267,6 +281,8 @@ internal fun HostSettingsScreen(
                 )
             }
         }
+        // A failed save must leave the draft open underneath this notice.
+        state.configNotice?.let { notice -> ConfigNoticeDialog(notice, onDismissConfigNotice, onRestartHost) }
     }
 }
 
@@ -422,7 +438,7 @@ private fun Home(
 }
 
 private fun HostSettingsUiState.isLocked(feature: HostFeature): Boolean =
-    debugStatus(feature, failures[feature.id]) == DebugStatus.LOCKED
+    feature.id in failures || !feature.editable
 
 // The host account, as the host's own account service reports it. Without a session, or before the host answers,
 // the card names the module or the host instead of guessing an account. The avatar opens the device trust checks.
@@ -515,29 +531,36 @@ private fun ShortcutGroup(state: HostSettingsUiState, onToggle: (String, Boolean
             if (index > 0) NukeDivider()
             val label = featureLabels.getValue(feature.id)
             val locked = state.isLocked(feature)
+            val status = debugStatus(feature, state.failures[feature.id])
             NukeRadioRow(
                 title = stringResource(label.title),
                 subtitle = stringResource(label.description),
                 selected = feature.configured,
                 onSelect = { onToggle(feature.id, true) },
                 enabled = state.session == HostSession.LIVE && !locked,
-                leadingIcon = if (locked) ({ DebugStatusMark(DebugStatus.LOCKED) }) else null,
-                supportingContent = if (locked) ({ DebugStatusPill(DebugStatus.LOCKED) }) else null,
+                leadingIcon = if (locked) ({ DebugStatusMark(status) }) else null,
+                supportingContent = { FeatureStatusText(feature) },
             )
         }
     }
 }
 
-// A feature row as NukeApp draws it: the switch alone, or for a feature with options the row opens its options
-// dialog and the switch sits apart behind a divider. Whether a change is running yet is on the debug page; only a
-// locked feature is marked here, and its row stays disabled until it is unlocked there.
+@Composable
+private fun FeatureStatusText(feature: HostFeature) {
+    if (feature.display() != FeatureDisplay.OFF) {
+        val warning = debugStatus(feature, null) == DebugStatus.LOCKED
+        OptionsBodyText(activationText(feature), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, warning = warning)
+    }
+}
+
+// The switch shows intent. A separate status also covers changes to an already active feature.
 @Composable
 private fun FeatureRow(feature: HostFeature, enabled: Boolean, locked: Boolean, onToggle: (Boolean) -> Unit, onOpenOptions: () -> Unit) {
     val label = featureLabels[feature.id]
     val title = label?.let { stringResource(it.title) } ?: feature.id
     val subtitle = label?.let { stringResource(it.description) }
-    val leading: (@Composable () -> Unit)? = if (locked) ({ DebugStatusMark(DebugStatus.LOCKED) }) else null
-    val supporting: (@Composable () -> Unit)? = if (locked) ({ DebugStatusPill(DebugStatus.LOCKED) }) else null
+    val leading: (@Composable () -> Unit)? = if (locked) ({ DebugStatusMark(debugStatus(feature, null)) }) else null
+    val supporting: @Composable () -> Unit = { FeatureStatusText(feature) }
     @Suppress("NAME_SHADOWING") val enabled = enabled && !locked
     if (feature.options.isEmpty() && feature.id !in DIALOG_FEATURES) {
         NukeSettingRow(

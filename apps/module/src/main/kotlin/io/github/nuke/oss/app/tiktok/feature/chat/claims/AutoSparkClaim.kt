@@ -50,11 +50,7 @@ internal class AutoSparkClaim(
     private var retryAt = 0L
 
     override fun install(scope: FeatureScope) {
-        val picked = options.friends(FRIENDS).distinct()
-        val friends = picked.mapNotNull { uid -> uid.toLongOrNull()?.takeIf { it > 0 } }.toSet()
-        // An ID that does not read must not turn a narrowed choice into every friend.
-        require(friends.size == picked.size) { "A chosen friend has no valid user ID" }
-        require(friends.size <= MAX_FRIENDS) { "Pick at most $MAX_FRIENDS friends" }
+        val friends = validatedFriends(options)
         hour = options.number(HOUR).toInt()
         minute = options.number(MINUTE).toInt()
         active = true
@@ -139,6 +135,15 @@ internal class AutoSparkClaim(
         private const val ACCOUNT_RETRY_MILLIS = 15_000L
         private const val MIN_SLEEP_MILLIS = 1_000L
         private const val MAX_SLEEP_MILLIS = 60_000L
+
+        fun validatedFriends(options: OptionValues): Set<Long> {
+            val picked = options.friends(FRIENDS).distinct()
+            val friends = picked.mapNotNull { uid -> uid.toLongOrNull()?.takeIf { it > 0 } }.toSet()
+            // An ID that does not read must not turn a narrowed choice into every friend.
+            require(friends.size == picked.size) { "A chosen friend has no valid user ID" }
+            require(friends.size <= MAX_FRIENDS) { "Pick at most $MAX_FRIENDS friends" }
+            return friends
+        }
 
         // The claim's host access is built at install: the features are created before the Dex queries are located.
         override fun create(services: TikTokFeatureServices) = with(services) {

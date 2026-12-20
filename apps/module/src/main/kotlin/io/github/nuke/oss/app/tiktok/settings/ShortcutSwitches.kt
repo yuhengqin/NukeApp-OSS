@@ -2,6 +2,7 @@ package io.github.nuke.oss.app.tiktok.settings
 
 import io.github.nuke.oss.app.shared.settings.FeatureSwitches
 import io.github.nuke.oss.app.shared.settings.OptionStore
+import io.github.nuke.oss.app.shared.settings.save
 
 // The three hooks keep their own failure records and runtime states. Their configured state
 // comes from a single preference so a change cannot leave two hooks enabled across a restart.
@@ -9,6 +10,8 @@ internal class ShortcutSwitches(
     private val switches: FeatureSwitches,
     private val options: OptionStore,
 ) : FeatureSwitches {
+    override fun group(featureId: String) = if (featureId in ids) SettingsEntry.ID else switches.group(featureId)
+
     override fun read(featureId: String, default: Boolean): Boolean {
         if (featureId !in ids) return switches.read(featureId, default)
         val selected = resolve(options.read(SettingsEntry.ID, OPTION), switches::read)
@@ -18,7 +21,7 @@ internal class ShortcutSwitches(
     override fun write(featureId: String, enabled: Boolean) {
         if (featureId !in ids) return switches.write(featureId, enabled)
         require(enabled) { "Choose a shortcut instead of disabling it" }
-        options.write(SettingsEntry.ID, OPTION, featureId)
+        options.save(SettingsEntry.ID, mapOf(OPTION to featureId))
     }
 
     companion object {

@@ -17,6 +17,10 @@ import io.github.nuke.oss.app.shared.settings.HostAccount
 import io.github.nuke.oss.app.shared.settings.HostContactList
 import io.github.nuke.oss.app.shared.settings.HostContactsUnavailable
 import io.github.nuke.oss.app.shared.settings.FeatureDisplay
+import io.github.nuke.oss.app.shared.settings.SettingsBlocked
+import io.github.nuke.oss.app.shared.settings.SettingsProtection
+import io.github.nuke.oss.app.shared.settings.SettingsUpdate
+import io.github.nuke.oss.app.shared.settings.SettingsWriteException
 import io.github.nuke.oss.app.shared.settings.HostFeature
 import io.github.nuke.oss.app.shared.settings.HostSettingsSession
 import io.github.nuke.oss.app.shared.settings.PetConsole
@@ -51,22 +55,47 @@ internal data class HostSettingsUiState(
     // The outcome of the last configuration or failure export, or configuration import, until the dialog that shows it is
     // dismissed.
     val configNotice: ConfigNotice? = null,
-    // The features waiting for a restart when the screen opened. Leaving asks for a restart only when something is waiting
-    // that was not already, so a change from an earlier visit is not asked about again, and switching a change back
-    // leaves nothing to ask about.
-    val restartBaseline: Set<String> = emptySet(),
+    val restartBaseline: Map<String, PendingRestart> = emptyMap(),
 ) {
-    val restartNeeded: Boolean get() = restartPending(features).let { it.isNotEmpty() && it != restartBaseline }
+    // Removing a pending key is not a new change, even if other keys still need a restart.
+    val restartChanges: List<HostFeature> get() {
+        val pending = restartPending(features)
+        return features.filter { feature ->
+            val current = pending[feature.group] ?: return@filter false
+            current.id == feature.id && current.changedSince(restartBaseline[feature.group])
+        }
+    }
+    val restartNeeded: Boolean get() = restartChanges.isNotEmpty()
 }
 
-// The features whose stored choice is not what the running host does: a switch that differs from the running state, or
-// an option saved with a value other than the one the feature was built with.
-internal fun restartPending(features: List<HostFeature>): Set<String> = features.filter { feature ->
-    feature.display().let { it == FeatureDisplay.ON_AFTER_RESTART || it == FeatureDisplay.OFF_AFTER_RESTART } ||
-        feature.options.any { it.pending }
-}.map { it.id }.toSet()
+internal class PendingRestart(val id: String, val switch: Boolean?, val options: Map<String, Any>) {
+    fun changedSince(old: PendingRestart?): Boolean =
+        old == null || old.id != id || (switch != null && switch != old.switch) ||
+            options.any { (key, value) -> value != old.options[key] }
+}
+
+internal fun restartPending(features: List<HostFeature>): Map<String, PendingRestart> = buildMap {
+    for (feature in features) {
+        val pending = when (feature.display()) {
+            FeatureDisplay.ON_AFTER_RESTART -> PendingRestart(feature.id, true, feature.options.associate { it.option.key to it.saved })
+            FeatureDisplay.OFF_AFTER_RESTART -> {
+                // For a single-choice group the selected row represents both sides of the switch.
+                if (feature.group != feature.id) continue
+                PendingRestart(feature.id, false, emptyMap())
+            }
+            FeatureDisplay.OPTIONS_AFTER_RESTART -> PendingRestart(
+                feature.id, null, feature.options.filter { it.pending }.associate { it.option.key to it.saved },
+            )
+            else -> continue
+        }
+        put(feature.group, pending)
+    }
+}
 
 internal sealed interface ConfigNotice {
+    data object InvalidOptions : ConfigNotice
+    data object Blocked : ConfigNotice
+    data class WriteFailed(val restored: Boolean) : ConfigNotice
     data object Exported : ConfigNotice
     data object ExportFailed : ConfigNotice
     data class Imported(val count: Int) : ConfigNotice
@@ -77,17 +106,17 @@ internal sealed interface ConfigNotice {
     data object FailuresExportFailed : ConfigNotice
 }
 
-// Runs on the host main thread, in the same process as the features. Switches are written straight to the host's
-// private storage; the running features keep their state until the host restarts.
+// Publish one complete settings state per intent on the host main thread.
 internal class HostSettingsViewModel(private val session: HostSettingsSession?) : ViewModel() {
     private val appearance = session?.let { UiAppearance(it.ui, it.worker) }
     private val mutableState = MutableStateFlow(
         if (session == null) HostSettingsUiState(null, emptyList(), HostSession.UNAVAILABLE)
-        else session.entries().let { entries ->
+        else SettingsProtection(session.diagnostics).let { protection ->
+            val entries = session.entries(protection)
             HostSettingsUiState(
                 session.host, entries, HostSession.LIVE, UiAppearance(session.ui, session.worker).read(), session.ui.backgroundFile,
                 session.setup.bugReports(), session.account(),
-                session.diagnostics.failures(), session.diagnostics.safeMode(),
+                protection.failures, protection.safeMode,
                 keywords = session.promptKeywords?.read().orEmpty(),
                 history = session.diagnostics.history(), restartBaseline = restartPending(entries),
             )
@@ -100,10 +129,11 @@ internal class HostSettingsViewModel(private val session: HostSettingsSession?) 
     fun refresh() {
         val target = session ?: return
         val next = target.account()
+        val protection = SettingsProtection(target.diagnostics)
         mutableState.update {
             it.copy(
-                account = it.account.refreshedBy(next), features = target.entries(),
-                failures = target.diagnostics.failures(), history = target.diagnostics.history(),
+                account = it.account.refreshedBy(next), features = target.entries(protection),
+                failures = protection.failures, safeMode = protection.safeMode, history = target.diagnostics.history(),
                 keywords = target.promptKeywords?.read().orEmpty(),
             )
         }
@@ -113,7 +143,7 @@ internal class HostSettingsViewModel(private val session: HostSettingsSession?) 
     fun unlock(featureId: String) {
         val target = session ?: return
         target.diagnostics.clear(featureId)
-        mutableState.update { it.copy(failures = target.diagnostics.failures()) }
+        refresh()
     }
 
     // Resets every preference and record of the module in this host; the caller restarts the host, since running
@@ -180,7 +210,7 @@ internal class HostSettingsViewModel(private val session: HostSettingsSession?) 
         val text = withContext(target.worker) { readConfig(resolver, uri) }
             ?: return mutableState.update { it.copy(configNotice = ConfigNotice.ReadFailed) }
         val notice = try {
-            ConfigNotice.Imported(target.config.import(text))
+            ConfigNotice.Imported(target.importConfig(text))
         } catch (rejected: ConfigImportRejected) {
             ConfigNotice.Rejected(rejected.reason, rejected.detail)
         }
@@ -198,7 +228,7 @@ internal class HostSettingsViewModel(private val session: HostSettingsSession?) 
     fun setSafeMode(enabled: Boolean) {
         val target = session ?: return
         target.diagnostics.setSafeMode(enabled)
-        mutableState.update { it.copy(safeMode = enabled) }
+        refresh()
     }
 
     fun setKeywords(lines: List<String>) {
@@ -208,37 +238,32 @@ internal class HostSettingsViewModel(private val session: HostSettingsSession?) 
     }
 
     fun setEnabled(featureId: String, enabled: Boolean) {
-        val target = session ?: return
-        val features = try {
-            target.set(featureId, enabled)
-        } catch (_: IllegalArgumentException) {
-            target.entries()
-        }
-        mutableState.update { it.copy(features = features) }
+        save { it.set(featureId, enabled) }
     }
 
-    fun setOption(featureId: String, key: String, value: Any) {
-        val target = session ?: return
-        val features = try {
-            target.setOption(featureId, key, value)
-        } catch (_: IllegalArgumentException) {
-            target.entries()
-        }
-        mutableState.update { it.copy(features = features) }
-    }
+    fun setOptions(featureId: String, values: Map<String, Any>): Boolean =
+        save { it.setOptions(featureId, values) }
 
-    // What an options dialog saves: every changed option of one feature, written together.
-    fun setOptions(featureId: String, values: Map<String, Any>) {
-        val target = session ?: return
-        var features = state.value.features
-        for ((key, value) in values) {
-            features = try {
-                target.setOption(featureId, key, value)
-            } catch (_: IllegalArgumentException) {
-                target.entries()
+    private inline fun save(write: (HostSettingsSession) -> SettingsUpdate): Boolean {
+        val target = session ?: return false
+        val notice = try {
+            val saved = write(target)
+            mutableState.update {
+                it.copy(features = saved.features, failures = saved.protection.failures, safeMode = saved.protection.safeMode, configNotice = null)
             }
+            return true
+        } catch (_: SettingsBlocked) {
+            ConfigNotice.Blocked
+        } catch (_: IllegalArgumentException) {
+            ConfigNotice.InvalidOptions
+        } catch (failure: SettingsWriteException) {
+            ConfigNotice.WriteFailed(failure.restored)
         }
-        mutableState.update { it.copy(features = features) }
+        val protection = SettingsProtection(target.diagnostics)
+        mutableState.update {
+            it.copy(features = target.entries(protection), failures = protection.failures, safeMode = protection.safeMode, configNotice = notice)
+        }
+        return false
     }
 
     // The host's friends and groups for a chat picker, read off the main thread. Throws HostContactsUnavailable

@@ -56,7 +56,7 @@ internal fun AutoStreakDialog(
     feature: HostFeature,
     title: String,
     account: HostAccount,
-    onSave: (Map<String, Any>) -> Unit,
+    onSave: (Map<String, Any>) -> Boolean,
     onDismiss: () -> Unit,
     loadContacts: suspend () -> HostContactList,
     loadHistory: suspend () -> List<ActivityRecord>,
@@ -116,8 +116,7 @@ internal fun AutoStreakDialog(
                 actions = {
                     NukeDialogTextButton(stringResource(R.string.host_streak_close), onDismiss, Modifier.weight(1f))
                     NukeDialogAccentButton(stringResource(R.string.home_save), {
-                        onSave(draft.filter { (key, value) -> initial[key] != value })
-                        onDismiss()
+                        if (onSave(draft.filter { (key, value) -> initial[key] != value })) onDismiss()
                     }, Modifier.weight(1f), enabled = draft != initial && problem == null)
                 },
             ) {
@@ -194,7 +193,7 @@ internal fun AutoStreakDialog(
                         NukeNavRow(title = stringResource(R.string.host_streak_history), onClick = { page = StreakPage.HISTORY })
                     }
                     problem?.let { OptionsBodyText(stringResource(it), warning = true) }
-                    OptionsBodyText(stringResource(R.string.host_options_save_hint))
+                    OptionsBodyText(optionsHint(feature))
                 }
             }
         }

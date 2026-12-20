@@ -1,55 +1,122 @@
 package io.github.nuke.oss.app.shared.settings
 
+import io.github.nuke.oss.app.shared.diagnostics.DiagnosticsStore
+import io.github.nuke.oss.app.shared.diagnostics.FailurePhases
+import io.github.nuke.oss.app.shared.diagnostics.FailureRecord
 import io.github.nuke.oss.core.FeatureStatus
 
 interface FeatureSwitches {
     fun read(featureId: String, default: Boolean): Boolean
     fun write(featureId: String, enabled: Boolean)
+    fun group(featureId: String): String = featureId
 }
 
-internal class FeatureDefault(val id: String, val default: Boolean)
+internal class FeatureDefault(
+    val id: String,
+    val default: Boolean,
+    val policy: ActivationPolicy = ActivationPolicy(ActivationTiming.RESTART),
+)
 
-// Joins stored switches and options with the running feature states. Writes only change storage; the runtime reads
-// switches and options once at startup, so a write never installs or removes a Hook in the current process.
+internal class SettingsProtection(
+    val failures: Map<String, FailureRecord> = emptyMap(),
+    val safeMode: Boolean = false,
+) {
+    constructor(store: DiagnosticsStore) : this(store.read().associateBy { it.featureId }, store.safeMode())
+
+    fun hold(id: String): FeatureHold? = when {
+        failures[id]?.phase == FailurePhases.DEX_FIND -> FeatureHold.MISSING_ADAPTATION
+        id in failures -> FeatureHold.LOCKED
+        safeMode -> FeatureHold.SAFE_MODE
+        else -> null
+    }
+}
+
+internal class SettingsBlocked : IllegalStateException("Feature is unavailable")
+
 internal class HostSettingsController(
-    private val features: List<FeatureDefault>,
+    features: List<FeatureDefault>,
     private val switches: FeatureSwitches,
-    private val configurable: List<FeatureOptions> = emptyList(),
+    configurable: List<FeatureOptions> = emptyList(),
     private val optionStore: OptionStore? = null,
+    private val coordinator: FeatureActivationCoordinator = FeatureActivationCoordinator(),
+    private val validate: (String, OptionValues) -> Unit = { _, _ -> },
     private val snapshot: () -> List<FeatureStatus>,
 ) {
+    private val defaults = features.associateBy { it.id }
+    private val declarations = configurable.associateBy { it.featureId }
+    private val groups = features.map { switches.group(it.id) }.distinct().associateWith { Any() }
+
     init {
         require(configurable.isEmpty() || optionStore != null) { "Features with options need an option store" }
-        for (feature in configurable) require(features.any { it.id == feature.featureId }) { "Options for unknown feature ${feature.featureId}" }
+        require(defaults.size == features.size && declarations.size == configurable.size) { "Duplicate feature" }
+        for (id in declarations.keys) require(id in defaults) { "Options for unknown feature $id" }
     }
 
     val promptKeywords = optionStore?.let(::PromptKeywords)
 
-    fun entries(): List<HostFeature> {
+    fun entries(protection: SettingsProtection = SettingsProtection()): List<HostFeature> {
         val states = snapshot().associateBy { it.id }
-        return features.map { feature ->
-            val status = states[feature.id]
-            HostFeature(feature.id, switches.read(feature.id, feature.default), status?.state, status?.reason, optionEntries(feature.id))
+        return defaults.values.map { feature -> entry(feature, states[feature.id], protection) }
+    }
+
+    private fun entry(feature: FeatureDefault, status: FeatureStatus?, protection: SettingsProtection): HostFeature {
+        val options = declarations[feature.id]
+        return coordinator.describe(
+            feature, switches.group(feature.id), switches.read(feature.id, feature.default), options,
+            options?.let { checkNotNull(optionStore).load(feature.id, it.options) }, status, protection.hold(feature.id),
+        )
+    }
+
+    fun set(featureId: String, enabled: Boolean, protection: SettingsProtection = SettingsProtection()): List<HostFeature> =
+        edit(featureId, protection) { feature, before ->
+            if (before.configured == enabled) return@edit
+            val values = before.options.takeIf { it.isNotEmpty() }?.let { entries ->
+                OptionValues(entries.associate { it.option.key to it.saved })
+            }
+            if (enabled && values != null) validate(featureId, values)
+            try {
+                switches.write(featureId, enabled)
+                check(switches.read(featureId, feature.default) == enabled) { "Switch was not retained" }
+            } catch (failure: SettingsWriteException) {
+                throw failure
+            } catch (invalid: IllegalArgumentException) {
+                throw invalid
+            } catch (failure: Exception) {
+                throw SettingsWriteException(failure, restored = switches.read(featureId, feature.default) == before.configured)
+            }
+            coordinator.saved(feature, before, enabled, values)
         }
+
+    fun setOptions(
+        featureId: String, edits: Map<String, Any>, protection: SettingsProtection = SettingsProtection(),
+    ): List<HostFeature> = edit(featureId, protection) { feature, before ->
+        val declaration = requireNotNull(declarations[featureId]) { "Unknown feature with options: $featureId" }
+        val previous = OptionValues(before.options.associate { it.option.key to it.saved })
+        val next = declaration.edited(previous, edits)
+        if (next == previous) return@edit
+        validate(featureId, next)
+        val changed = declaration.options.filter { next[it] != previous[it] }.associate { it.key to it.encode(next[it]) }
+        require(changed.values.none { '\u0000' in it }) { "Embedded NUL in option" }
+        checkNotNull(optionStore).save(featureId, changed)
+        coordinator.saved(feature, before, before.configured, next)
     }
 
-    fun set(featureId: String, enabled: Boolean): List<HostFeature> {
-        require(features.any { it.id == featureId }) { "Unknown host feature: $featureId" }
-        switches.write(featureId, enabled)
-        return entries()
+    private inline fun edit(
+        id: String, protection: SettingsProtection, save: (FeatureDefault, HostFeature) -> Unit,
+    ): List<HostFeature> {
+        val feature = requireNotNull(defaults[id]) { "Unknown host feature: $id" }
+        synchronized(groups.getValue(switches.group(id))) {
+            val before = entry(feature, snapshot().firstOrNull { it.id == id }, protection)
+            if (!before.editable) throw SettingsBlocked()
+            try {
+                save(feature, before)
+            } catch (failure: SettingsWriteException) {
+                if (!failure.restored) coordinator.rollbackFailed(before.group)
+                throw failure
+            }
+        }
+        return entries(protection)
     }
 
-    // The value must already be of the option's type; the stored form is the normalized one.
-    fun setOption(featureId: String, key: String, value: Any): List<HostFeature> {
-        val feature = configurable.firstOrNull { it.featureId == featureId } ?: throw IllegalArgumentException("Unknown feature with options: $featureId")
-        val option = feature.options.firstOrNull { it.key == key } ?: throw IllegalArgumentException("Unknown option $key of $featureId")
-        checkNotNull(optionStore).write(featureId, key, option.encode(option.normalize(value)))
-        return entries()
-    }
-
-    private fun optionEntries(featureId: String): List<OptionEntry> {
-        val feature = configurable.firstOrNull { it.featureId == featureId } ?: return emptyList()
-        val saved = checkNotNull(optionStore).load(featureId, feature.options)
-        return feature.options.map { OptionEntry(it, saved[it], feature.running[it]) }
-    }
+    fun imported() = coordinator.invalidate()
 }

@@ -84,7 +84,7 @@ internal fun streakFriends(friends: List<HostFriend>, draft: StreakDaysDraft, qu
 internal fun StreakDaysDialog(
     feature: HostFeature,
     title: String,
-    onSave: (Map<String, Any>) -> Unit,
+    onSave: (Map<String, Any>) -> Boolean,
     onDismiss: () -> Unit,
     loadContacts: suspend () -> HostContactList,
 ) {
@@ -123,7 +123,7 @@ internal fun StreakDaysDialog(
         actions = {
             NukeDialogTextButton(stringResource(R.string.home_cancel), onDismiss, Modifier.weight(1f))
             NukeDialogAccentButton(
-                stringResource(R.string.home_save), { onSave(mapOf(DAYS to lines)) }, Modifier.weight(1f),
+                stringResource(R.string.home_save), { if (onSave(mapOf(DAYS to lines))) onDismiss() }, Modifier.weight(1f),
                 enabled = lines != stored,
             )
         },
@@ -132,6 +132,7 @@ internal fun StreakDaysDialog(
         // the buttons out of the window.
         Column(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OptionsBodyText(stringResource(R.string.host_streak_days_hint))
+            OptionsBodyText(optionsHint(feature))
             NukeSettingGroup {
                 NukeSettingRow(
                     title = stringResource(R.string.host_streak_days_all),

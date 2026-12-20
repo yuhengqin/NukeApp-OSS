@@ -109,8 +109,9 @@ internal fun testServices(
     loader: ClassLoader,
     prompts: HostPrompts = RecordingPrompts(),
     scheduler: TaskScheduler = ManualScheduler(),
+    registry: OptionRegistry = OptionRegistry(MemoryOptionStore()),
 ) = TikTokFeatureServices(
-    resolver, loader, OptionRegistry(MemoryOptionStore())::values, Logger {},
+    resolver, loader, registry::values, Logger {},
     prompts = { prompts }, systemBars = ::RecordingBars, foreground = ::FakeForeground, exit = RecordingExit(), scheduler = scheduler, memory = MemoryFeatureMemory(),
     covers = { RecordingCovers() },
     cleanScreen = { RecordingCleanScreen() },

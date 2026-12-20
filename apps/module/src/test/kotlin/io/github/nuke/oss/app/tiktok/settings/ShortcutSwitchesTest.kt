@@ -43,7 +43,7 @@ class ShortcutSwitchesTest {
     @Test fun choicesReplaceEachOtherWithoutChangingTheRunningHook() {
         legacy.putAll(ids.associateWith { true })
         val controller = HostSettingsController(ids.map { FeatureDefault(it, it == video) }, choices) {
-            listOf(FeatureStatus(video, FeatureState.ACTIVE))
+            ids.map { FeatureStatus(it, if (it == video) FeatureState.ACTIVE else FeatureState.DISABLED) }
         }
         for (id in listOf(sidebar, sidebar, profile, video)) {
             val rows = controller.set(id, true)

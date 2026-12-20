@@ -101,7 +101,7 @@ internal fun ShareGroupsDialog(
     feature: HostFeature,
     title: String,
     directory: File?,
-    onSave: (Map<String, Any>) -> Unit,
+    onSave: (Map<String, Any>) -> Boolean,
     onDismiss: () -> Unit,
     loadContacts: suspend () -> HostContactList,
 ) {
@@ -231,9 +231,11 @@ internal fun ShareGroupsDialog(
             title = title,
             onDismiss = onDismiss,
             saveEnabled = groups != initial,
+            hint = optionsHint(feature),
             onSave = {
                 val (groupLines, avatarLines) = shareGroupLines(groups)
-                onSave(mapOf(GROUPS to groupLines, AVATARS to avatarLines).filter { (key, value) -> lines(saved[key]) != value })
+                val changes = mapOf(GROUPS to groupLines, AVATARS to avatarLines).filter { (key, value) -> lines(saved[key]) != value }
+                if (!onSave(changes)) return@OptionsDialog
                 directory?.let { dir -> scope.launch(worker) { deleteUnused(dir, groups.mapNotNull { it.picture }.toSet()) } }
                 onDismiss()
             },

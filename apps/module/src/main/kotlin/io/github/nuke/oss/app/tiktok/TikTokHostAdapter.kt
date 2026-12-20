@@ -60,6 +60,7 @@ import io.github.nuke.oss.app.shared.settings.Option
 import io.github.nuke.oss.app.shared.settings.OptionRegistry
 import io.github.nuke.oss.app.shared.settings.OptionValues
 import io.github.nuke.oss.app.shared.settings.OptionStore
+import io.github.nuke.oss.app.shared.settings.SettingsWriteException
 import io.github.nuke.oss.app.shared.settings.PetConsole
 import io.github.nuke.oss.app.shared.settings.ProtocolConsole
 import io.github.nuke.oss.app.shared.settings.UiAppearance
@@ -240,8 +241,8 @@ class TikTokHostAdapter internal constructor(
         ) { host.resolver.status() }
         // The entry is how switches get changed, so it is always on and not itself switchable.
         val controller = HostSettingsController(
-            features.map { (feature, default) -> FeatureDefault(feature.id, default) }, switches,
-            optionRegistry.features(), host.options, manager::snapshot,
+            features.map { (feature, default, entry) -> FeatureDefault(feature.id, default, activationPolicy(feature.id, entry.processes)) },
+            switches, optionRegistry.features(), host.options, validate = ::validateSettings, snapshot = manager::snapshot,
         )
         // The streak journal is the only activity record a feature keeps so far.
         val streakAccount = CustomCommentStyle.accountUserId(loader)
@@ -386,7 +387,8 @@ class TikTokHostAdapter internal constructor(
         )
         val readOnlyOptions = OptionRegistry(object : OptionStore {
             override fun read(featureId: String, key: String): String? = null
-            override fun write(featureId: String, key: String, value: String) = Unit
+            override fun write(featureId: String, key: String, value: String) = error("Child options are read-only")
+            override fun remove(featureId: String, key: String) = error("Child options are read-only")
         })
         val services = featureServices(
             environment, environment.event.hostClassLoader, resolver, readOnlyOptions::values,
@@ -517,7 +519,25 @@ private fun hostServices(paths: HostPaths, lifetime: RuntimeLifetime): TikTokSer
     // An absent switch takes the feature's default; the settings entry writes explicit values.
     val switches = MirroredSwitches(object : FeatureSwitches {
         override fun read(featureId: String, default: Boolean) = store.getBoolean("enabled.$featureId", default)
-        override fun write(featureId: String, enabled: Boolean) { store.putBoolean("enabled.$featureId", enabled) }
+        override fun write(featureId: String, enabled: Boolean) {
+            val key = "enabled.$featureId"
+            synchronized(store) {
+                val previous = if (store.contains(key)) store.getBoolean(key) else null
+                try {
+                    store.putBoolean(key, enabled)
+                    check(store.getBoolean(key, !enabled) == enabled) { "Switch write was not retained" }
+                } catch (failure: Exception) {
+                    try {
+                        if (previous == null) store.remove(key) else store.putBoolean(key, previous)
+                        check(if (previous == null) !store.contains(key) else store.getBoolean(key, !previous) == previous)
+                    } catch (rollback: Exception) {
+                        if (failure !== rollback) failure.addSuppressed(rollback)
+                        throw SettingsWriteException(failure, restored = false)
+                    }
+                    throw SettingsWriteException(failure, restored = true)
+                }
+            }
+        }
     }, mirror, scope)
     val ui = ValuesUiConfigStore(object : UiConfigValues {
         override fun getInt(key: String, default: Int) = store.getInt(key, default)
@@ -539,6 +559,8 @@ private fun hostServices(paths: HostPaths, lifetime: RuntimeLifetime): TikTokSer
     }, background)
     // Options share the switch store; a stored empty string is a real value (an emptied list), so absence is checked.
     val options = object : OptionStore {
+        override val monitor: Any get() = store
+        override fun remove(featureId: String, key: String) { store.remove("option.$featureId.$key") }
         override fun read(featureId: String, key: String): String? =
             "option.$featureId.$key".let { name -> if (store.contains(name)) store.getString(name, "") else null }
         override fun write(featureId: String, key: String, value: String) { store.putString("option.$featureId.$key", value) }

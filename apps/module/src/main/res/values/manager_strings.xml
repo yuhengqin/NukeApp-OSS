@@ -18,7 +18,7 @@
     <string name="manager_deploy_patch_description">In the separate NukePatcher app, choose the exported module APK and the target APK, then install the patched output. The patcher does not need NukeApp-OSS installed.</string>
 
     <string name="manager_scope_tiktok">Douyin</string>
-    <string name="manager_scope_settings">By default, tap Nuke below Share on a video. You can also open NukeApp-OSS in Douyin settings. Restart Douyin to apply feature changes.</string>
+    <string name="manager_scope_settings">Tap Nuke below Share on a video or open NukeApp-OSS in Douyin settings. Check each feature for when changes apply.</string>
     <string name="manager_modes_explanation">The first entry to take effect in a process owns it; the others skip, so this module never hooks twice. After a failed start the host must be restarted; the entry never switches on its own.</string>
 
     <string name="manager_about_title">About NukeApp-OSS</string>

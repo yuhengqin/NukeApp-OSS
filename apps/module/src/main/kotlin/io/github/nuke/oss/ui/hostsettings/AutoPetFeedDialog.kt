@@ -55,7 +55,7 @@ internal fun AutoPetFeedDialog(
     feature: HostFeature,
     title: String,
     pets: PetConsole?,
-    onSave: (Map<String, Any>) -> Unit,
+    onSave: (Map<String, Any>) -> Boolean,
     onDismiss: () -> Unit,
     loadContacts: suspend () -> HostContactList,
 ) {
@@ -153,8 +153,7 @@ internal fun AutoPetFeedDialog(
             actions = {
                 NukeDialogTextButton(stringResource(R.string.host_streak_close), onDismiss, Modifier.weight(1f))
                 NukeDialogAccentButton(stringResource(R.string.home_save), {
-                    onSave(draft.filter { (key, value) -> initial[key] != value })
-                    onDismiss()
+                    if (onSave(draft.filter { (key, value) -> initial[key] != value })) onDismiss()
                 }, Modifier.weight(1f), enabled = draft != initial && problem == null)
             },
         ) {
@@ -202,7 +201,7 @@ internal fun AutoPetFeedDialog(
                     )
                 }
                 problem?.let { OptionsBodyText(petFeedProblemText(it), warning = true) }
-                OptionsBodyText(stringResource(R.string.host_options_save_hint))
+                OptionsBodyText(optionsHint(feature))
             }
         }
     }

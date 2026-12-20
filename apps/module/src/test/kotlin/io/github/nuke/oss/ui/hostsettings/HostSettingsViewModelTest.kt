@@ -6,7 +6,15 @@ import io.github.nuke.oss.app.shared.diagnostics.MemoryDiagnosticsStore
 import io.github.nuke.oss.app.shared.init.SetupStore
 import io.github.nuke.oss.app.shared.settings.ConfigKind
 import io.github.nuke.oss.app.shared.settings.ConversationsOption
+import io.github.nuke.oss.app.shared.settings.ActivationTiming
 import io.github.nuke.oss.app.shared.settings.FeatureDefault
+import io.github.nuke.oss.app.shared.settings.FeatureDisplay
+import io.github.nuke.oss.app.shared.settings.FeatureHold
+import io.github.nuke.oss.app.shared.settings.MultiOption
+import io.github.nuke.oss.app.shared.settings.OptionStore
+import io.github.nuke.oss.app.shared.settings.display
+import io.github.nuke.oss.app.tiktok.preferenceKind
+import io.github.nuke.oss.app.tiktok.settings.ShortcutSwitches
 import io.github.nuke.oss.app.shared.settings.HostAccount
 import io.github.nuke.oss.app.shared.settings.HostContacts
 import io.github.nuke.oss.app.shared.settings.HostContactsUnavailable
@@ -131,11 +139,57 @@ class HostSettingsViewModelTest {
         val minutes = NumberOption("minutes", default = 10, min = 1, max = 120)
         val waiting = HostFeature("a", true, FeatureState.ACTIVE, options = listOf(OptionEntry(minutes, 30L, 10L)))
         val settled = HostFeature("a", true, FeatureState.ACTIVE, options = listOf(OptionEntry(minutes, 10L, 10L)))
-        assertEquals(setOf("a"), restartPending(listOf(waiting)))
-        assertEquals(emptySet<String>(), restartPending(listOf(settled)))
-        assertEquals(setOf("a"), restartPending(listOf(HostFeature("a", false, FeatureState.ACTIVE))))
-        assertEquals(setOf("a"), restartPending(listOf(HostFeature("a", true, FeatureState.DISABLED))))
-        assertEquals(emptySet<String>(), restartPending(listOf(HostFeature("a", true, FeatureState.ACTIVE))))
+        assertEquals(setOf("a"), restartPending(listOf(waiting)).keys)
+        assertEquals(emptySet<String>(), restartPending(listOf(settled)).keys)
+        assertEquals(setOf("a"), restartPending(listOf(HostFeature("a", false, FeatureState.ACTIVE))).keys)
+        assertEquals(setOf("a"), restartPending(listOf(HostFeature("a", true, FeatureState.DISABLED))).keys)
+        assertEquals(emptySet<String>(), restartPending(listOf(HostFeature("a", true, FeatureState.ACTIVE))).keys)
+    }
+
+    @Test fun `a disabled preset and a locked feature never request a restart`() {
+        val preset = HostFeature("a", false, FeatureState.DISABLED, options = listOf(
+            OptionEntry(NumberOption("n", 1, 0, 10), 2L, 1L),
+        ))
+        assertFalse(HostSettingsUiState("host", listOf(preset), HostSession.LIVE).restartNeeded)
+        diagnostics.write(FailureRecord("a", FailurePhases.DEX_FIND, "E", null, "t", 1))
+        model.refresh()
+        assertEquals(FeatureDisplay.MISSING_ADAPTATION, model.state.value.features.single().display())
+        model.setEnabled("a", true)
+        assertEquals(ConfigNotice.Blocked, model.state.value.configNotice)
+        assertFalse(model.state.value.restartNeeded)
+        assertTrue(stored.isEmpty())
+        diagnostics.write(FailureRecord("a", FailurePhases.INSTALL, "E", null, "t", 2))
+        model.refresh()
+        assertEquals(FeatureDisplay.LOCKED, model.state.value.features.single().display())
+        model.unlock("a")
+        model.setEnabled("a", true)
+        assertTrue(model.state.value.restartNeeded)
+        model.setSafeMode(true)
+        assertEquals(FeatureDisplay.SAFE_MODE, model.state.value.features.single().display())
+        assertFalse(model.state.value.restartNeeded)
+    }
+
+    @Test fun `changing a pending value on a later visit asks only about the new value`() {
+        val minutes = NumberOption("minutes", 10, 1, 120)
+        val options = MemoryOptionStore()
+        val controller = HostSettingsController(
+            listOf(FeatureDefault("a", true)),
+            object : FeatureSwitches {
+                override fun read(featureId: String, default: Boolean) = default
+                override fun write(featureId: String, enabled: Boolean) = error("unexpected switch")
+            },
+            listOf(FeatureOptions("a", listOf(minutes), options.load("a", listOf(minutes)))), options,
+        ) { listOf(FeatureStatus("a", FeatureState.ACTIVE)) }
+        val session = HostSettingsSession("host", controller, ui, setup, { account }, noContacts, diagnostics, config, noEnvironment)
+        HostSettingsViewModel(session).setOptions("a", mapOf("minutes" to 30L))
+        val visit = HostSettingsViewModel(session)
+        assertFalse(visit.state.value.restartNeeded)
+        visit.setOptions("a", mapOf("minutes" to 45L))
+        assertTrue(visit.state.value.restartNeeded)
+        visit.setOptions("a", mapOf("minutes" to 30L))
+        assertFalse(visit.state.value.restartNeeded)
+        visit.setOptions("a", mapOf("minutes" to 10L))
+        assertFalse(visit.state.value.restartNeeded)
     }
 
     @Test fun `a toggle is stored and shown at once`() {
@@ -144,7 +198,7 @@ class HostSettingsViewModelTest {
         assertEquals(true, model.state.value.features.single().configured)
     }
 
-    @Test fun `an option change is stored and shown as pending`() {
+    @Test fun `a disabled option change is stored without a running value`() {
         val minutes = NumberOption("minutes", default = 10, min = 1, max = 120)
         val options = MemoryOptionStore()
         val configurable = HostSettingsViewModel(HostSettingsSession("com.example.host", HostSettingsController(
@@ -155,17 +209,19 @@ class HostSettingsViewModelTest {
             },
             listOf(FeatureOptions("a", listOf(minutes), options.load("a", listOf(minutes)))), options,
         ) { listOf(FeatureStatus("a", FeatureState.DISABLED)) }, ui, setup, { HostAccount.Unavailable }, noContacts, diagnostics, config, noEnvironment))
-        configurable.setOption("a", "minutes", 30L)
-        configurable.setOption("a", "missing", 1L)
-        configurable.setOption("a", "minutes", "soon")
+        configurable.setOptions("a", mapOf("minutes" to 30L))
+        configurable.setOptions("a", mapOf("missing" to 1L))
+        configurable.setOptions("a", mapOf("minutes" to "soon"))
         val entry = configurable.state.value.features.single().options.single()
         assertEquals(30L, entry.saved)
-        assertTrue(entry.pending)
+        assertFalse(entry.pending)
+        assertEquals(null, entry.running)
+        assertFalse(configurable.state.value.restartNeeded)
         assertEquals("30", options.stored["a/minutes"])
-        HostSettingsViewModel(null).setOption("a", "minutes", 5L)
+        HostSettingsViewModel(null).setOptions("a", mapOf("minutes" to 5L))
     }
 
-    @Test fun `an options dialog saves its changes together and skips what the feature does not take`() {
+    @Test fun `an invalid option rejects the entire draft before a single publication`() {
         val minutes = NumberOption("minutes", default = 10, min = 1, max = 120)
         val chats = ConversationsOption("chats")
         val options = MemoryOptionStore()
@@ -177,7 +233,13 @@ class HostSettingsViewModelTest {
             },
             listOf(FeatureOptions("a", listOf(minutes, chats), options.load("a", listOf(minutes, chats)))), options,
         ) { listOf(FeatureStatus("a", FeatureState.DISABLED)) }, ui, setup, { HostAccount.Unavailable }, noContacts, diagnostics, config, noEnvironment))
-        configurable.setOptions("a", mapOf("minutes" to 30L, "chats" to listOf("7000", "0:1:1:2"), "missing" to 1L))
+        val changes = mapOf("minutes" to 30L, "chats" to listOf("7000", "0:1:1:2"))
+        assertFalse(configurable.setOptions("a", changes + ("missing" to 1L)))
+        assertEquals(ConfigNotice.InvalidOptions, configurable.state.value.configNotice)
+        assertTrue(options.stored.isEmpty())
+        assertTrue(configurable.setOptions("a", changes))
+        assertEquals(1L, configurable.state.value.features.single().revision)
+        assertEquals(null, configurable.state.value.configNotice)
         val saved = configurable.state.value.features.single().options.associate { it.option.key to it.saved }
         assertEquals(mapOf("minutes" to 30L, "chats" to listOf("7000", "0:1:1:2")), saved)
         assertEquals("7000\n0:1:1:2", options.stored["a/chats"])
@@ -254,5 +316,89 @@ class HostSettingsViewModelTest {
         lost.setUi(UiConfig(ThemeChoice.DARK))
         assertEquals(UiConfig(), lost.state.value.ui)
         assertEquals(UiConfig(), storedUi)
+    }
+
+    @Test fun `only new pending values count and blocked or applying changes do not`() {
+        val original = HostFeature("a", true, FeatureState.ACTIVE, options = listOf(
+            OptionEntry(NumberOption("one", 1, 0, 10), 2L, 1L),
+            OptionEntry(NumberOption("two", 1, 0, 10), 3L, 1L),
+        ))
+        val previous = listOf(original, HostFeature("b", true, FeatureState.DISABLED))
+        val state = HostSettingsUiState("host", previous, HostSession.LIVE, restartBaseline = restartPending(previous))
+        val reverted = original.copy(options = listOf(original.options.first().copy(saved = 1L), original.options.last()))
+        assertFalse(state.copy(features = listOf(reverted)).restartNeeded)
+        val changed = reverted.copy(options = listOf(reverted.options.first(), reverted.options.last().copy(saved = 4L)))
+        assertEquals(listOf(changed), state.copy(features = listOf(changed, previous.last())).restartChanges)
+        val noRestart = listOf(
+            changed.copy(hold = FeatureHold.APPLY_FAILED), original.copy(state = FeatureState.INSTALLING),
+            original.copy(state = FeatureState.FAILED), original.copy(hold = FeatureHold.MISSING_ADAPTATION),
+            HostFeature("c", true, FeatureState.ACTIVE, timing = ActivationTiming.REBIND),
+            HostFeature("d", true, FeatureState.ACTIVE, timing = ActivationTiming.NEXT_EVENT),
+        )
+        assertTrue(restartPending(noRestart).isEmpty())
+    }
+
+    @Test fun `old imports preserve empty options and one shortcut with a shared revision across visits`() {
+        val video = "SettingsVideoEntry"
+        val sidebar = "SettingsSidebarEntry"
+        val profile = "SettingsProfileEntry"
+        val ids = listOf(video, sidebar, profile)
+        val options = object : OptionStore {
+            override fun read(featureId: String, key: String) = configValues.string("option.$featureId.$key")
+            override fun write(featureId: String, key: String, value: String) = configValues.put("option.$featureId.$key", value)
+            override fun remove(featureId: String, key: String) = configValues.remove("option.$featureId.$key")
+        }
+        val switches = ShortcutSwitches(object : FeatureSwitches {
+            override fun read(featureId: String, default: Boolean) = configValues.all()["enabled.$featureId"] as? Boolean ?: default
+            override fun write(featureId: String, enabled: Boolean) = configValues.put("enabled.$featureId", enabled)
+        }, options)
+        val declarations = listOf(MultiOption("hidden", listOf("x"), setOf("x")))
+        val all = ids + "a"
+        val controller = HostSettingsController(
+            all.map { FeatureDefault(it, it == video || it == "a") }, switches,
+            listOf(FeatureOptions("a", declarations, options.load("a", declarations))), options,
+        ) { all.map { FeatureStatus(it, if (it == video || it == "a") FeatureState.ACTIVE else FeatureState.DISABLED) } }
+        val config = ModuleConfig("host", configValues, ::preferenceKind, {}, ShortcutSwitches::normalizeConfig) {}
+        val session = HostSettingsSession("host", controller, ui, setup, { account }, noContacts, diagnostics, config, noEnvironment)
+        val first = HostSettingsViewModel(session)
+        val old = """{"format":"io.github.nuke.oss.config","host":"host","version":1,"values":{
+            "enabled.$video":false,"enabled.$profile":true,"enabled.$sidebar":true,"option.a.hidden":""
+        }}"""
+        assertEquals(2, session.importConfig(old))
+        first.refresh()
+        assertEquals(listOf(sidebar, "a"), first.state.value.restartChanges.map { it.id })
+        val option = first.state.value.features.last().options.single()
+        assertEquals(emptySet<String>(), option.saved)
+        assertEquals(setOf("x"), option.running)
+        val next = HostSettingsViewModel(session)
+        assertFalse(next.state.value.restartNeeded)
+        next.setEnabled(profile, true)
+        val rows = next.state.value.features.filter { it.id in ids }
+        assertEquals(profile, rows.single { it.configured }.id)
+        assertEquals(1, rows.map { it.revision }.distinct().size)
+        assertEquals(listOf(profile), next.state.value.restartChanges.map { it.id })
+        next.setEnabled(video, true)
+        assertFalse(next.state.value.restartNeeded)
+        assertFalse(config.export().contains("enabled.Settings"))
+    }
+
+    @Test fun `a failure recorded during a save reaches the row and debug state in the same update`() {
+        val controller = HostSettingsController(
+            listOf(FeatureDefault("a", false)),
+            object : FeatureSwitches {
+                override fun read(featureId: String, default: Boolean) = stored[featureId] ?: default
+                override fun write(featureId: String, enabled: Boolean) {
+                    stored[featureId] = enabled
+                    diagnostics.write(FailureRecord(featureId, FailurePhases.INSTALL, "E", null, "t", 1))
+                }
+            },
+        ) { listOf(FeatureStatus("a", FeatureState.DISABLED)) }
+        val model = HostSettingsViewModel(HostSettingsSession("host", controller, ui, setup, { account }, noContacts, diagnostics, config, noEnvironment))
+        model.setEnabled("a", true)
+        val state = model.state.value
+        assertTrue(state.features.single().configured)
+        assertEquals(FeatureDisplay.LOCKED, state.features.single().display())
+        assertEquals(setOf("a"), state.failures.keys)
+        assertFalse(state.restartNeeded)
     }
 }

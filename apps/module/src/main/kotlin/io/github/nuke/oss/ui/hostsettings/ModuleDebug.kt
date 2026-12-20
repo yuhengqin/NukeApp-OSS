@@ -47,7 +47,10 @@ import io.github.nuke.oss.R
 import io.github.nuke.oss.app.shared.init.ManualRescan
 import io.github.nuke.oss.app.shared.diagnostics.FailurePhases
 import io.github.nuke.oss.app.shared.diagnostics.FailureRecord
+import io.github.nuke.oss.app.shared.settings.ActivationTiming
 import io.github.nuke.oss.app.shared.settings.ConfigImportRejected
+import io.github.nuke.oss.app.shared.settings.FeatureHold
+import io.github.nuke.oss.core.FeatureState
 import io.github.nuke.oss.app.shared.settings.FeatureDisplay
 import io.github.nuke.oss.app.shared.settings.HostFeature
 import io.github.nuke.oss.app.shared.settings.display
@@ -69,15 +72,16 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-// NukeApp's three hooker states. LOCKED: the feature has a failure record, or failed to load, and stays off until it
-// is unlocked. UNAVAILABLE: switched on but not running in this process, for example until a restart or in safe
-// mode. NORMAL: running as switched, on or off.
 internal enum class DebugStatus { NORMAL, UNAVAILABLE, LOCKED }
 
-internal fun debugStatus(feature: HostFeature, record: FailureRecord?): DebugStatus = when {
-    record != null || feature.display() == FeatureDisplay.FAILED -> DebugStatus.LOCKED
-    feature.display() == FeatureDisplay.ON_AFTER_RESTART -> DebugStatus.UNAVAILABLE
-    else -> DebugStatus.NORMAL
+internal fun debugStatus(feature: HostFeature, record: FailureRecord?): DebugStatus {
+    if (record != null) return DebugStatus.LOCKED
+    return when (feature.display()) {
+        FeatureDisplay.LOCKED, FeatureDisplay.MISSING_ADAPTATION, FeatureDisplay.FAILED -> DebugStatus.LOCKED
+        FeatureDisplay.ACTIVE, FeatureDisplay.OFF, FeatureDisplay.PRESET,
+        FeatureDisplay.NEXT_EVENT, FeatureDisplay.REBIND -> DebugStatus.NORMAL
+        else -> DebugStatus.UNAVAILABLE
+    }
 }
 
 // One feature as the debug page lists it, with every string resolved, so filtering and the detail text need no
@@ -104,6 +108,8 @@ internal class DebugItem(
         appendLine("Category: $category")
         appendLine("Switch: ${if (feature.configured) "on" else "off"}")
         appendLine("Runtime state: ${feature.state?.name ?: "N/A"}")
+        appendLine("Activation: ${feature.display()}")
+        appendLine("Pending options: ${feature.options.filter { it.pending }.joinToString { it.option.key }.ifEmpty { "none" }}")
         appendLine("Runtime reason: ${feature.reason ?: "N/A"}")
         appendLine("Safe mode: $safeMode")
         appendLine("Host: ${host ?: "N/A"}")
@@ -132,25 +138,43 @@ internal fun debugItems(state: HostSettingsUiState): List<DebugItem> = state.fea
         title = featureLabels[feature.id]?.let { stringResource(it.title) } ?: feature.id,
         category = stringResource(categoryOf(feature.id).title),
         status = debugStatus(feature, record),
-        reason = debugReason(feature, record, state.safeMode),
+        reason = debugReason(feature, record),
         record = record,
     )
 }.sortedWith(compareByDescending<DebugItem> { it.status.ordinal }.thenBy { it.title })
 
 @Composable
-internal fun debugReason(feature: HostFeature, record: FailureRecord?, safeMode: Boolean): String {
-    if (record != null) {
-        val detail = record.message?.lineSequence()?.firstOrNull()?.takeIf { it.isNotBlank() } ?: record.errorClass.substringAfterLast('.')
-        return stringResource(R.string.host_debug_reason_record, phaseLabel(record.phase), detail)
+internal fun debugReason(feature: HostFeature, record: FailureRecord?): String {
+    if (record == null) return activationText(feature)
+    val detail = record.message?.lineSequence()?.firstOrNull()?.takeIf { it.isNotBlank() } ?: record.errorClass.substringAfterLast('.')
+    return activationText(feature) + "\n" + stringResource(R.string.host_debug_reason_record, phaseLabel(record.phase), detail)
+}
+
+@Composable
+internal fun activationText(feature: HostFeature): String = when (feature.display()) {
+    FeatureDisplay.MISSING_ADAPTATION -> stringResource(R.string.host_feature_missing)
+    FeatureDisplay.LOCKED -> stringResource(R.string.host_feature_locked)
+    FeatureDisplay.SAFE_MODE -> stringResource(R.string.host_debug_reason_safe_mode)
+    FeatureDisplay.UNAVAILABLE -> stringResource(R.string.host_feature_unavailable)
+    FeatureDisplay.FAILED -> when {
+        feature.hold == FeatureHold.SAVE_FAILED -> stringResource(R.string.host_options_incomplete)
+        feature.hold != FeatureHold.APPLY_FAILED ->
+            stringResource(R.string.host_feature_failed, feature.reason ?: stringResource(R.string.host_feature_failed_unknown))
+        feature.state == FeatureState.ACTIVE -> stringResource(R.string.host_feature_kept)
+        else -> stringResource(R.string.host_feature_stopped)
     }
-    return when (feature.display()) {
-        FeatureDisplay.FAILED -> stringResource(R.string.host_feature_failed, feature.reason ?: stringResource(R.string.host_feature_failed_unknown))
-        FeatureDisplay.ON_AFTER_RESTART ->
-            if (safeMode) stringResource(R.string.host_debug_reason_safe_mode) else stringResource(R.string.host_feature_on_after_restart)
-        FeatureDisplay.OFF_AFTER_RESTART -> stringResource(R.string.host_feature_off_after_restart)
-        FeatureDisplay.ACTIVE -> stringResource(R.string.host_feature_active)
-        FeatureDisplay.OFF -> stringResource(R.string.host_feature_off)
+    FeatureDisplay.ON_AFTER_RESTART, FeatureDisplay.OFF_AFTER_RESTART -> when (feature.timing) {
+        ActivationTiming.FORCE_STOP -> stringResource(R.string.host_feature_force_stop)
+        ActivationTiming.NEW_PROCESS -> stringResource(R.string.host_feature_new_process)
+        else -> stringResource(if (feature.configured) R.string.host_feature_on_after_restart else R.string.host_feature_off_after_restart)
     }
+    FeatureDisplay.OPTIONS_AFTER_RESTART -> stringResource(R.string.host_feature_options_pending)
+    FeatureDisplay.ACTIVE -> stringResource(R.string.host_feature_active)
+    FeatureDisplay.PRESET -> stringResource(R.string.host_feature_preset)
+    FeatureDisplay.APPLYING -> stringResource(R.string.host_feature_applying)
+    FeatureDisplay.NEXT_EVENT -> stringResource(R.string.host_feature_next_event)
+    FeatureDisplay.REBIND -> stringResource(R.string.host_feature_rebind)
+    FeatureDisplay.OFF -> stringResource(R.string.host_feature_off)
 }
 
 @Composable
@@ -371,6 +395,9 @@ internal fun DebugStatus.label(): String = when (this) {
 @Composable
 internal fun ConfigNoticeDialog(notice: ConfigNotice, onDismiss: () -> Unit, onRestartHost: () -> Unit) {
     val message = when (notice) {
+        ConfigNotice.InvalidOptions -> stringResource(R.string.host_options_invalid)
+        ConfigNotice.Blocked -> stringResource(R.string.host_options_blocked)
+        is ConfigNotice.WriteFailed -> stringResource(if (notice.restored) R.string.host_options_failed else R.string.host_options_incomplete)
         ConfigNotice.Exported -> stringResource(R.string.host_debug_config_exported)
         ConfigNotice.ExportFailed -> stringResource(R.string.host_debug_config_export_failed)
         is ConfigNotice.Imported -> stringResource(R.string.host_debug_config_imported, notice.count)
