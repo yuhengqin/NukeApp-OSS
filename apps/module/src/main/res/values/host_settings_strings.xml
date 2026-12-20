@@ -767,9 +767,9 @@
     <string name="host_feature_skip_mini_app_real_name">Skip the mini app real-name prompt</string>
     <string name="host_feature_skip_mini_app_real_name_description">Closes the unverified-user prompt that a mini app\'s API raises when it has a close button, through the host\'s own cancel path. A forced verification can still stop you. After switching it, force-stop Douyin and open it again.</string>
     <string name="host_feature_skip_mini_app_reward_ads">Skip mini app reward videos</string>
-    <string name="host_feature_skip_mini_app_reward_ads_description">Skips the reward video after \"watch an ad for a reward\" in mini apps and mini games and tells the app it loaded and closed. Only reward videos are handled; the app settles the reward itself, and a reward the server checks is not guaranteed. Takes effect after you reopen the mini app.</string>
+    <string name="host_feature_skip_mini_app_reward_ads_description">Skips the reward video after \"watch an ad for a reward\" in mini apps and mini games and tells the app it loaded and closed. Only reward videos are handled; the app settles the reward itself, and a reward the server checks is not guaranteed.</string>
     <string name="host_feature_skip_mini_app_interstitial_ads">Skip mini app popup ads</string>
-    <string name="host_feature_skip_mini_app_interstitial_ads_description">Keeps the popup (interstitial) ad of mini apps and mini games from showing. Reward videos are a separate feature. Takes effect after you reopen the mini app.</string>
+    <string name="host_feature_skip_mini_app_interstitial_ads_description">Keeps the popup (interstitial) ad of mini apps and mini games from showing. Reward videos are a separate feature.</string>
     <string name="host_feature_prevent_message_recall_2">Anti-recall 2</string>
     <string name="host_feature_prevent_message_recall_2_description">Keeps messages you received when others recall them by holding the recall command back before the host applies it, and marks the row with a small \"recall attempted\" line. Your own recalls are unchanged and content already recalled cannot be restored.</string>
     <string name="host_recall_notice">Recall attempted · Message kept</string>

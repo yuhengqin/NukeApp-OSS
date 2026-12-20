@@ -765,9 +765,9 @@
     <string name="host_feature_skip_mini_app_real_name">跳过小程序实名弹窗</string>
     <string name="host_feature_skip_mini_app_real_name_description">接口触发、带关闭按钮的未认证提示会自动按原生取消流程关闭；强制实名仍可能阻止继续。更改开关后，请强行停止抖音再打开。</string>
     <string name="host_feature_skip_mini_app_reward_ads">跳过小程序激励视频</string>
-    <string name="host_feature_skip_mini_app_reward_ads_description">跳过点击“看广告领奖励”后的激励视频，向当前小程序返回加载及关闭结果。只处理激励视频；实际奖励由小程序结算，服务器校验的奖励不保证到账。重新进入小程序后生效。</string>
+    <string name="host_feature_skip_mini_app_reward_ads_description">跳过点击“看广告领奖励”后的激励视频，向当前小程序返回加载及关闭结果。只处理激励视频；实际奖励由小程序结算，服务器校验的奖励不保证到账。</string>
     <string name="host_feature_skip_mini_app_interstitial_ads">移除小程序弹窗广告</string>
-    <string name="host_feature_skip_mini_app_interstitial_ads_description">不显示小程序和小游戏里的弹窗（插屏）广告。激励视频由另一个功能处理。重新进入小程序后生效。</string>
+    <string name="host_feature_skip_mini_app_interstitial_ads_description">不显示小程序和小游戏里的弹窗（插屏）广告。激励视频由另一个功能处理。</string>
     <string name="host_feature_prevent_message_recall_2">消息防撤回2</string>
     <string name="host_feature_prevent_message_recall_2_description">在宿主处理撤回命令之前把它拦下，保留本机已收到的他人消息，并在该消息下标注“对方尝试撤回”；不影响自己撤回，不能恢复已经撤回的内容。</string>
     <string name="host_recall_notice">对方尝试撤回 · 消息已保留</string>
