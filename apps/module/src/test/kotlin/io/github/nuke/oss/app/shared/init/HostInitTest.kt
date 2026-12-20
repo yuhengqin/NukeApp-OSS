@@ -149,12 +149,13 @@ class HostInitTest {
         assertEquals(InitStage.Restarting(4, 0), init.state.value.stage)
     }
 
-    @Test fun `the bar follows NukeCore's split of the analysis`() {
-        assertEquals(0.02f, InitStage.Analyzing(AnalysisStep.LOADING_NATIVE, 0, 0).progress())
-        assertEquals(0.38f, InitStage.Analyzing(AnalysisStep.OPENING_DEX, 0, 10).progress())
-        assertEquals(0.40f, InitStage.Analyzing(AnalysisStep.SEARCHING, 0, 10).progress()!!, 0.0001f)
-        assertEquals(0.65f, InitStage.Analyzing(AnalysisStep.SEARCHING, 5, 10).progress()!!, 0.0001f)
-        assertEquals(0.90f, InitStage.Analyzing(AnalysisStep.SEARCHING, 10, 10).progress()!!, 0.0001f)
+    @Test fun `preparation is indeterminate and the search bar measures checked targets`() {
+        assertNull(InitStage.Analyzing(AnalysisStep.LOADING_NATIVE, 0, 0).progress())
+        assertNull(InitStage.Analyzing(AnalysisStep.OPENING_DEX, 0, 10).progress())
+        assertNull(InitStage.Analyzing(AnalysisStep.SEARCHING, 0, 0).progress())
+        assertEquals(0f, InitStage.Analyzing(AnalysisStep.SEARCHING, 0, 10).progress())
+        assertEquals(0.5f, InitStage.Analyzing(AnalysisStep.SEARCHING, 5, 10).progress())
+        assertEquals(1f, InitStage.Analyzing(AnalysisStep.SEARCHING, 10, 10).progress())
         assertEquals(1f, InitStage.Restarting(10, 0).progress())
         assertNull(InitStage.Failed("x").progress())
         assertNull(InitStage.Choices(false).progress())

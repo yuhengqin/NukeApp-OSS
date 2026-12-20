@@ -40,9 +40,9 @@
     <string name="host_debug_restart">重启宿主</string>
     <string name="host_debug_restart_description">重新启动当前宿主应用。</string>
     <string name="host_debug_clean">清理配置文件</string>
-    <string name="host_debug_clean_description">将本应用中 NukeApp-OSS 的开关、选项、外观和异常记录全部恢复默认，并清除 DexKit 缓存，重新进行 Dex 分析。</string>
+    <string name="host_debug_clean_description">将本应用中 NukeApp-OSS 的开关、选项、外观和异常记录全部恢复默认，并清除功能适配记录，让 Nuke 重新检查兼容性。</string>
     <string name="host_debug_clean_title">清理配置文件？</string>
-    <string name="host_debug_clean_message">将删除本应用中 NukeApp-OSS 的全部开关、选项、外观设置、异常记录和背景图片，并以默认设置重启应用。同时清除 DexKit 缓存，下次启动会重新进行 Dex 分析。如需保留，请先导出配置。</string>
+    <string name="host_debug_clean_message">将删除本应用中 NukeApp-OSS 的全部开关、选项、外观设置、异常记录、背景图片及功能适配记录，并以默认设置重启应用。下次启动时，Nuke 会重新检查功能兼容性。如需保留设置，请先导出配置。</string>
     <string name="host_debug_clean_confirm">清理并重启</string>
     <string name="host_restart_prompt_title">重启当前应用？</string>
     <string name="host_restart_prompt_message">是否重启当前应用以应用配置更改？</string>

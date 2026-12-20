@@ -3,24 +3,18 @@ package io.github.nuke.oss.ui.init
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -32,11 +26,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.nuke.oss.R
 import io.github.nuke.oss.app.shared.dex.AnalysisStep
@@ -48,6 +39,7 @@ import io.github.nuke.oss.app.shared.settings.LanguageChoice
 import io.github.nuke.oss.designsystem.NukeDialog
 import io.github.nuke.oss.designsystem.NukeDialogAccentButton
 import io.github.nuke.oss.designsystem.NukeDialogBodyText
+import io.github.nuke.oss.designsystem.NukeDialogTextButton
 import io.github.nuke.oss.designsystem.NukeLinearProgressIndicator
 import io.github.nuke.oss.designsystem.NukeSegmentedControl
 import io.github.nuke.oss.designsystem.NukeSettingRow
@@ -59,9 +51,8 @@ import kotlinx.coroutines.delay
 // NukeCore waits this long on the finished bar before restarting the host, so the result can be read.
 private const val RESTART_DELAY_MILLIS = 2_500L
 
-// The init shown over the host on a new host or module build. The choices, asked once, use the shared dialog; the
-// analysis then shows NukeCore's Dex analysis dialog: a title with the percentage beside it, the step, the progress
-// bar, and retry on failure. Only its own buttons dismiss it: features must not start half-way through an analysis.
+// The setup, compatibility check and result follow the host in one dialog. Users can leave after a failure,
+// or wait for the restart that activates the available features.
 @Composable
 internal fun InitDialog(
     state: InitState,
@@ -73,88 +64,54 @@ internal fun InitDialog(
     onClose: () -> Unit,
     onRestart: () -> Unit,
 ) {
-    NukeThemed(state.ui) {
-        when (val stage = state.stage) {
-            is InitStage.Choices -> NukeDialog(
-                visible = true,
-                onDismissRequest = {},
-                title = stringResource(R.string.init_title),
-                properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
-                actions = { NukeDialogAccentButton(stringResource(R.string.init_continue), onContinue, Modifier.weight(1f)) },
-            ) {
-                // The choices can outgrow a small or landscape window; the title and the button stay in place.
-                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                    Choices(state.ui.language, stage, state.templates, onLanguage, onBugReports, onTemplate)
-                }
-            }
-            InitStage.Closed -> Unit
-            else -> AnalysisDialog(stage, onRetry, onClose, onRestart)
-        }
+    val stage = state.stage
+    val title = when (stage) {
+        is InitStage.Choices -> R.string.init_title
+        is InitStage.Analyzing -> R.string.init_analysis_title
+        is InitStage.Restarting -> R.string.init_complete_title
+        is InitStage.Failed -> R.string.init_failed_title
+        InitStage.Closed -> return
     }
-}
-
-@Composable
-private fun AnalysisDialog(stage: InitStage, onRetry: () -> Unit, onClose: () -> Unit, onRestart: () -> Unit) {
-    // A failure keeps the bar where the analysis stopped, frozen, as NukeCore's dialog does.
-    var last by remember { mutableFloatStateOf(0f) }
-    val current = stage.progress()
-    if (current != null) SideEffect { last = current }
-    val progress = current ?: last
-    val failed = stage is InitStage.Failed
-    val colors = NukeTheme.colors
     if (stage is InitStage.Restarting) {
-        LaunchedEffect(Unit) {
+        LaunchedEffect(stage) {
             delay(RESTART_DELAY_MILLIS)
             onRestart()
         }
     }
-    Dialog(
-        onDismissRequest = {},
-        properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false, usePlatformDefaultWidth = false),
-    ) {
-        Surface(
-            modifier = Modifier.padding(horizontal = 24.dp).widthIn(min = 300.dp, max = 520.dp).fillMaxWidth(),
-            shape = RoundedCornerShape(8.dp),
-            color = colors.surface,
-            tonalElevation = 6.dp,
-            shadowElevation = 10.dp,
-        ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 22.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = stringResource(R.string.init_analysis_title),
-                        modifier = Modifier.weight(1f),
-                        color = colors.textPrimary,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 0.sp,
-                    )
-                    Text(
-                        text = "${(progress * 100f).toInt()}%",
-                        modifier = Modifier.padding(start = 16.dp),
-                        color = colors.textSecondary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                    )
+    NukeThemed(state.ui) {
+        NukeDialog(
+            visible = true,
+            onDismissRequest = {},
+            title = stringResource(title),
+            properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
+            actions = when (stage) {
+                is InitStage.Choices -> {
+                    { NukeDialogAccentButton(stringResource(R.string.init_continue), onContinue, Modifier.weight(1f)) }
                 }
-                Text(
-                    text = analysisMessage(stage),
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                    color = colors.textSecondary,
-                    fontSize = 14.sp,
-                    lineHeight = 22.sp,
-                    letterSpacing = 0.sp,
-                )
-                NukeLinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth(), animated = !failed)
-                if (failed) {
-                    Row(Modifier.align(Alignment.End)) {
-                        TextButton(onClick = onClose) { Text(stringResource(R.string.init_close), color = colors.textSecondary) }
-                        TextButton(onClick = onRetry) { Text(stringResource(R.string.init_retry), color = colors.accentText) }
+                is InitStage.Failed -> {
+                    {
+                        NukeDialogTextButton(stringResource(R.string.init_close), onClose, Modifier.weight(1f))
+                        NukeDialogAccentButton(stringResource(R.string.init_retry), onRetry, Modifier.weight(1f))
                     }
+                }
+                else -> null
+            },
+        ) {
+            // Keep actions available if the setup or error details outgrow a small window.
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                when (stage) {
+                    is InitStage.Choices -> Choices(state.ui.language, stage, state.templates, onLanguage, onBugReports, onTemplate)
+                    is InitStage.Analyzing -> AnalysisProgress(stage)
+                    is InitStage.Restarting -> {
+                        NukeDialogBodyText(
+                            stringResource(if (stage.failed == 0) R.string.init_restarting else R.string.init_restarting_failed),
+                            Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        NukeLinearProgressIndicator(progress = { 1f }, animated = false)
+                    }
+                    is InitStage.Failed -> AnalysisFailure(stage.reason)
+                    InitStage.Closed -> Unit
                 }
             }
         }
@@ -162,17 +119,38 @@ private fun AnalysisDialog(stage: InitStage, onRetry: () -> Unit, onClose: () ->
 }
 
 @Composable
-internal fun analysisMessage(stage: InitStage): String = when (stage) {
-    is InitStage.Analyzing -> when (stage.step) {
-        AnalysisStep.LOADING_NATIVE -> stringResource(R.string.init_step_native)
-        AnalysisStep.OPENING_DEX -> stringResource(R.string.init_step_environment, 0, stage.total)
-        AnalysisStep.SEARCHING -> stringResource(R.string.init_analyzing, stage.done, stage.total)
+private fun AnalysisProgress(stage: InitStage.Analyzing) {
+    val progress = stage.progress()
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        NukeDialogBodyText(stringResource(R.string.init_analysis_intro))
+        NukeLinearProgressIndicator(progress = progress?.let { value -> { value } })
+        NukeDialogBodyText(analysisMessage(stage))
     }
-    is InitStage.Failed -> stringResource(R.string.init_failed, stage.reason)
-    is InitStage.Restarting ->
-        if (stage.failed == 0) stringResource(R.string.init_restarting)
-        else stringResource(R.string.init_restarting_failed, stage.failed, stage.searched)
-    else -> ""
+}
+
+@Composable
+private fun AnalysisFailure(reason: String) {
+    var showDetails by remember(reason) { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        NukeDialogBodyText(stringResource(R.string.init_failed), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        NukeDialogTextButton(
+            stringResource(if (showDetails) R.string.init_hide_details else R.string.init_show_details),
+            { showDetails = !showDetails },
+            Modifier.align(Alignment.CenterHorizontally),
+        )
+        if (showDetails) {
+            SelectionContainer {
+                Text(reason, color = NukeTheme.colors.textSecondary, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun analysisMessage(stage: InitStage.Analyzing): String = when (stage.step) {
+    AnalysisStep.LOADING_NATIVE -> stringResource(R.string.init_step_native)
+    AnalysisStep.OPENING_DEX -> stringResource(R.string.init_step_environment)
+    AnalysisStep.SEARCHING -> stringResource(R.string.init_analyzing, stage.done, stage.total)
 }
 
 @Composable

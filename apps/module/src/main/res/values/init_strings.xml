@@ -1,6 +1,6 @@
 <resources>
-    <string name="init_title">Set up Nuke</string>
-    <string name="init_intro">This version of the app has not been analyzed yet. Pick a few options first; you can change them later in Nuke\'s settings.</string>
+    <string name="init_title">Welcome to Nuke</string>
+    <string name="init_intro">Nuke needs to prepare its features for this version of Douyin. Choose your preferences below. You can change them later in Nuke\'s settings. Douyin will restart automatically when preparation is complete.</string>
     <string name="init_bug_reports">Anonymous bug reports</string>
     <string name="init_bug_reports_description">Allow reports of failed features and lookups with the app version, without account data or chat content. This build has no report service yet, so nothing is sent.</string>
     <string name="init_template">Starter template</string>
@@ -11,14 +11,19 @@
     <string name="init_template_recommended">Recommended</string>
     <string name="init_template_recommended_description">Turns on %1$d features after the restart: everything in Essentials, plus high quality playback, the progress bar with time, precise counts, clean copied comments and share links, direct external links, watermark-free downloads and more.</string>
     <string name="init_template_other_description">Turns on %1$d features after the restart.</string>
-    <string name="init_continue">Continue</string>
-    <string name="init_analyzing">Running the Dex analysis [%1$d/%2$d]</string>
-    <string name="init_failed">The Dex analysis failed: %1$s</string>
+    <string name="init_continue">Get started</string>
+    <string name="init_analysis_title">Preparing Nuke features</string>
+    <string name="init_analysis_intro">Nuke is checking which features work with this version of Douyin. Please wait. Douyin will restart automatically when the check is complete.</string>
+    <string name="init_step_native">Preparing the compatibility check…</string>
+    <string name="init_step_environment">Reading the Douyin app…</string>
+    <string name="init_analyzing">%1$d of %2$d items checked</string>
+    <string name="init_complete_title">Compatibility check complete</string>
+    <string name="init_restarting">Douyin will restart shortly. Available Nuke features will take effect according to your settings.</string>
+    <string name="init_restarting_failed">Some Nuke features may be unavailable on this version. Douyin will restart shortly and apply your settings for the available features.</string>
+    <string name="init_failed_title">Could not prepare Nuke features</string>
+    <string name="init_failed">Nuke features are temporarily unavailable. You can retry or use Douyin for now. Preparation will continue the next time you launch the app.</string>
     <string name="init_retry">Retry</string>
-    <string name="init_close">Close</string>
-    <string name="init_restarting">Dex analysis finished. Restarting the host app.</string>
-    <string name="init_restarting_failed">Dex analysis finished. %1$d of %2$d targets did not match, so their features stay off. Restarting the host app.</string>
-    <string name="init_analysis_title">Analyzing Dex</string>
-    <string name="init_step_native">Checking the native runtime</string>
-    <string name="init_step_environment">Initializing the Dex analysis environment [%1$d/%2$d]</string>
+    <string name="init_close">Use Douyin</string>
+    <string name="init_show_details">Show error details</string>
+    <string name="init_hide_details">Hide error details</string>
 </resources>

@@ -40,9 +40,9 @@
     <string name="host_debug_restart">Restart host</string>
     <string name="host_debug_restart_description">Start the host app again.</string>
     <string name="host_debug_clean">Clean configuration files</string>
-    <string name="host_debug_clean_description">Reset every NukeApp-OSS switch, option, appearance setting and failure record in this app, and clear the DexKit cache so the Dex analysis runs again.</string>
+    <string name="host_debug_clean_description">Reset every NukeApp-OSS switch, option, appearance setting and failure record in this app, and clear compatibility results so Nuke checks them again.</string>
     <string name="host_debug_clean_title">Clean configuration files?</string>
-    <string name="host_debug_clean_message">Every NukeApp-OSS switch, option, appearance setting, failure record and the background image in this app is deleted, and the app restarts with the defaults. The DexKit cache is cleared too, so the Dex analysis runs again at the next start. Export the configuration first to keep a copy.</string>
+    <string name="host_debug_clean_message">Every NukeApp-OSS switch, option, appearance setting, failure record, background image and compatibility result in this app is deleted, and the app restarts with the defaults. Nuke will check feature compatibility again at the next launch. Export the configuration first to keep your settings.</string>
     <string name="host_debug_clean_confirm">Clean and restart</string>
     <string name="host_restart_prompt_title">Restart host app?</string>
     <string name="host_restart_prompt_message">Restart the current host app to apply configuration changes?</string>

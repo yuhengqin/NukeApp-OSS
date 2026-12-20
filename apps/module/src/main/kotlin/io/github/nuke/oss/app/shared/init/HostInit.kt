@@ -40,13 +40,11 @@ sealed interface InitStage {
 
 data class InitState(val ui: UiConfig, val stage: InitStage, val templates: List<FeatureTemplate> = emptyList())
 
-// NukeCore's split of the analysis bar: the native library at 2%, the Dex environment at 38%, the targets filling
-// 40% to 90%, and 100% once every target has an outcome. Null for a stage that has no bar of its own.
+// Preparation has no measurable total. Once the search starts, progress is the fraction of targets checked.
 fun InitStage.progress(): Float? = when (this) {
     is InitStage.Analyzing -> when (step) {
-        AnalysisStep.LOADING_NATIVE -> 0.02f
-        AnalysisStep.OPENING_DEX -> 0.38f
-        AnalysisStep.SEARCHING -> 0.40f + done.toFloat() / total.coerceAtLeast(1) * 0.50f
+        AnalysisStep.LOADING_NATIVE, AnalysisStep.OPENING_DEX -> null
+        AnalysisStep.SEARCHING -> if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else null
     }
     is InitStage.Restarting -> 1f
     else -> null
