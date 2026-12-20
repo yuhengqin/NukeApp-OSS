@@ -1,5 +1,6 @@
 package io.github.nuke.oss.ui.hostsettings
 
+import io.github.nuke.oss.ui.LocalUiWorker
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -41,7 +42,6 @@ import io.github.nuke.oss.designsystem.NukeSettingGroup
 import io.github.nuke.oss.designsystem.NukeSettingRow
 import io.github.nuke.oss.designsystem.NukeSwitch
 import io.github.nuke.oss.designsystem.NukeTextField
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 internal const val AUTO_PET_FEED = "AutoPetFeed"
@@ -228,6 +228,7 @@ private fun FoodPage(
     onPriceText: (String) -> Unit,
     onBack: () -> Unit,
 ) {
+    val worker = LocalUiWorker.current
     var source by remember { mutableStateOf(selected.firstOrNull().orEmpty()) }
     var refresh by remember { mutableIntStateOf(0) }
     var state by remember { mutableStateOf<FoodsState>(FoodsState.Idle) }
@@ -239,7 +240,7 @@ private fun FoodPage(
         }
         state = FoodsState.Loading
         state = try {
-            val foods = withContext(Dispatchers.IO) { pets.foods(source) }
+            val foods = withContext(worker) { pets.foods(source) }
             onLoaded(foods)
             FoodsState.Loaded(foods)
         } catch (failure: PetConsoleUnavailable) {

@@ -10,6 +10,7 @@ import io.github.nuke.oss.app.shared.settings.FeatureDefault
 import io.github.nuke.oss.app.shared.settings.HostAccount
 import io.github.nuke.oss.app.shared.settings.HostContacts
 import io.github.nuke.oss.app.shared.settings.HostContactsUnavailable
+import io.github.nuke.oss.app.shared.settings.HostContactList
 import io.github.nuke.oss.app.shared.settings.FeatureOptions
 import io.github.nuke.oss.app.shared.settings.FeatureSwitches
 import io.github.nuke.oss.app.shared.settings.MemoryConfigValues
@@ -26,14 +27,18 @@ import io.github.nuke.oss.core.FeatureState
 import io.github.nuke.oss.core.FeatureStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.asCoroutineDispatcher
 import org.junit.Test
 import io.github.nuke.oss.app.shared.environment.EnvironmentInfo
 import io.github.nuke.oss.app.shared.environment.ModuleVersion
 import io.github.nuke.oss.app.shared.settings.HostFeature
 import io.github.nuke.oss.app.shared.settings.OptionEntry
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 
 class HostSettingsViewModelTest {
     private val stored = LinkedHashMap<String, Boolean>()
@@ -62,6 +67,20 @@ class HostSettingsViewModelTest {
     private val config = ModuleConfig("com.example.host", configValues, { key -> ConfigKind.BOOLEAN.takeIf { key.startsWith("enabled.") } }, forgetDex = {}) {}
     private var account: HostAccount = HostAccount.SignedIn("1", "first", listOf("https://cdn/first"))
     private val model = HostSettingsViewModel(HostSettingsSession("com.example.host", controller, ui, setup, { account }, noContacts, diagnostics, config, noEnvironment))
+
+    @Test fun `contact reads use the worker supplied by the host session`() {
+        val thread = AtomicReference<Thread>()
+        val executor = Executors.newSingleThreadExecutor { Thread(it, "test-settings-worker").also(thread::set) }
+        executor.asCoroutineDispatcher().use { worker ->
+            val contacts = HostContacts {
+                assertSame(thread.get(), Thread.currentThread())
+                HostContactList(emptyList(), emptyList())
+            }
+            val session = HostSettingsSession("com.example.host", controller, ui, setup, { account }, contacts,
+                diagnostics, config, noEnvironment, worker = worker)
+            assertEquals(HostContactList(emptyList(), emptyList()), runBlocking { HostSettingsViewModel(session).contacts() })
+        }
+    }
 
     @Test fun `the account is read at start and refreshed on return`() {
         assertEquals(account, model.state.value.account)

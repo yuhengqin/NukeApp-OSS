@@ -1,5 +1,6 @@
 package io.github.nuke.oss.ui.hostsettings
 
+import io.github.nuke.oss.ui.LocalUiWorker
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -53,7 +54,6 @@ import io.github.nuke.oss.designsystem.NukeSettingRow
 import io.github.nuke.oss.designsystem.NukeTextField
 import io.github.nuke.oss.designsystem.NukeTheme
 import io.github.nuke.oss.designsystem.nukeClick
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 internal enum class FriendSort { DAYS, SELECTED }
@@ -246,6 +246,7 @@ private fun SelectorText(text: String) = BasicText(text, maxLines = 2, overflow 
 // The first letter of the name on an accent disc, covered by the avatar once it has loaded.
 @Composable
 internal fun ContactAvatar(name: String, url: String?, avatars: AvatarMemory, size: Dp = 38.dp) {
+    val worker = LocalUiWorker.current
     Box(
         Modifier.size(size).clip(CircleShape).background(NukeTheme.colors.accent.copy(alpha = 0.14f)),
         contentAlignment = Alignment.Center,
@@ -257,7 +258,7 @@ internal fun ContactAvatar(name: String, url: String?, avatars: AvatarMemory, si
         if (url != null) {
             val image by produceState(avatars[url], url) {
                 if (value == null) {
-                    withContext(Dispatchers.IO) { fetchAvatar(listOf(url)) }?.let {
+                    withContext(worker) { fetchAvatar(listOf(url)) }?.let {
                         avatars[url] = it
                         value = it
                     }

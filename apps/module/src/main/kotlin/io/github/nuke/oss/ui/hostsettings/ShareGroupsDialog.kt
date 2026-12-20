@@ -1,5 +1,6 @@
 package io.github.nuke.oss.ui.hostsettings
 
+import io.github.nuke.oss.ui.LocalUiWorker
 import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -55,7 +56,6 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.util.UUID
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -105,6 +105,7 @@ internal fun ShareGroupsDialog(
     onDismiss: () -> Unit,
     loadContacts: suspend () -> HostContactList,
 ) {
+    val worker = LocalUiWorker.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val saved = remember(feature.id) { feature.options.associate { it.option.key to it.saved } }
@@ -133,7 +134,7 @@ internal fun ShareGroupsDialog(
             return@rememberLauncherForActivityResult
         }
         scope.launch {
-            val name = withContext(Dispatchers.IO) { importPicture(context.contentResolver, uri, directory) }
+            val name = withContext(worker) { importPicture(context.contentResolver, uri, directory) }
             importing = false
             if (name == null) problem = failedPicture
             else if (editing?.key == target.key) editing = editing?.copy(picture = name)
@@ -233,7 +234,7 @@ internal fun ShareGroupsDialog(
             onSave = {
                 val (groupLines, avatarLines) = shareGroupLines(groups)
                 onSave(mapOf(GROUPS to groupLines, AVATARS to avatarLines).filter { (key, value) -> lines(saved[key]) != value })
-                directory?.let { dir -> scope.launch(Dispatchers.IO) { deleteUnused(dir, groups.mapNotNull { it.picture }.toSet()) } }
+                directory?.let { dir -> scope.launch(worker) { deleteUnused(dir, groups.mapNotNull { it.picture }.toSet()) } }
                 onDismiss()
             },
         ) {
@@ -262,9 +263,10 @@ internal fun ShareGroupsDialog(
 // A custom picture from the feature's directory, or the first friend's avatar, or the name's first letter.
 @Composable
 private fun GroupPicture(name: String, file: File?, url: String?, avatars: AvatarMemory, size: Dp) {
+    val worker = LocalUiWorker.current
     if (file == null) return ContactAvatar(name, url, avatars, size)
     val image by produceState<ImageBitmap?>(null, file) {
-        value = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(file.path)?.asImageBitmap() }
+        value = withContext(worker) { BitmapFactory.decodeFile(file.path)?.asImageBitmap() }
     }
     Box(Modifier.size(size).clip(CircleShape)) {
         val shown = image

@@ -9,6 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -22,6 +23,7 @@ import io.github.nuke.oss.BuildConfig
 import io.github.nuke.oss.app.shared.activity.ModuleResourcesContext
 import io.github.nuke.oss.app.shared.activity.restartHost
 import io.github.nuke.oss.app.shared.settings.HostSettingsHandoff
+import io.github.nuke.oss.ui.LocalUiWorker
 import io.github.nuke.oss.ui.hostsettings.script.ScriptsModel
 import kotlinx.coroutines.launch
 
@@ -40,7 +42,10 @@ class HostSettingsActivity : ComponentActivity() {
 
     private val scripts by lazy {
         ViewModelProvider(this, viewModelFactory {
-            initializer { ScriptsModel(HostSettingsHandoff.sessionOf(intent)?.scripts) }
+            initializer {
+                val session = HostSettingsHandoff.sessionOf(intent)
+                if (session == null) ScriptsModel(null) else ScriptsModel(session.scripts, session.worker)
+            }
         })[ScriptsModel::class.java]
     }
 
@@ -72,48 +77,51 @@ class HostSettingsActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!resourcesReady || HostSettingsHandoff.sessionOf(intent)?.attachActivity() != true) {
+        val session = HostSettingsHandoff.sessionOf(intent)
+        if (!resourcesReady || session == null || !session.attachActivity()) {
             finish()
             return
         }
         enableEdgeToEdge()
         setContent {
             var query by rememberSaveable { mutableStateOf("") }
-            HostSettingsScreen(
-                state = settings.state.collectAsStateWithLifecycle().value,
-                query = query,
-                onQueryChange = { query = it },
-                onToggle = settings::setEnabled,
-                onOptions = settings::setOptions,
-                onKeywords = settings::setKeywords,
-                loadContacts = settings::contacts,
-                loadActivity = settings::activity,
-                protocol = settings.protocol,
-                pets = settings.pets,
-                mcp = settings.mcp,
-                rescan = settings.rescan,
-                directories = settings.directories,
-                onRefresh = settings::refresh,
-                featureFiles = settings.featureFiles,
-                onUiChange = settings::setUi,
-                onBugReports = settings::setBugReports,
-                onPickBackground = { uri -> settings.pickBackground(contentResolver, uri) },
-                onRemoveBackground = settings::removeBackground,
-                onUnlock = settings::unlock,
-                onCleanConfig = {
-                    settings.cleanConfig()
-                    restartHost(this)
-                },
-                onExportConfig = { exportConfig.launch(configFileName()) },
-                // With nothing to report the picker is not opened; the screen says so instead of writing an empty file.
-                onExportFailures = { if (settings.hasFailures()) exportFailures.launch(failuresFileName()) else settings.noFailures() },
-                onImportConfig = { importConfig.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
-                onDismissConfigNotice = settings::dismissConfigNotice,
-                onSafeMode = settings::setSafeMode,
-                onRestartHost = { restartHost(this) },
-                onClose = ::finish,
-                scripts = scripts,
-            )
+            CompositionLocalProvider(LocalUiWorker provides session.worker) {
+                HostSettingsScreen(
+                    state = settings.state.collectAsStateWithLifecycle().value,
+                    query = query,
+                    onQueryChange = { query = it },
+                    onToggle = settings::setEnabled,
+                    onOptions = settings::setOptions,
+                    onKeywords = settings::setKeywords,
+                    loadContacts = settings::contacts,
+                    loadActivity = settings::activity,
+                    protocol = settings.protocol,
+                    pets = settings.pets,
+                    mcp = settings.mcp,
+                    rescan = settings.rescan,
+                    directories = settings.directories,
+                    onRefresh = settings::refresh,
+                    featureFiles = settings.featureFiles,
+                    onUiChange = settings::setUi,
+                    onBugReports = settings::setBugReports,
+                    onPickBackground = { uri -> settings.pickBackground(contentResolver, uri) },
+                    onRemoveBackground = settings::removeBackground,
+                    onUnlock = settings::unlock,
+                    onCleanConfig = {
+                        settings.cleanConfig()
+                        restartHost(this)
+                    },
+                    onExportConfig = { exportConfig.launch(configFileName()) },
+                    // With nothing to report the picker is not opened; the screen says so instead of writing an empty file.
+                    onExportFailures = { if (settings.hasFailures()) exportFailures.launch(failuresFileName()) else settings.noFailures() },
+                    onImportConfig = { importConfig.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
+                    onDismissConfigNotice = settings::dismissConfigNotice,
+                    onSafeMode = settings::setSafeMode,
+                    onRestartHost = { restartHost(this) },
+                    onClose = ::finish,
+                    scripts = scripts,
+                )
+            }
         }
     }
 

@@ -3,6 +3,7 @@ package io.github.nuke.oss.app.shared.settings
 import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -156,7 +157,7 @@ fun List<String>.withAccentHistory(hex: String, presets: Set<String>): List<Stri
 }
 
 // What both settings screens do with the appearance: store changes, and take or drop the home background.
-internal class UiAppearance(private val store: UiConfigStore) {
+internal class UiAppearance(private val store: UiConfigStore, private val worker: CoroutineDispatcher = Dispatchers.IO) {
     val backgroundFile: File get() = store.backgroundFile
 
     fun read(): UiConfig = store.read()
@@ -165,7 +166,7 @@ internal class UiAppearance(private val store: UiConfigStore) {
 
     // Null when the image could not be read or stored; the previous background is then left as it was.
     suspend fun importBackground(resolver: ContentResolver, uri: Uri, current: UiConfig): UiConfig? =
-        withContext(Dispatchers.IO) {
+        withContext(worker) {
             try {
                 val revision = BackgroundImages.import(resolver, uri, store.backgroundFile)
                 current.copy(backgroundRevision = revision).also(store::write)

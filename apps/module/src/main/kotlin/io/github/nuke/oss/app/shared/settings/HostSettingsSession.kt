@@ -11,6 +11,8 @@ import io.github.nuke.oss.app.shared.diagnostics.DiagnosticsStore
 import io.github.nuke.oss.app.shared.environment.EnvironmentInfo
 import io.github.nuke.oss.app.shared.environment.ModuleVersion
 import io.github.nuke.oss.app.shared.init.SetupStore
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 
 // What a host adapter hands to the settings Activity that runs inside the same host process.
 internal class HostSettingsSession(
@@ -37,6 +39,7 @@ internal class HostSettingsSession(
     val rescan: ManualRescan? = null,
     val directories: MediaDirectories? = null,
     private val lifetime: io.github.nuke.oss.runtime.RuntimeLifetime? = null,
+    val worker: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val use = java.util.concurrent.atomic.AtomicReference<AutoCloseable?>()
     fun reserveLaunch(): Boolean {

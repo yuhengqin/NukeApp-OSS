@@ -4,7 +4,6 @@ import android.content.ContentResolver
 import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.lifecycle.ViewModel
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -81,12 +80,12 @@ internal sealed interface ConfigNotice {
 // Runs on the host main thread, in the same process as the features. Switches are written straight to the host's
 // private storage; the running features keep their state until the host restarts.
 internal class HostSettingsViewModel(private val session: HostSettingsSession?) : ViewModel() {
-    private val appearance = session?.let { UiAppearance(it.ui) }
+    private val appearance = session?.let { UiAppearance(it.ui, it.worker) }
     private val mutableState = MutableStateFlow(
         if (session == null) HostSettingsUiState(null, emptyList(), HostSession.UNAVAILABLE)
         else session.entries().let { entries ->
             HostSettingsUiState(
-                session.host, entries, HostSession.LIVE, UiAppearance(session.ui).read(), session.ui.backgroundFile,
+                session.host, entries, HostSession.LIVE, UiAppearance(session.ui, session.worker).read(), session.ui.backgroundFile,
                 session.setup.bugReports(), session.account(),
                 session.diagnostics.failures(), session.diagnostics.safeMode(),
                 keywords = session.promptKeywords?.read().orEmpty(),
@@ -126,7 +125,7 @@ internal class HostSettingsViewModel(private val session: HostSettingsSession?) 
 
     suspend fun exportConfig(resolver: ContentResolver, uri: Uri) {
         val target = session ?: return
-        val notice = withContext(Dispatchers.IO) {
+        val notice = withContext(target.worker) {
             try {
                 val text = target.config.export()
                 checkNotNull(resolver.openOutputStream(uri, "wt")) { "No output stream" }.use { it.write(text.toByteArray(Charsets.UTF_8)) }
@@ -156,7 +155,7 @@ internal class HostSettingsViewModel(private val session: HostSettingsSession?) 
         val features = target.entries()
         val failures = target.diagnostics.failures()
         val safeMode = mutableState.value.safeMode
-        val notice = withContext(Dispatchers.IO) {
+        val notice = withContext(target.worker) {
             try {
                 // Package lookups and the Dex counts are read here, off the main thread.
                 val environment = target.environment(ModuleVersion(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE.toLong()))
@@ -178,7 +177,7 @@ internal class HostSettingsViewModel(private val session: HostSettingsSession?) 
     // state until the host restarts; this screen shows the imported values at once.
     suspend fun importConfig(resolver: ContentResolver, uri: Uri) {
         val target = session ?: return
-        val text = withContext(Dispatchers.IO) { readConfig(resolver, uri) }
+        val text = withContext(target.worker) { readConfig(resolver, uri) }
             ?: return mutableState.update { it.copy(configNotice = ConfigNotice.ReadFailed) }
         val notice = try {
             ConfigNotice.Imported(target.config.import(text))
@@ -187,7 +186,7 @@ internal class HostSettingsViewModel(private val session: HostSettingsSession?) 
         }
         mutableState.update {
             it.copy(
-                configNotice = notice, features = target.entries(), ui = UiAppearance(target.ui).read(),
+                configNotice = notice, features = target.entries(), ui = UiAppearance(target.ui, target.worker).read(),
                 bugReports = target.setup.bugReports(), keywords = target.promptKeywords?.read().orEmpty(),
             )
         }
@@ -246,7 +245,7 @@ internal class HostSettingsViewModel(private val session: HostSettingsSession?) 
     // with the reason when there is no session or the host cannot answer.
     suspend fun contacts(): HostContactList {
         val target = session ?: throw HostContactsUnavailable("No session")
-        return withContext(Dispatchers.IO) { target.contacts.load() }
+        return withContext(target.worker) { target.contacts.load() }
     }
 
     // The host's protocol sender, when it has one.
@@ -268,7 +267,7 @@ internal class HostSettingsViewModel(private val session: HostSettingsSession?) 
     // session or the record does not read, with the reason as the message.
     suspend fun activity(featureId: String): List<ActivityRecord> {
         val target = session ?: throw IllegalStateException("No session")
-        return withContext(Dispatchers.IO) { target.activity.read(featureId) }
+        return withContext(target.worker) { target.activity.read(featureId) }
     }
 
     fun setBugReports(enabled: Boolean) {

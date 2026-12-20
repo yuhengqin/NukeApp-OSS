@@ -40,6 +40,10 @@ import io.github.nuke.oss.hook.api.HookSpec
 import io.github.nuke.oss.runtime.FeatureScope
 import io.github.nuke.oss.runtime.RuntimeFeature
 import io.github.nuke.oss.app.shared.environment.EnvironmentCollector
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.asCoroutineDispatcher
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 // Adds a NukeApp-OSS row to Douyin's settings screen. The row starts the host settings Activity again as a stub and
 // ModuleActivityHook swaps in the module's settings Activity, which then runs inside the host process and reads and
@@ -80,6 +84,14 @@ internal class SettingsEntry(
             try { name.toClass(hostClassLoader) } catch (_: ClassNotFoundException) { null }
         }
         check(activities.isNotEmpty()) { "No known Douyin settings Activity: ${SETTINGS_ACTIVITIES.joinToString()}" }
+        val settingsExecutor = Executors.newFixedThreadPool(4) { task ->
+            scope.lifetime.track(Thread(task, "nuke-settings-io").apply { isDaemon = true })
+        }
+        val settingsWorker = settingsExecutor.asCoroutineDispatcher()
+        scope.lifetime.own { deadline ->
+            settingsWorker.close()
+            check(settingsExecutor.awaitTermination(deadline.remainingMillis(), TimeUnit.MILLISECONDS)) { "Settings I/O workers did not terminate" }
+        }
         // Mira would rewire the module Activity's Resources to the host's AssetManager, so module IDs would resolve
         // against the host's table. Without this guard the screen cannot run, so a missing target fails the install.
         val miraResources = resolver.methods(hostClassLoader, SettingsQueries.MIRA_ACTIVITY_RESOURCES).single()
@@ -105,7 +117,7 @@ internal class SettingsEntry(
         fun injectIfReady(host: Activity) {
             if (!active.get() || host.isFinishing || host.isDestroyed) return
             val type = activities.firstOrNull { it.isInstance(host) } ?: return
-            inject(host, layout, layout.fieldsOf(type), activityHook, contacts, scope.lifetime)
+            inject(host, layout, layout.fieldsOf(type), activityHook, contacts, scope.lifetime, settingsWorker)
             if (layout.isInserted(host)) injected[host] = Unit
         }
         io.github.nuke.oss.app.shared.activity.ResumedActivity().install(scope, ID, resumedActivity = ::injectIfReady)
@@ -143,6 +155,7 @@ internal class SettingsEntry(
         activityHook: ModuleActivityHook,
         contacts: HostContacts,
         lifetime: io.github.nuke.oss.runtime.RuntimeLifetime,
+        worker: CoroutineDispatcher,
     ) {
         if (layout.isInserted(activity)) return
         val module = moduleContext(activity) ?: return
@@ -175,6 +188,7 @@ internal class SettingsEntry(
             rescan = rescan,
             directories = directories,
             lifetime = lifetime,
+            worker = worker,
         )
         // A debug build is reinstalled under the same version name, so a host process still running the earlier code can
         // find the installed resources renumbered; the row is skipped then rather than failing the host's screen.

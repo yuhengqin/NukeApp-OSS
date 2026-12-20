@@ -1,5 +1,6 @@
 package io.github.nuke.oss.ui.hostsettings
 
+import io.github.nuke.oss.ui.LocalUiWorker
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -84,7 +85,6 @@ import io.github.nuke.oss.ui.home.HomeTileGroup
 import io.github.nuke.oss.ui.home.NukeThemed
 import io.github.nuke.oss.ui.home.SearchBackHandler
 import io.github.nuke.oss.ui.home.inGroups
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import io.github.nuke.oss.designsystem.NukeDialogAccentButton
 import io.github.nuke.oss.designsystem.NukeDialogBodyText
@@ -404,6 +404,7 @@ private fun HostSettingsUiState.isLocked(feature: HostFeature): Boolean =
 // the card names the module or the host instead of guessing an account. The avatar opens the device trust checks.
 @Composable
 private fun ProfileCard(state: HostSettingsUiState) {
+    val worker = LocalUiWorker.current
     val context = LocalContext.current
     val hostLabel = remember(context) { context.applicationInfo.loadLabel(context.packageManager).toString() }
     var showTrust by remember { mutableStateOf(false) }
@@ -432,14 +433,15 @@ private fun ProfileCard(state: HostSettingsUiState) {
         }
     }
     if (showTrust) {
-        DeviceTrustDialog(load = { withContext(Dispatchers.IO) { DeviceTrust.check() } }, onDismiss = { showTrust = false })
+        DeviceTrustDialog(load = { withContext(worker) { DeviceTrust.check() } }, onDismiss = { showTrust = false })
     }
 }
 
 @Composable
 private fun AccountAvatar(urls: List<String>) {
+    val worker = LocalUiWorker.current
     val image by produceState<ImageBitmap?>(null, urls) {
-        value = withContext(Dispatchers.IO) { fetchAvatar(urls) }
+        value = withContext(worker) { fetchAvatar(urls) }
     }
     image?.let { Image(it, null, Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop) }
 }

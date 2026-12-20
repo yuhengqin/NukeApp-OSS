@@ -1,5 +1,6 @@
 package io.github.nuke.oss.ui.hostsettings
 
+import io.github.nuke.oss.ui.LocalUiWorker
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentValues
@@ -51,7 +52,6 @@ import java.io.IOException
 import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.Base64
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -113,6 +113,7 @@ private class PacketReply(val bytes: ByteArray, val hex: String, val status: Lon
 // request already handed to the host.
 @Composable
 internal fun ProtocolSenderDialog(console: ProtocolConsole, onDismiss: () -> Unit) {
+    val worker = LocalUiWorker.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val clipboard = remember { context.getSystemService(ClipboardManager::class.java) }
@@ -144,7 +145,7 @@ internal fun ProtocolSenderDialog(console: ProtocolConsole, onDismiss: () -> Uni
     }
 
     LaunchedEffect(Unit) {
-        account = withContext(Dispatchers.IO) { console.account() }
+        account = withContext(worker) { console.account() }
         if (account == null) notice = context.getString(R.string.host_packet_no_account)
     }
     val draft = PacketDraft(revision, cmd, inbox, bodyTag.takeIf { mode == 1 }, encoding, input, imported)
@@ -153,7 +154,7 @@ internal fun ProtocolSenderDialog(console: ProtocolConsole, onDismiss: () -> Uni
         invalid = null
         delay(PREVIEW_DELAY_MILLIS)
         try {
-            val prepared = withContext(Dispatchers.Default) {
+            val prepared = withContext(worker) {
                 val command = draft.cmd.trim().toIntOrNull()?.takeIf { it > 0 } ?: throw PacketTextException(PacketTextProblem.COMMAND)
                 val inboxType = draft.inbox.trim().toIntOrNull()?.takeIf { it >= 0 } ?: throw PacketTextException(PacketTextProblem.INBOX)
                 val tag = draft.bodyTag?.let { it.trim().toIntOrNull()?.takeIf { value -> value in 1..MAX_TAG } ?: throw PacketTextException(PacketTextProblem.TAG) }
@@ -196,8 +197,8 @@ internal fun ProtocolSenderDialog(console: ProtocolConsole, onDismiss: () -> Uni
         notice = null
         scope.launch {
             try {
-                when (val result = withContext(Dispatchers.IO) { console.send(owner, prepared.cmd, prepared.inbox, prepared.body) }) {
-                    is ConsoleReply.Response -> reply = withContext(Dispatchers.Default) {
+                when (val result = withContext(worker) { console.send(owner, prepared.cmd, prepared.inbox, prepared.body) }) {
+                    is ConsoleReply.Response -> reply = withContext(worker) {
                         PacketReply(result.bytes, PacketText.hex(result.bytes, RESPONSE_PREVIEW_BYTES), result.status, result.error)
                     }
                     is ConsoleReply.Failed -> notice = "${result.code}: ${result.message}" + (result.hostCode?.let { " (hostCode=$it)" } ?: "")
@@ -222,7 +223,7 @@ internal fun ProtocolSenderDialog(console: ProtocolConsole, onDismiss: () -> Uni
         preview = null
         scope.launch {
             try {
-                imported = withContext(Dispatchers.Default) { PacketText.decode(text, pasteEncoding) }
+                imported = withContext(worker) { PacketText.decode(text, pasteEncoding) }
                 input = ""
                 revision++
                 reply = null
@@ -238,7 +239,7 @@ internal fun ProtocolSenderDialog(console: ProtocolConsole, onDismiss: () -> Uni
         busy = true
         scope.launch {
             try {
-                val path = withContext(Dispatchers.IO) { saveResponse(context, bytes) }
+                val path = withContext(worker) { saveResponse(context, bytes) }
                 notice = context.getString(R.string.host_packet_saved, path)
             } catch (error: IOException) {
                 notice = errorText(error)

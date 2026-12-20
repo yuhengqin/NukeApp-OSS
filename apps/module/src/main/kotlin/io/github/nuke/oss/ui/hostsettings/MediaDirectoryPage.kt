@@ -1,5 +1,6 @@
 package io.github.nuke.oss.ui.hostsettings
 
+import io.github.nuke.oss.ui.LocalUiWorker
 import android.content.ActivityNotFoundException
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -25,12 +26,12 @@ import io.github.nuke.oss.designsystem.NukeDivider
 import io.github.nuke.oss.designsystem.NukeSettingGroup
 import io.github.nuke.oss.designsystem.NukeSettingRow
 import io.github.nuke.oss.ui.home.HomePage
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
 internal fun MediaDirectoryPage(directories: MediaDirectories, back: (Offset) -> Unit) {
+    val worker = LocalUiWorker.current
     val resolver = LocalContext.current.contentResolver
     val scope = rememberCoroutineScope()
     var picking by rememberSaveable { mutableStateOf<MediaCategory?>(null) }
@@ -43,7 +44,7 @@ internal fun MediaDirectoryPage(directories: MediaDirectories, back: (Offset) ->
         if (category != null && uri != null) scope.launch {
             saving = true
             try {
-                withContext(Dispatchers.IO) { MediaTrees.persist(resolver, uri) }
+                withContext(worker) { MediaTrees.persist(resolver, uri) }
                 directories.select(category, uri.toString())
                 revision++
             } catch (_: DirectoryUnavailable) {
@@ -75,7 +76,7 @@ internal fun MediaDirectoryPage(directories: MediaDirectories, back: (Offset) ->
                         is MediaDirectory.Custom -> {
                             val missing = stringResource(R.string.host_media_reselect)
                             val name by produceState(stringResource(R.string.host_media_checking), directory, revision) {
-                                value = withContext(Dispatchers.IO) {
+                                value = withContext(worker) {
                                     try { MediaTrees.open(resolver, directory.tree).name } catch (_: DirectoryUnavailable) { missing }
                                 }
                             }

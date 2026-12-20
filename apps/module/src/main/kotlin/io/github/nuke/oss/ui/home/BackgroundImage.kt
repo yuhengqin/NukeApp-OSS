@@ -7,7 +7,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
-import kotlinx.coroutines.Dispatchers
+import io.github.nuke.oss.ui.LocalUiWorker
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -15,10 +15,11 @@ import java.io.File
 // there is no background, and when the file cannot be decoded as an image.
 @Composable
 internal fun rememberBackgroundImage(file: File?, revision: Long): State<ImageBitmap?> {
+    val worker = LocalUiWorker.current
     val metrics = LocalContext.current.resources.displayMetrics
     val target = maxOf(metrics.widthPixels, metrics.heightPixels)
     return produceState<ImageBitmap?>(null, file, revision, target) {
-        value = if (file == null || revision == 0L) null else withContext(Dispatchers.IO) { decode(file, target) }
+        value = if (file == null || revision == 0L) null else withContext(worker) { decode(file, target) }
     }
 }
 

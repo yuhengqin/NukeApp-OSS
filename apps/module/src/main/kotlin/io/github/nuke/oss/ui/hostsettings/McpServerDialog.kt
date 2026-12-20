@@ -1,5 +1,6 @@
 package io.github.nuke.oss.ui.hostsettings
 
+import io.github.nuke.oss.ui.LocalUiWorker
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
@@ -61,7 +62,6 @@ import io.github.nuke.oss.designsystem.NukeTextField
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -109,6 +109,7 @@ internal fun mcpProblemText(problem: McpProblem): Int = when (problem) {
 // the feature switch does. A token's text is shown once, right after it is made or given a new secret.
 @Composable
 internal fun McpServerDialog(console: McpConsole, loadContacts: suspend () -> HostContactList, onDismiss: () -> Unit) {
+    val worker = LocalUiWorker.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var page by remember { mutableStateOf(McpPage.MAIN) }
@@ -124,8 +125,8 @@ internal fun McpServerDialog(console: McpConsole, loadContacts: suspend () -> Ho
     // The lists that show what the server did are read again whenever they come into view.
     LaunchedEffect(page) {
         if (page == McpPage.MAIN || page == McpPage.CALLS) {
-            state = withContext(Dispatchers.IO) { console.state() }
-            account = withContext(Dispatchers.IO) { console.account() }
+            state = withContext(worker) { console.state() }
+            account = withContext(worker) { console.account() }
         }
     }
     LaunchedEffect(Unit) {
@@ -157,14 +158,14 @@ internal fun McpServerDialog(console: McpConsole, loadContacts: suspend () -> Ho
         page = next
     }
 
-    fun setLan(enabled: Boolean) = change { state = withContext(Dispatchers.IO) { console.setLan(enabled) } }
+    fun setLan(enabled: Boolean) = change { state = withContext(worker) { console.setLan(enabled) } }
 
     val current = state
     val editing = edit
     when {
         page == McpPage.PORT && current != null -> PortDialog(current.port, notice, busy, onBack = { open(McpPage.MAIN) }) { port ->
             change {
-                state = withContext(Dispatchers.IO) { console.setPort(port) }
+                state = withContext(worker) { console.setPort(port) }
                 open(McpPage.MAIN)
             }
         }
@@ -189,19 +190,19 @@ internal fun McpServerDialog(console: McpConsole, loadContacts: suspend () -> Ho
                 change {
                     val draft = editing.checked()
                     if (editing.id == null) {
-                        val made = withContext(Dispatchers.IO) { console.create(draft) }
+                        val made = withContext(worker) { console.create(draft) }
                         state = made.state
                         issued = made.text
                         open(McpPage.ISSUED)
                     } else {
-                        state = withContext(Dispatchers.IO) { console.update(editing.id, draft) }
+                        state = withContext(worker) { console.update(editing.id, draft) }
                         open(McpPage.MAIN)
                     }
                 }
             },
             onRenew = { id ->
                 change {
-                    val made = withContext(Dispatchers.IO) { console.renew(id) }
+                    val made = withContext(worker) { console.renew(id) }
                     state = made.state
                     issued = made.text
                     open(McpPage.ISSUED)
@@ -209,7 +210,7 @@ internal fun McpServerDialog(console: McpConsole, loadContacts: suspend () -> Ho
             },
             onRevoke = { id ->
                 change {
-                    state = withContext(Dispatchers.IO) { console.revoke(id) }
+                    state = withContext(worker) { console.revoke(id) }
                     open(McpPage.MAIN)
                 }
             },
