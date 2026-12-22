@@ -88,7 +88,7 @@ android {
         applicationId = "io.github.nuke.oss.patcher"
         minSdk = 28
         targetSdk = 37
-        versionCode = 4
+        versionCode = 5
         versionName = rootProject.version.toString()
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }

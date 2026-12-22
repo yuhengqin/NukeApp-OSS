@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Release notes of a v* tag: the commits since the previous v* tag, what each APK is for and the compare link. CI writes
+# Release notes of a v* tag: the commits since the previous version tag, what each APK is for and the compare link. CI writes
 # them as Markdown for the GitHub release and posts them to Telegram with the APKs. Runs inside a full clone with tags.
 import argparse
 import glob
@@ -23,7 +23,7 @@ def git(*args):
 
 
 def release(tag):
-    found = subprocess.run(["git", "describe", "--tags", "--abbrev=0", "--match", "v*", f"{tag}^"],
+    found = subprocess.run(["git", "describe", "--tags", "--abbrev=0", "--match", "[vV]*", f"{tag}^"],
                            capture_output=True, text=True)
     previous = found.stdout.strip() if found.returncode == 0 else None
     span = f"{previous}..{tag}" if previous else tag

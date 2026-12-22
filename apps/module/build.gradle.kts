@@ -60,7 +60,7 @@ val releaseSignerDigest: String? = releaseSigning?.let { key ->
 
 val moduleVersionCode = providers.gradleProperty("nuke.versionCode").map { raw ->
     raw.trim().toIntOrNull()?.takeIf { it > 0 } ?: error("nuke.versionCode must be a positive integer: $raw")
-}.orElse(7).get()
+}.orElse(8).get()
 
 val moduleVersionName = providers.gradleProperty("nuke.versionName").map { raw ->
     raw.trim().takeIf { it.isNotEmpty() } ?: error("nuke.versionName must not be blank")

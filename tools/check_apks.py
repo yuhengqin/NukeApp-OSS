@@ -497,7 +497,7 @@ def main():
                      "Lio/github/nuke/oss/app/tiktok/protocol/NativeProtocolException;"):
         assert required in module, f"Hook backend or JNI class stripped or renamed: {required}"
     with ZipFile(args.patcher) as archive:
-        patch_manifest, patch_activities = check_launcher(archive, patcher, "io.github.nuke.oss.patcher", 4)
+        patch_manifest, patch_activities = check_launcher(archive, patcher, "io.github.nuke.oss.patcher", 5)
         assert not any(tag == "meta-data" and str(attrs.get("name", (0, ""))[1]).startswith("xposed")
                        for tag, attrs in patch_manifest), "Patcher must not contain Xposed manifest metadata"
         patch_resources = check_patcher_resources(archive)

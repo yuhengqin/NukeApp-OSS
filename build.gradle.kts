@@ -11,7 +11,7 @@ plugins {
 
 allprojects {
     group = "io.github.nuke.oss"
-    version = "1.0"
+    version = "1.1.0"
 }
 
 // The release key both applications sign with, named by signing.storeFile, storePassword, keyAlias and keyPassword in
@@ -158,7 +158,7 @@ tasks.register("checkApks") {
 val releaseKeyed = extra["releaseSigning"] != null
 val moduleVersionCode = providers.gradleProperty("nuke.versionCode").map { raw ->
     raw.trim().toIntOrNull()?.takeIf { it > 0 } ?: error("nuke.versionCode must be a positive integer: $raw")
-}.orElse(7)
+}.orElse(8)
 
 for ((buildType, taskBuildType) in listOf("debug" to "Debug", "release" to "Release")) {
     tasks.register<Exec>("check${taskBuildType}Apk") {
