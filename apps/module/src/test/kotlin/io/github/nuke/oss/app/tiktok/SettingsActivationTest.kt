@@ -172,7 +172,7 @@ class SettingsActivationTest : HookHarness() {
             "OpenExternalLinks", "AlwaysShowProgress", "CleanShareLink",
             "BlockEmptyCommentInput", "BlockNotificationPrompts", "AllowCaptionCopy",
             "DownloadOriginalVideo", "CommentOriginalImage", "BypassListenFilter",
-            "HideTeenModeDialog", "ForceHighVideoQuality", "BlockReadStatusUpload", "CustomPlaybackSpeed",
+            "HideTeenModeDialog", "HideRelatedRecommendations", "ForceHighVideoQuality", "BlockReadStatusUpload", "CustomPlaybackSpeed",
             "OfflineCacheCount", "ShowPreciseCounts", "LongVideoNotice", "ConfirmBeforeActions", "CommentPreciseTime",
             "CustomCommentStyle", "LongPressSpeed", "SkipChapterAds", "PauseOnCommentOpen", "KeepAutoplayOn",
         )
@@ -185,7 +185,7 @@ class SettingsActivationTest : HookHarness() {
         assertEquals(tasks + "ShareFriendGroups", bound)
         val rebind = setOf(
             "ShareFriendGroups",
-            "HideFeedAvatarFollow", "HideMessageTopFriends", "HideRelatedRecommendations",
+            "HideFeedAvatarFollow", "HideMessageTopFriends",
             "AllowAnyForward", "HideCommentSearch", "AutoOriginalMedia",
             "RemoveShortDramaAds", "HideChatQuickEmoji", "ShowHiddenEmoji", "DanmakuBlockWords", "FilterFeedVideos",
             "TrimProfileTabs", "HideAvatarRings", "TrimLongPressPanel", "PortraitVideoSize", "TrimSharePanel",

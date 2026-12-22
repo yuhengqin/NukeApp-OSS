@@ -1,38 +1,49 @@
 package io.github.nuke.oss.app.tiktok.feature.feed
 
-import com.highcapable.kavaref.KavaRef.Companion.resolve
-import com.highcapable.kavaref.extension.toClass
+import io.github.nuke.oss.app.shared.dex.DexResolver
+import io.github.nuke.oss.app.shared.dex.UsesDexQueries
+import io.github.nuke.oss.app.shared.dex.methods
 import io.github.nuke.oss.app.shared.registry.HookEntry
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeature
 import io.github.nuke.oss.app.tiktok.feature.TikTokFeatureServices
-import io.github.nuke.oss.hook.api.CallOutcome
+import io.github.nuke.oss.app.tiktok.query.FeedQueries
 import io.github.nuke.oss.hook.api.HookCapability
 import io.github.nuke.oss.hook.api.HookSpec
 import io.github.nuke.oss.runtime.FeatureScope
 import io.github.nuke.oss.runtime.RuntimeFeature
+import java.lang.reflect.Modifier
 
-// Tapping a video's description opens a list of related videos in the feed adapter. That adapter reports no items,
-// so the list never fills. The home feed's own recommendations and search suggestions use other adapters.
+// The panel and the two-column home feed share C2Adapter. Decline the panel action instead of emptying that adapter.
 @HookEntry
-internal class HideRelatedRecommendations(private val hostClassLoader: ClassLoader) : RuntimeFeature {
+internal class HideRelatedRecommendations(
+    private val resolver: DexResolver,
+    private val hostClassLoader: ClassLoader,
+) : RuntimeFeature, UsesDexQueries {
     override val id = "HideRelatedRecommendations"
+    override val dexQueries = listOf(FeedQueries.CAPTION_RELATED_PANEL)
 
     override fun install(scope: FeatureScope) {
-        val itemCount = FEED_ADAPTER.toClass(hostClassLoader).resolve().firstMethod { name = "getItemCount"; emptyParameters() }.self
-        check(itemCount.returnType == Int::class.javaPrimitiveType) { "$FEED_ADAPTER.getItemCount returns ${itemCount.returnType.name}" }
-        itemCount.isAccessible = true
-        scope.hooks.install(itemCount, HookSpec(
-            id = "EmptyRelated",
-            requiredCapabilities = setOf(HookCapability.OUTCOME_REWRITE),
-            after = { call -> if (call.outcome is CallOutcome.Returned) call.returnValue(0) },
+        val panel = resolver.methods(hostClassLoader, dexQueries).single()
+        val types = panel.parameterTypes
+        check(Modifier.isStatic(panel.modifiers) && panel.returnType.isEnum && types.size == 4 &&
+            types[2] == String::class.java && types[3] == String::class.java) {
+            "${panel.declaringClass.name}.${panel.name} is not a caption panel handler"
+        }
+        scope.hooks.install(panel, HookSpec(
+            id = "SkipCaptionRecommendations",
+            requiredCapabilities = setOf(HookCapability.EARLY_RETURN),
+            before = { call ->
+                // A null result lets Mensa continue to its ordinary text expansion handler.
+                when (call.argument(2)) {
+                    "click_caption", "click_btn", "click_blank" -> call.returnEarly(null)
+                }
+            },
         ))
     }
 
     companion object : TikTokFeature {
-        private const val FEED_ADAPTER = "com.ss.android.ugc.aweme.o.c2feed.core.C2Adapter"
-
         override fun create(services: TikTokFeatureServices) = with(services) {
-            listOf(HideRelatedRecommendations(hostClassLoader))
+            listOf(HideRelatedRecommendations(resolver, hostClassLoader))
         }
     }
 }

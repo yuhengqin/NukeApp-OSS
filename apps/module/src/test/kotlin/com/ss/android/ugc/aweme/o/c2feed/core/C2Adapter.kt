@@ -1,6 +1,6 @@
 package com.ss.android.ugc.aweme.o.c2feed.core
 
-// Test stand-in for the host feed adapter that HideRelatedRecommendations loads by name.
-class C2Adapter(private val items: Int) {
+// The home feed inherits getItemCount from the same adapter as the related video panel.
+open class C2Adapter(private val items: Int) {
     fun getItemCount(): Int = items
 }

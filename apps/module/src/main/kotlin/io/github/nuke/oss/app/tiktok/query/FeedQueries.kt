@@ -118,6 +118,15 @@ internal object FeedQueries {
         gates.single().descriptor
     }
 
+    // The caption handler passes the click source to the related video panel before reporting a handled event.
+    val CAPTION_RELATED_PANEL = method {
+        matcher {
+            modifiers(Modifier.STATIC)
+            paramTypes("com.ss.android.ugc.aweme.feed.mensa.model.MensaContext", null, "java.lang.String", "java.lang.String")
+            usingEqStrings("dpp_from_preload", "video_more", "video_title_function")
+        }
+    }
+
     // The home feed panel's two receivers of a video list, found the way the old module does: the refresh path logs
     // "filterRecommendFeedRefreshAweme: deleteAweme, aid =" and the load-more path logs "FullFeedFragmentPanel receive".
     // Both take the incoming videos as their first parameter, before the panel shows them.

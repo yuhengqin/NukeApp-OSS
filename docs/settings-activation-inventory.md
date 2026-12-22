@@ -39,7 +39,7 @@
 | F026 | 评论 · 复制评论去掉作者名 | `CleanCommentCopy` | 下次事件 | 下次复制评论。既有剪贴板内容不改。 | [CleanCommentCopy.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/comment/CleanCommentCopy.kt) L33 |
 | F027 | 应用与系统 · 允许相册二维码扫码 | `AllowAlbumQrScan` | 下次事件 | 下次相册扫码判断。已完成的识别不重试，保留构造参数原值。 | [AllowAlbumQrScan.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/general/AllowAlbumQrScan.kt) L26 |
 | F028 | 应用与系统 · 直接打开第三方链接 | `OpenExternalLinks` | 下次事件 | 下一次链接加载，当前页面不跳转、不重载。 | [OpenExternalLinks.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/general/OpenExternalLinks.kt) L20 |
-| F029 | 推荐流 · 屏蔽相关推荐 | `HideRelatedRecommendations` | 新数据或重绑 | 下次推荐列表重算条数。现有列表需重绑，不能只改已画出的行数。 | [HideRelatedRecommendations.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/feed/HideRelatedRecommendations.kt) L20 |
+| F029 | 推荐流 · 屏蔽相关推荐 | `HideRelatedRecommendations` | 下次事件 | 下次点击视频描述时拦截相关推荐面板的打开操作，保留普通文案展开和首页双列推荐。 | [HideRelatedRecommendations.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/feed/HideRelatedRecommendations.kt) L28 |
 | F041 | 播放控制 · 始终显示进度条 | `AlwaysShowProgress` | 下次事件 | 下次判断是否显示进度条。需等布局更新才能看到，不重置当前播放。 | [AlwaysShowProgress.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/playback/AlwaysShowProgress.kt) L25 |
 | F048 | 分享与转发 · 分享链接净化 | `CleanShareLink` | 下次事件 | 下次复制分享链接。已写入剪贴板的文本保留。 | [CleanShareLink.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/feed/CleanShareLink.kt) L40 |
 | F058 | 分享与转发 · 强制转发 | `AllowAnyForward` | 新数据或重绑 | 下次生成消息转发菜单。已有菜单重开后再判断，不重放任何转发。 | [AllowAnyForward.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/chat/AllowAnyForward.kt) L26 |

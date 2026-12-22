@@ -148,8 +148,8 @@ private fun mainTiming(id: String): ActivationTiming = when (id) {
     FixedResultIds.ALLOW_CAPTION_COPY, "KeepViewOnceMessages", "CleanCommentCopy",
     "AllowAlbumQrScan", "OpenExternalLinks", "AlwaysShowProgress", "CleanShareLink",
     BlockEmptyCommentInput.ID, "BlockNotificationPrompts", "DownloadOriginalVideo",
-    "CommentOriginalImage", "BypassListenFilter", "HideTeenModeDialog" -> ActivationTiming.NEXT_EVENT
-    "HideFeedAvatarFollow", "HideMessageTopFriends", "HideRelatedRecommendations",
+    "CommentOriginalImage", "BypassListenFilter", "HideTeenModeDialog", "HideRelatedRecommendations" -> ActivationTiming.NEXT_EVENT
+    "HideFeedAvatarFollow", "HideMessageTopFriends",
     "AllowAnyForward", "HideCommentSearch", "AutoOriginalMedia" -> ActivationTiming.REBIND
     HideHomeTabs.TOP_ID, HideHomeTabs.BOTTOM_ID, "TransparentBottomBar" -> RESTART
     else -> error("Missing activation policy for $id")

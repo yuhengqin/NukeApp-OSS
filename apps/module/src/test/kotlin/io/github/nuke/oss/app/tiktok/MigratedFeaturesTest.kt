@@ -554,13 +554,51 @@ class MigratedFeaturesTest {
         assertNull(OpenExternalLinks.unwrapSecurityLink("https://seclink.bytedance.com?app_version=1&target=&x=2"))
     }
 
-    @Test fun `the related list adapter reports no items while enabled`() {
-        val feature = HideRelatedRecommendations(loader)
+    class HomeFeedAdapter : C2Adapter(7)
+
+    enum class CaptionResult { VIDEO_MORE }
+
+    class Caption {
+        var opens = 0
+
+        companion object {
+            @JvmStatic fun open(context: Caption, event: Any, source: String?, request: String): CaptionResult {
+                context.opens++
+                return CaptionResult.VIDEO_MORE
+            }
+        }
+    }
+
+    private val panel = method(Caption::class.java, "open", Caption::class.java, Any::class.java, String::class.java, String::class.java)
+
+    private fun hideRelated(target: Method = panel) =
+        HideRelatedRecommendations(resolver(FeedQueries.CAPTION_RELATED_PANEL to listOf(target)), loader)
+
+    @Test fun `hiding related videos preserves the home feed item count`() {
+        val feature = hideRelated()
         enable(feature)
         val count = method(C2Adapter::class.java, "getItemCount")
-        assertEquals(0, backend.call(count, C2Adapter(7)))
-        disable(feature)
+        assertEquals(7, backend.call(count, HomeFeedAdapter()))
         assertEquals(7, backend.call(count, C2Adapter(7)))
+    }
+
+    @Test fun `only caption actions decline the related panel and disabling restores the handler`() {
+        val feature = hideRelated()
+        val caption = Caption()
+        fun click(source: String?) = backend.call(panel, null, caption, Any(), source, "request")
+        enable(feature)
+        for (source in listOf("click_caption", "click_btn", "click_blank")) assertNull(click(source))
+        assertEquals(0, caption.opens)
+        for (source in listOf("click_at", "click_hashtag", "click_word", "ai_parse", "unknown", null)) {
+            assertEquals(CaptionResult.VIDEO_MORE, click(source))
+        }
+        disable(feature)
+        assertEquals(CaptionResult.VIDEO_MORE, click("click_caption"))
+        assertTrue(failures.isEmpty())
+    }
+
+    @Test fun `an incompatible panel target never falls back to the feed adapter`() {
+        failsToInstall(hideRelated(method(C2Adapter::class.java, "getItemCount")), "not a caption panel handler")
     }
 
     @Test fun `every report feature has a unique id and a settings label`() {
