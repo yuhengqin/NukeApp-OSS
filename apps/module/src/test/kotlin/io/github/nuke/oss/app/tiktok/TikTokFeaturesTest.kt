@@ -35,6 +35,11 @@ class TikTokFeaturesTest {
         val pauses = ArrayList<Boolean>()
         var current: Aweme? = Aweme()
         var broken = false
+        var allowPlayback = true
+        fun onStop() {}
+        fun onResume() {}
+        fun onDestroyView() {}
+        fun checkCanPlay(video: Aweme, reason: Int): Boolean = allowPlayback
         fun onDoubleTap(event: String) {}
         fun handleVideoEvent(event: VideoEvent) { events += event }
         fun onVideoPlayerEvent(event: PlayerEvent) {}
@@ -111,16 +116,115 @@ class TikTokFeaturesTest {
         assertEquals(1, panel.pauses.size)
     }
 
-    @Test fun `resume events are dropped and other video events pass`() {
+    private fun Panel.lifecycle(name: String) {
+        backend.call(panelType.getDeclaredMethod(name), this)
+    }
+
+    private fun Panel.canPlay(video: Aweme, reason: Int): Boolean {
+        val gate = panelType.getDeclaredMethod("checkCanPlay", Aweme::class.java, Int::class.javaPrimitiveType)
+        return backend.call(gate, this, video, reason) as Boolean
+    }
+
+    @Test fun `cold start and adjacent surfaces reach the feed even when automatic resume is blocked`() {
+        enable(BlockForegroundPlaybackResume(resolver, loader))
+        val panel = Panel()
+        panel.lifecycle("onResume")
+        val first = VideoEvent(0, panel.current)
+        val adjacent = VideoEvent(0, Aweme())
+        val comment = VideoEvent(7, panel.current)
+        for (event in listOf(first, adjacent, comment)) call(TikTokQueries.VIDEO_EVENT, panel, event)
+        assertEquals(listOf(first, adjacent, comment), panel.events)
+        assertTrue(panel.canPlay(panel.current!!, 3))
+        assertTrue(panel.canPlay(panel.current!!, 1))
+        assertTrue(panel.pauses.isEmpty())
+        assertTrue(failures.isEmpty())
+    }
+
+    @Test fun `returning to the stopped video pauses it once without discarding surface events`() {
         val feature = BlockForegroundPlaybackResume(resolver, loader)
         enable(feature)
         val panel = Panel()
-        call(TikTokQueries.VIDEO_EVENT, panel, VideoEvent(0, null))
-        call(TikTokQueries.VIDEO_EVENT, panel, VideoEvent(7, null))
-        assertEquals(listOf(7), panel.events.map { it.type })
+        panel.lifecycle("onStop")
+        val other = Panel().also { it.current = panel.current }
+        other.lifecycle("onResume")
+        assertTrue(other.canPlay(other.current!!, 1))
+        assertTrue(other.pauses.isEmpty())
+        panel.lifecycle("onResume")
+        val adjacent = VideoEvent(0, Aweme())
+        val current = VideoEvent(0, panel.current)
+        assertFalse(panel.canPlay(panel.current!!, 1))
+        call(TikTokQueries.VIDEO_EVENT, panel, adjacent)
+        assertTrue(panel.canPlay(adjacent.aweme!!, 3))
+        call(TikTokQueries.VIDEO_EVENT, panel, current)
+        assertFalse(panel.canPlay(panel.current!!, 3))
+        assertTrue(panel.canPlay(panel.current!!, 1))
+        assertTrue(panel.canPlay(panel.current!!, 3))
+        panel.lifecycle("onResume")
+        assertEquals(listOf(true), panel.pauses)
+        assertEquals(listOf(adjacent, current), panel.events)
+        panel.lifecycle("onStop")
         disable(feature)
-        call(TikTokQueries.VIDEO_EVENT, panel, VideoEvent(0, null))
-        assertEquals(listOf(7, 0), panel.events.map { it.type })
+        assertEquals(FeatureState.ACTIVE, manager.setEnabled(feature.id, true).state)
+        panel.lifecycle("onResume")
+        assertTrue(panel.canPlay(panel.current!!, 1))
+        assertEquals(listOf(true), panel.pauses)
+        assertTrue(failures.isEmpty())
+    }
+
+    @Test fun `a new video or recreated view never inherits a previous stop`() {
+        enable(BlockForegroundPlaybackResume(resolver, loader))
+        val panel = Panel()
+        panel.lifecycle("onStop")
+        panel.current = Aweme()
+        panel.lifecycle("onResume")
+        assertTrue(panel.canPlay(panel.current!!, 3))
+        panel.lifecycle("onStop")
+        panel.lifecycle("onDestroyView")
+        panel.lifecycle("onResume")
+        assertTrue(panel.canPlay(panel.current!!, 3))
+        panel.current = null
+        panel.lifecycle("onStop")
+        panel.lifecycle("onResume")
+        assertTrue(panel.pauses.isEmpty())
+        assertTrue(failures.isEmpty())
+    }
+
+    @Test fun `a surface can be the only return request but later playback and scrolling are unaffected`() {
+        var now = 0L
+        enable(BlockForegroundPlaybackResume(resolver, loader) { now })
+        val panel = Panel()
+        val video = panel.current!!
+        panel.lifecycle("onStop")
+        now += 60_000
+        panel.lifecycle("onResume")
+        now += 50
+        assertFalse(panel.canPlay(video, 3))
+        assertTrue(panel.canPlay(video, 3))
+        panel.lifecycle("onStop")
+        panel.lifecycle("onResume")
+        assertTrue(panel.canPlay(video, 4))
+        assertTrue(panel.canPlay(video, 3))
+        panel.lifecycle("onStop")
+        panel.lifecycle("onResume")
+        now += 5_000
+        assertTrue(panel.canPlay(video, 1))
+        assertEquals(listOf(true), panel.pauses)
+        assertTrue(failures.isEmpty())
+    }
+
+    @Test fun `a denied or off-thread playback check cannot pause the visible player`() {
+        enable(BlockForegroundPlaybackResume(resolver, loader))
+        val panel = Panel()
+        val video = panel.current!!
+        panel.lifecycle("onStop")
+        panel.lifecycle("onResume")
+        val background = java.util.concurrent.FutureTask { panel.canPlay(video, 3) }
+        Thread(background).start()
+        assertTrue(background.get())
+        panel.allowPlayback = false
+        assertFalse(panel.canPlay(video, 3))
+        assertTrue(panel.pauses.isEmpty())
+        assertTrue(failures.isEmpty())
     }
 
     @Test fun `the not-followed state is reported as followed`() {
@@ -161,7 +265,7 @@ class TikTokFeaturesTest {
         assertEquals(0, backend.call(get, service))
     }
 
-    @Test fun `a host event without the expected member fails the install`() {
+    @Test fun `a mismatched panel contract fails before attaching lifecycle hooks`() {
         val missing = DexResolver(object : DexCache {
             override fun get(key: String): String? = null
             override fun put(key: String, descriptor: String) {}
@@ -170,7 +274,7 @@ class TikTokFeaturesTest {
         manager.register(feature)
         val status = manager.setEnabled(feature.id, true)
         assertEquals(FeatureState.FAILED, status.state)
-        assertTrue(status.reason!!.contains("type"))
+        assertTrue(status.reason!!.contains("pause signature"))
         assertEquals(0, backend.attachments.get())
     }
 

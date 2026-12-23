@@ -89,7 +89,7 @@
     <string name="host_feature_pause_completed">Pause when playback ends</string>
     <string name="host_feature_pause_completed_description">Pauses the current video when it finishes instead of looping it.</string>
     <string name="host_feature_block_resume">Block automatic resume</string>
-    <string name="host_feature_block_resume_description">Stops playback from resuming on its own when the player is rebuilt, for example after returning to the app.</string>
+    <string name="host_feature_block_resume_description">Keeps the same video paused when you return to the app. Tap the video to resume.</string>
     <string name="host_feature_hide_follow">Hide avatar follow button</string>
     <string name="host_feature_hide_follow_description">Hides the follow button under the creator\'s avatar in the feed.</string>
     <string name="host_feature_update_checks">Disable update checks</string>

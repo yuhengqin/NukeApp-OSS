@@ -87,7 +87,7 @@
     <string name="host_feature_pause_completed">播放结束自动暂停</string>
     <string name="host_feature_pause_completed_description">收到播放完成事件后暂停当前视频，不再循环播放。</string>
     <string name="host_feature_block_resume">阻止切回前台自动播放</string>
-    <string name="host_feature_block_resume_description">阻止播放画面重建时自动恢复播放。</string>
+    <string name="host_feature_block_resume_description">从后台回到同一视频时保持暂停，轻点画面继续播放。</string>
     <string name="host_feature_hide_follow">隐藏头像关注按钮</string>
     <string name="host_feature_hide_follow_description">隐藏播放页头像下方的关注按钮。</string>
     <string name="host_feature_update_checks">屏蔽检测更新</string>
