@@ -1,15 +1,15 @@
 <resources>
     <string name="init_title">欢迎使用 Nuke</string>
-    <string name="init_intro">Nuke 需要为当前抖音版本进行功能适配。请先选择以下选项，之后可在 Nuke 设置中修改。适配完成后抖音将自动重启。</string>
+    <string name="init_intro">先选择初始设置，之后可在 Nuke 设置中修改。Nuke 会检查各项功能是否适用于当前抖音版本，完成后自动重启抖音。</string>
     <string name="init_bug_reports">匿名错误报告</string>
-    <string name="init_bug_reports_description">允许报告失效的功能和查找结果及应用版本，不包含账号数据或聊天内容。当前版本还没有报告服务，不会发送任何内容。</string>
-    <string name="init_template">默认启用模板</string>
-    <string name="init_template_none">不启用</string>
-    <string name="init_template_none_description">保留默认设置，之后可在 Nuke 设置中自行开启其他功能。</string>
+    <string name="init_bug_reports_description">当前版本仅保存此选择，不会发送报告。报告范围限于失效功能、适配结果和应用版本，不含账号数据或聊天内容。</string>
+    <string name="init_template">初始功能模板</string>
+    <string name="init_template_none">默认</string>
+    <string name="init_template_none_description">保留默认设置，开启「视频右侧入口」和「禁用双击点赞」。其他功能可稍后手动开启。</string>
     <string name="init_template_essentials">基础</string>
-    <string name="init_template_essentials_description">重启后开启 %1$d 项功能：跳过开屏、短剧、章节和小程序弹窗广告，屏蔽检测更新、青少年模式弹窗和通知权限弹窗。</string>
+    <string name="init_template_essentials_description">重启后额外开启 %1$d 项功能，跳过开屏、短剧、章节和小程序插屏广告，关闭自动检查更新，隐藏青少年模式和通知权限提示。</string>
     <string name="init_template_recommended">推荐</string>
-    <string name="init_template_recommended_description">重启后开启 %1$d 项功能：包含“基础”的全部功能，另加保持高画质、进度条与时间、精确数量、净化复制的评论和分享链接、直接打开第三方链接和无水印下载等。</string>
+    <string name="init_template_recommended_description">重启后额外开启 %1$d 项功能。包含「基础」全部功能，还会保持高画质、显示播放进度和完整数字、精简复制内容、跳过外链安全提示，并优先下载无水印资源等。</string>
     <string name="init_template_other_description">重启后开启 %1$d 项功能。</string>
     <string name="init_continue">开始适配</string>
     <string name="init_analysis_title">正在适配 NUKE 功能</string>

@@ -9,20 +9,20 @@
 
 
     <string name="manager_deploy_xposed_title">Xposed 框架</string>
-    <string name="manager_deploy_xposed_description">在支持 XP82 或 libxposed API 102 的框架中启用 NukeApp-OSS，作用域勾选目标应用，然后完全重启目标应用。</string>
+    <string name="manager_deploy_xposed_description">在支持 XP82 或 libxposed API 102 的框架中启用 NukeApp-OSS，勾选抖音作为作用域，再完全重启抖音。</string>
     <string name="manager_deploy_root_title">Root 管理器（Zygisk）</string>
-    <string name="manager_deploy_root_description">导出模块 APK，或直接复制构建产物，把文件扩展名从 .apk 改为 .zip，在 Magisk 等 Root 管理器中安装，启用 Zygisk 后重启设备。仅支持 arm64-v8a。</string>
+    <string name="manager_deploy_root_description">将模块 APK 的扩展名从 .apk 改为 .zip，用 Magisk 等 Root 管理器安装。启用 Zygisk 后重启设备。仅支持 arm64-v8a。</string>
     <string name="manager_deploy_patch_title">APK 修补</string>
-    <string name="manager_deploy_patch_description">在独立的 NukePatcher 中分别选择导出的模块 APK 与目标 APK，修补后安装输出文件。修补器无需安装或访问 NukeApp-OSS。</string>
+    <string name="manager_deploy_patch_description">在 NukePatcher 中分别选择模块 APK 和抖音 APK。修补后导出并安装新 APK，无需单独安装 NukeApp-OSS。</string>
 
     <string name="manager_scope_tiktok">抖音</string>
-    <string name="manager_scope_settings">默认点按视频右侧分享按钮下方的 Nuke，也可从抖音设置中的 NukeApp-OSS 进入。请按各项提示应用更改。</string>
-    <string name="manager_modes_explanation">同一进程中最先生效的入口取得所有权，其余入口跳过，避免本模块重复 Hook。初始化失败后需重启宿主，不会自动切换入口。</string>
+    <string name="manager_scope_settings">默认点按抖音视频右侧「分享」下方的 Nuke。也可随时从「抖音设置 → NukeApp-OSS」进入。</string>
+    <string name="manager_modes_explanation">同一进程只使用最先生效的入口，避免重复加载。若启动失败，请重启抖音，模块不会自动切换入口。</string>
 
     <string name="manager_about_title">关于 NukeApp-OSS</string>
     <string name="manager_about_architecture">NukeApp-OSS 提供 XP82、libxposed API 102、Zygisk 三种接入与公共调度；APK 修补由独立应用 NukePatcher 提供。</string>
 
-    <string name="manager_features_where_title">功能开关位置</string>
+    <string name="manager_features_where_title">在哪里设置功能</string>
     <string name="manager_about_version">版本</string>
     <string name="manager_about_package">包名</string>
     <string name="manager_search_placeholder">搜索</string>
@@ -52,8 +52,8 @@
     <string name="manager_source_code">源代码</string>
     <string name="manager_link_failed">没有可以打开链接的应用。</string>
     <string name="manager_more">更多选项</string>
-    <string name="manager_launcher_hide">隐藏桌面图标</string>
-    <string name="manager_launcher_show">显示桌面图标</string>
+    <string name="manager_launcher_hide">隐藏模块桌面图标</string>
+    <string name="manager_launcher_show">显示模块桌面图标</string>
     <string name="manager_launcher_hidden">已隐藏桌面图标，可从 Xposed 管理器打开 NukeApp-OSS。</string>
     <string name="manager_launcher_shown">已显示桌面图标。</string>
     <plurals name="manager_host_running">

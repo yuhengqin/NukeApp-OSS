@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="host_streak_days_hint">在会话右边的框里填要显示的火花天数，留空就显示真实天数。这些数字只有你自己看得到，不会发送给任何人。</string>
+    <string name="host_streak_days_hint">填写 0–99999，只有你能看到更改。单独填写的天数优先，留空则沿用「所有会话」。两处都留空时显示真实天数。</string>
     <string name="host_streak_days_all">所有会话</string>
-    <string name="host_streak_days_all_hint">没有单独填写天数的会话都显示这个数字。</string>
-    <string name="host_streak_days_placeholder">真实</string>
+    <string name="host_streak_days_all_hint">未单独设置的会话使用此天数。留空则显示真实天数。</string>
+    <string name="host_streak_days_placeholder">默认</string>
     <string name="host_streak_days_real">真实火花：%1$d 天</string>
     <string name="host_streak_days_none">没有火花</string>
     <string name="host_streak_days_set_count">已单独设置 %1$d 个会话</string>

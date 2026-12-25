@@ -1,26 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="host_feature_protocol_sender">Custom protocol sender</string>
-    <string name="host_feature_protocol_sender_description">Send arbitrary raw PB through the current account IM SDK; inspect and save responses.</string>
-    <string name="host_packet_hint">Enter cmd, inboxType and raw PB. Send a complete RequestBody directly, or wrap business PB with an explicit bodyTag. The host supplies authentication. Only Send submits a request.</string>
+    <string name="host_feature_protocol_sender_description">Manually send IM requests as the current Douyin account and view or save responses. Turning this on sends nothing.</string>
+    <string name="host_packet_hint">Enter cmd, inboxType and the raw protobuf (PB). A full RequestBody is ready to send. For a business payload, also enter bodyTag. Douyin adds authentication. Only tapping Send submits the request.</string>
     <string name="host_packet_account">Current account: %1$s</string>
     <string name="host_packet_account_changed">The account changed. Close and reopen the sender.</string>
-    <string name="host_packet_not_ready">The sender is off. Turn it on and wait until it is ready before sending.</string>
+    <string name="host_packet_not_ready">The sender is off. Turn it on in the feature list and wait until it is active before sending.</string>
     <string name="host_packet_business_pb">Business PB</string>
     <string name="host_packet_body_tag">RequestBody field number bodyTag (independent of cmd)</string>
-    <string name="host_packet_payload">Raw bytes in the selected Hex / Base64 encoding; empty PB is allowed</string>
+    <string name="host_packet_payload">Enter the raw bytes in Hex or Base64 as selected. You may leave this blank.</string>
     <string name="host_packet_paste">Load clipboard</string>
     <string name="host_packet_clear">Clear PB</string>
     <string name="host_packet_imported">Full PB loaded: %1$d bytes. Clear to edit again.</string>
-    <string name="host_packet_large_input">The editor accepts 65536 characters. Use Load clipboard for larger PB, up to 4 MiB.</string>
+    <string name="host_packet_large_input">Enter up to 65,536 characters. Use Load clipboard for larger messages up to 4 MiB.</string>
     <string name="host_packet_empty_clipboard">No text on the clipboard.</string>
     <string name="host_packet_preview">RequestBody to send: %1$d bytes (first 256 bytes previewed below)</string>
     <string name="host_packet_send">Send</string>
     <string name="host_packet_waiting">Working…</string>
     <string name="host_packet_close">Close</string>
-    <string name="host_packet_pending_hint">Each click submits once; response timeout is 30 seconds. Closing stops local waiting and cannot undo a submitted request.</string>
+    <string name="host_packet_pending_hint">Each tap sends one request. Wait up to 30 seconds for a response. Closing this window stops waiting but cannot undo the request.</string>
     <string name="host_packet_response">Response received: %1$d bytes, status_code=%2$s</string>
-    <string name="host_packet_response_hint">Preview shows the first 4096 bytes. A response does not imply business success. Save the full PB for responses over 64 KiB.</string>
+    <string name="host_packet_response_hint">Preview shows the first 4,096 bytes. Check the response to confirm success. Save the full response if it exceeds 64 KiB.</string>
     <string name="host_packet_copy_hex">Copy Hex</string>
     <string name="host_packet_copy_base64">Copy Base64</string>
     <string name="host_packet_copied">Full response copied.</string>
