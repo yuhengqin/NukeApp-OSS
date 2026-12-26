@@ -6,9 +6,8 @@ import io.github.nuke.oss.app.shared.reflect.NamedCall
 import io.github.nuke.oss.app.shared.reflect.declaredMethodNamed
 import java.lang.reflect.InvocationTargetException
 
-// The account the IM SDK is signed in as, read from its environment service. Unlike the account service behind the
-// settings profile card it can be read from any thread, which the claim batches need. A signed-out SDK, or any
-// answer that is not a positive ID, throws IllegalStateException with the reason.
+// The IM SDK's environment service supports reads from any thread, which the claim batches need.
+// A signed-out SDK or an invalid ID throws IllegalStateException with the reason.
 internal class ImAccount(private val hostClassLoader: ClassLoader) {
     fun id(): Long {
         try {

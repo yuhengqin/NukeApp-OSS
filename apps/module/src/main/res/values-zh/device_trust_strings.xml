@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="device_trust_title">设备可信</string>
-    <string name="device_trust_avatar_description">查看设备可信检测</string>
+    <string name="device_trust_title">设备可信检测</string>
     <string name="device_trust_intro">只读地检查这台设备和本应用自己的进程。能 Hook 系统的工具可能让结果失真，所以结果只作参考。这里的内容不会发送到任何地方。</string>
     <string name="device_trust_loading">正在检测…</string>
     <string name="device_trust_unavailable">检测没能运行：%1$s</string>

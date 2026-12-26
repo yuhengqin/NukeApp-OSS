@@ -1,14 +1,12 @@
 package io.github.nuke.oss.designsystem
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,21 +19,16 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.adamglin.PhosphorIcons
 import com.adamglin.phosphoricons.Regular
 import com.adamglin.phosphoricons.regular.MagnifyingGlass
-import com.adamglin.phosphoricons.regular.User
 
 // The page the home list and every destination page sit on.
 @Composable
@@ -74,72 +67,24 @@ fun NukeEmptyState(title: String, message: String, modifier: Modifier = Modifier
     }
 }
 
-// Name over identifier on a card, with the accent-tinted avatar. The design system's premium treatment is not carried.
-// The avatar slot draws over a person icon, so an image that is still loading or never arrives leaves the icon. With
-// onAvatarClick the avatar is a button; its description tells a screen reader what it opens.
-@Composable
-fun NukeUserProfileCard(
-    name: String,
-    identifier: String,
-    modifier: Modifier = Modifier,
-    onIdentifierClick: (() -> Unit)? = null,
-    onAvatarClick: (() -> Unit)? = null,
-    avatarDescription: String? = null,
-    avatar: @Composable () -> Unit = {},
-) {
-    val shape = NukeSquircleShape(16.dp)
-    NukeCardSurface(
-        modifier = modifier.fillMaxWidth().shadow(1.5.dp, shape,
-            ambientColor = Color.Black.copy(alpha = 0.10f), spotColor = Color.Black.copy(alpha = 0.08f)),
-        shape = shape,
-    ) {
-        Row(Modifier.fillMaxWidth().height(78.dp).padding(horizontal = 14.dp, vertical = 11.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            val avatarModifier = Modifier.size(46.dp).clip(CircleShape).background(NukeTheme.colors.accent.copy(alpha = 0.14f))
-                .let { base ->
-                    if (onAvatarClick == null) base else base.nukeClick(role = Role.Button, onClick = onAvatarClick)
-                        .semantics { avatarDescription?.let { contentDescription = it } }
-                }
-            Box(avatarModifier, contentAlignment = Alignment.Center) {
-                CompositionLocalProvider(LocalContentColor provides NukeTheme.colors.accent) {
-                    NukeIcon(PhosphorIcons.Regular.User, null, iconSize = 24.dp)
-                }
-                avatar()
-            }
-            Spacer(Modifier.width(11.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                BasicText(name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(
-                    color = NukeTheme.colors.textPrimary, fontSize = 15.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold))
-                val identifierModifier = if (onIdentifierClick != null) Modifier.nukeClick(onClick = onIdentifierClick) else Modifier
-                BasicText(identifier, identifierModifier, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(
-                    color = NukeTheme.colors.textSecondary, fontSize = 12.sp, lineHeight = 15.sp))
-            }
-        }
-    }
-}
-
-// The top of the home list: a search field, and under it the profile card while no query is typed.
 @Composable
 fun NukeHomeHero(
     query: String,
     onQueryChange: (String) -> Unit,
     placeholder: String,
     modifier: Modifier = Modifier,
-    profile: (@Composable () -> Unit)? = null,
 ) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        NukeTextField(
-            value = query,
-            onValueChange = onQueryChange,
-            placeholder = placeholder,
-            leadingIcon = {
-                CompositionLocalProvider(LocalContentColor provides NukeTheme.colors.textSecondary) {
-                    NukeIcon(PhosphorIcons.Regular.MagnifyingGlass, null, iconSize = 18.dp)
-                }
-            },
-        )
-        if (profile != null) profile()
-    }
+    NukeTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        modifier = modifier,
+        placeholder = placeholder,
+        leadingIcon = {
+            CompositionLocalProvider(LocalContentColor provides NukeTheme.colors.textSecondary) {
+                NukeIcon(PhosphorIcons.Regular.MagnifyingGlass, null, iconSize = 18.dp)
+            }
+        },
+    )
 }
 
 // The headline state of a screen: a card tinted with the state colour, a solid mark carrying its icon, a title and a

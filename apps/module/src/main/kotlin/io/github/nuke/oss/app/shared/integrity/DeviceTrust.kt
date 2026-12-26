@@ -51,8 +51,8 @@ internal enum class TrustVerdict {
 // TODO(log-sending): sending detailed logs is not built yet, and it has to be built on this report: take one run at the
 // moment of sending, put its verdict, its tripwire and the names of its flags, and its checks (levels and details only,
 // never raw maps, paths or property values) at the top of what is sent, and decide from the verdict and the tripwire
-// whether a log from this device can be trusted at all. Until then the report is only shown in the dialog behind the
-// avatar on the settings screen, and nothing here leaves the device.
+// whether a log from this device can be trusted at all. Until then the report is only shown in the device trust
+// dialog and nothing here leaves the device.
 internal data class TrustReport(val checks: List<TrustCheck>, val flags: List<TrustFlag> = emptyList()) {
     val tripped: List<TrustFlag>
         get() = flags.filter { it.tripped }

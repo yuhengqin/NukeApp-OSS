@@ -78,7 +78,7 @@ class HostSettingsViewModelTest {
     private val noEnvironment: (ModuleVersion) -> EnvironmentInfo = { EnvironmentInfo(emptyList()) }
     private val configValues = MemoryConfigValues()
     private val config = ModuleConfig("com.example.host", configValues, { key -> ConfigKind.BOOLEAN.takeIf { key.startsWith("enabled.") } }, forgetDex = {}) {}
-    private var account: HostAccount = HostAccount.SignedIn("1", "first", listOf("https://cdn/first"))
+    private var account: HostAccount = HostAccount.SignedIn("1", "first")
     private val model = HostSettingsViewModel(HostSettingsSession("com.example.host", controller, ui, setup, { account }, noContacts, diagnostics, config, noEnvironment))
 
     @Test fun `contact reads use the worker supplied by the host session`() {
@@ -99,7 +99,7 @@ class HostSettingsViewModelTest {
         assertEquals(account, model.state.value.account)
         account = HostAccount.Unavailable
         model.refresh()
-        assertEquals(HostAccount.SignedIn("1", "first", listOf("https://cdn/first")), model.state.value.account)
+        assertEquals(HostAccount.SignedIn("1", "first"), model.state.value.account)
         account = HostAccount.SignedOut
         model.refresh()
         assertEquals(HostAccount.SignedOut, model.state.value.account)

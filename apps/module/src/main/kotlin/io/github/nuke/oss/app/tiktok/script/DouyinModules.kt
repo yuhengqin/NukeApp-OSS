@@ -18,7 +18,7 @@ import kotlinx.coroutines.withContext
 internal const val DOUYIN_ACCOUNT = "douyin.account"
 internal const val DOUYIN_MESSAGING = "douyin.messaging"
 
-// nuke:douyin/account: the signed-in account, read through the host's account service like the settings header.
+// nuke:douyin/account: the signed-in account, read through the host's account service.
 internal class DouyinAccountModule(private val reader: DouyinAccountReader) : ScriptModule {
     override val name = "nuke:douyin/account"
     override val source = """

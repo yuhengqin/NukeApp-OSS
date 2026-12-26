@@ -7,18 +7,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DouyinAccountReaderTest {
-    // Stand in for Douyin's UrlModel, profile User and account service: the same member names, read by reflection.
-    class UrlModel(private val urls: List<Any?>) {
-        fun getUrlList(): List<Any?> = urls
-    }
-
-    @Suppress("unused")
+    // Match the host account service and user member names used by reflection.
     class User(private val uid: String, private val name: String) {
-        var avatar300x300: UrlModel? = null
-        var avatarMedium: UrlModel? = null
-        var avatarThumb: UrlModel? = null
-        var avatarLarger: UrlModel? = null
-        var avatarUrl: String? = null
         fun getUid() = uid
         fun getNickname() = name
     }
@@ -37,35 +27,22 @@ class DouyinAccountReaderTest {
 
     private fun read(service: Any?) = DouyinAccountReader({ service }) { reports += it }.read()
 
-    @Test fun `a signed-in account is read with its exact ID, nickname and avatar`() {
-        val service = Service().apply { user!!.avatarMedium = UrlModel(listOf("https://cdn/avatar")) }
-        assertEquals(HostAccount.SignedIn("9007199254740993", "nick", listOf("https://cdn/avatar")), read(service))
+    @Test fun `a signed-in account is read with its exact ID and nickname`() {
+        assertEquals(HostAccount.SignedIn("9007199254740993", "nick"), read(Service()))
         assertTrue(reports.isEmpty())
-    }
-
-    @Test fun `only downloadable avatar URLs are kept, in size order and without repeats`() {
-        val service = Service().apply {
-            user!!.avatar300x300 = UrlModel(listOf("", "resource-key", null, 123))
-            user!!.avatarMedium = UrlModel(listOf("  //cdn/medium  ", "https://cdn/medium"))
-            user!!.avatarThumb = UrlModel(listOf("http://cdn/thumb"))
-            user!!.avatarLarger = UrlModel(listOf("https://cdn/large"))
-            user!!.avatarUrl = "https://cdn/direct"
-        }
-        val account = read(service) as HostAccount.SignedIn
-        assertEquals(listOf("https://cdn/medium", "http://cdn/thumb", "https://cdn/large", "https://cdn/direct"), account.avatarUrls)
     }
 
     @Test fun `a signed-out host never exposes the cached profile`() {
         assertSame(HostAccount.SignedOut, read(Service().apply { loggedIn = false }))
     }
 
-    @Test fun `a profile of another account supplies no nickname or avatar`() {
+    @Test fun `a profile of another account supplies no nickname`() {
         val service = Service(user = User("other", "someone else"))
-        assertEquals(HostAccount.SignedIn("9007199254740993", "", emptyList()), read(service))
+        assertEquals(HostAccount.SignedIn("9007199254740993", ""), read(service))
     }
 
     @Test fun `a profile the host has not loaded keeps the signed-in ID`() {
-        assertEquals(HostAccount.SignedIn("9007199254740993", "", emptyList()), read(Service(user = null)))
+        assertEquals(HostAccount.SignedIn("9007199254740993", ""), read(Service(user = null)))
     }
 
     @Test fun `an account switch during the read discards the answer`() {

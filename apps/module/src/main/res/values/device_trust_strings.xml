@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="device_trust_title">Device trust</string>
-    <string name="device_trust_avatar_description">Show the device trust checks</string>
+    <string name="device_trust_title">Device trust checks</string>
     <string name="device_trust_intro">Read-only checks of this device and of this app\'s own process. A tool that hooks the system can mislead them, so treat the result as a hint. Nothing here is sent anywhere.</string>
     <string name="device_trust_loading">Checking…</string>
     <string name="device_trust_unavailable">The checks could not run: %1$s</string>

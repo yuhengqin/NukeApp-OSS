@@ -16,7 +16,6 @@
     <string name="host_entry_unavailable">Cannot open Nuke right now. Try NukeApp-OSS in Douyin settings.</string>
     <string name="host_settings_label" translatable="false">NukeApp-OSS</string>
     <string name="host_settings_title">Feature settings</string>
-    <string name="host_profile_signed_out">Not signed in</string>
     <string name="host_settings_invalid">Cannot open feature settings</string>
     <string name="host_settings_invalid_description">This page lost its connection to Douyin. Reopen NukeApp-OSS from Douyin settings.</string>
     <string name="host_feature_options_pending">Some options are saved and will apply after you restart Douyin.</string>

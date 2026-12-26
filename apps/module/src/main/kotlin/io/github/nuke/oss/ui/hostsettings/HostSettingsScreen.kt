@@ -1,12 +1,7 @@
 package io.github.nuke.oss.ui.hostsettings
 
 import io.github.nuke.oss.ui.LocalUiWorker
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.net.Uri
-import android.widget.Toast
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.heightIn
@@ -14,25 +9,19 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -45,6 +34,7 @@ import com.adamglin.PhosphorIcons
 import com.adamglin.phosphoricons.Regular
 import com.adamglin.phosphoricons.regular.Bug
 import com.adamglin.phosphoricons.regular.Code
+import com.adamglin.phosphoricons.regular.DeviceMobile
 import com.adamglin.phosphoricons.regular.Folder
 import com.adamglin.phosphoricons.regular.Info
 import com.adamglin.phosphoricons.regular.Palette
@@ -60,7 +50,6 @@ import io.github.nuke.oss.app.shared.settings.FeatureDisplay
 import io.github.nuke.oss.app.shared.settings.editable
 import io.github.nuke.oss.app.shared.settings.display
 import io.github.nuke.oss.app.shared.integrity.DeviceTrust
-import io.github.nuke.oss.app.shared.settings.HostAccount
 import io.github.nuke.oss.app.shared.settings.PetConsole
 import io.github.nuke.oss.app.shared.settings.McpConsole
 import io.github.nuke.oss.app.shared.settings.MediaDirectories
@@ -76,12 +65,12 @@ import io.github.nuke.oss.designsystem.NukeDialog
 import io.github.nuke.oss.designsystem.NukeCardTheme
 import io.github.nuke.oss.designsystem.NukeHomeHero
 import io.github.nuke.oss.designsystem.NukeNavChevron
+import io.github.nuke.oss.designsystem.NukeNavRow
 import io.github.nuke.oss.designsystem.NukeRadioRow
 import io.github.nuke.oss.designsystem.NukeSettingGroup
 import io.github.nuke.oss.designsystem.NukeSettingRow
 import io.github.nuke.oss.designsystem.NukeSwitch
 import io.github.nuke.oss.designsystem.NukeTheme
-import io.github.nuke.oss.designsystem.NukeUserProfileCard
 import io.github.nuke.oss.designsystem.NukeVersionText
 import io.github.nuke.oss.designsystem.StatusDot
 import io.github.nuke.oss.ui.home.AboutDestination
@@ -309,6 +298,7 @@ private fun Home(
     open: (String, Offset) -> Unit,
 ) {
     var confirmSafeMode by rememberSaveable { mutableStateOf(false) }
+    var showTrust by rememberSaveable { mutableStateOf(false) }
     var configDialog by rememberSaveable { mutableStateOf(false) }
     val live = state.session == HostSession.LIVE
     val needle = query.trim()
@@ -358,7 +348,6 @@ private fun Home(
                 query = query,
                 onQueryChange = onQueryChange,
                 placeholder = stringResource(R.string.manager_search_placeholder),
-                profile = if (searching) null else ({ ProfileCard(state) }),
             )
         }
         if (searching) {
@@ -381,17 +370,25 @@ private fun Home(
             }
         } else {
             if (!live) item(key = "session") { UnavailableGroup() }
-            if (live) item(key = "safety") {
-                // Turning safe mode on restarts the host after a confirmation; turning it off applies at the next start.
+            item(key = "safety") {
                 NukeSettingGroup(title = stringResource(R.string.host_safety_section)) {
-                    NukeSettingRow(
-                        title = stringResource(R.string.host_safe_mode),
-                        subtitle = stringResource(R.string.host_safe_mode_description),
-                        leadingIcon = { NukeIconBadge(PhosphorIcons.Regular.ShieldCheck) },
-                        onClick = { if (state.safeMode) onSafeMode(false) else confirmSafeMode = true },
-                        trailingContent = {
-                            NukeSwitch(checked = state.safeMode, onCheckChanged = { on -> if (on) confirmSafeMode = true else onSafeMode(false) })
-                        },
+                    if (live) {
+                        // Enabling safe mode restarts the host after confirmation. Disabling it applies at the next start.
+                        NukeSettingRow(
+                            title = stringResource(R.string.host_safe_mode),
+                            subtitle = stringResource(R.string.host_safe_mode_description),
+                            leadingIcon = { NukeIconBadge(PhosphorIcons.Regular.ShieldCheck) },
+                            onClick = { if (state.safeMode) onSafeMode(false) else confirmSafeMode = true },
+                            trailingContent = {
+                                NukeSwitch(checked = state.safeMode, onCheckChanged = { on -> if (on) confirmSafeMode = true else onSafeMode(false) })
+                            },
+                        )
+                        NukeDivider(startPadding = 64.dp)
+                    }
+                    NukeNavRow(
+                        title = stringResource(R.string.device_trust_title),
+                        leadingIcon = { NukeIconBadge(PhosphorIcons.Regular.DeviceMobile) },
+                        onClick = { showTrust = true },
                     )
                 }
             }
@@ -407,6 +404,13 @@ private fun Home(
             }
         }
         item(key = "version") { NukeVersionText(stringResource(R.string.home_version, BuildConfig.VERSION_NAME)) }
+    }
+    if (showTrust) {
+        val worker = LocalUiWorker.current
+        // Keep the settings language when the dialog window supplies its own context.
+        CompositionLocalProvider(LocalResources provides LocalResources.current) {
+            DeviceTrustDialog(load = { withContext(worker) { DeviceTrust.check() } }, onDismiss = { showTrust = false })
+        }
     }
     if (configDialog && live) {
         NukeDialog(
@@ -445,58 +449,6 @@ private fun Home(
 
 private fun HostSettingsUiState.isLocked(feature: HostFeature): Boolean =
     feature.id in failures || !feature.editable
-
-// The host account, as the host's own account service reports it. Without a session, or before the host answers,
-// the card names the module or the host instead of guessing an account. The avatar opens the device trust checks.
-@Composable
-private fun ProfileCard(state: HostSettingsUiState) {
-    val worker = LocalUiWorker.current
-    val context = LocalContext.current
-    val hostLabel = remember(context) { context.applicationInfo.loadLabel(context.packageManager).toString() }
-    var showTrust by remember { mutableStateOf(false) }
-    val openTrust = { showTrust = true }
-    val trustDescription = stringResource(R.string.device_trust_avatar_description)
-    when (val account = state.account) {
-        is HostAccount.SignedIn -> NukeUserProfileCard(
-            name = account.nickname.ifBlank { hostLabel },
-            identifier = account.userId,
-            onIdentifierClick = { copyUserId(context, account.userId) },
-            onAvatarClick = openTrust,
-            avatarDescription = trustDescription,
-            avatar = { AccountAvatar(account.avatarUrls) },
-        )
-        HostAccount.SignedOut -> NukeUserProfileCard(
-            hostLabel, stringResource(R.string.host_profile_signed_out),
-            onAvatarClick = openTrust, avatarDescription = trustDescription,
-        )
-        HostAccount.Unavailable -> if (state.host != null) {
-            NukeUserProfileCard(hostLabel, state.host, onAvatarClick = openTrust, avatarDescription = trustDescription)
-        } else {
-            NukeUserProfileCard(
-                stringResource(R.string.manager_app_name), stringResource(R.string.manager_app_package),
-                onAvatarClick = openTrust, avatarDescription = trustDescription,
-            )
-        }
-    }
-    if (showTrust) {
-        DeviceTrustDialog(load = { withContext(worker) { DeviceTrust.check() } }, onDismiss = { showTrust = false })
-    }
-}
-
-@Composable
-private fun AccountAvatar(urls: List<String>) {
-    val worker = LocalUiWorker.current
-    val image by produceState<ImageBitmap?>(null, urls) {
-        value = withContext(worker) { fetchAvatar(urls) }
-    }
-    image?.let { Image(it, null, Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop) }
-}
-
-private fun copyUserId(context: Context, userId: String) {
-    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
-    clipboard.setPrimaryClip(ClipData.newPlainText("user ID", userId))
-    Toast.makeText(context, context.getString(R.string.host_author_copied), Toast.LENGTH_SHORT).show()
-}
 
 // Shown only when the launch carried no session; a live screen needs no banner.
 @Composable

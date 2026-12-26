@@ -258,7 +258,7 @@ internal fun ContactAvatar(name: String, url: String?, avatars: AvatarMemory, si
         if (url != null) {
             val image by produceState(avatars[url], url) {
                 if (value == null) {
-                    withContext(worker) { fetchAvatar(listOf(url)) }?.let {
+                    withContext(worker) { fetchAvatar(url) }?.let {
                         avatars[url] = it
                         value = it
                     }

@@ -127,9 +127,8 @@ private fun verdictColor(verdict: TrustVerdict) = when (verdict) {
     TrustVerdict.UNKNOWN -> levelColor(TrustLevel.UNKNOWN)
 }
 
-// What the device trust checks found, opened from the avatar on the settings screen: the verdict, then every check with
-// its level and the short note the native side wrote. The checks run when the dialog opens and only read; nothing is
-// stored or sent. The notes come from the native library and are in English.
+// Run the read-only checks when the dialog opens. Nothing is stored or sent.
+// The native library supplies a short note in English for each check.
 @Composable
 internal fun DeviceTrustDialog(load: suspend () -> TrustResult, onDismiss: () -> Unit) {
     var result by remember { mutableStateOf<TrustResult?>(null) }

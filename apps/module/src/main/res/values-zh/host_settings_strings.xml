@@ -14,7 +14,6 @@
     <string name="host_entry_guide_dismiss">知道了</string>
     <string name="host_entry_unavailable">暂时无法打开 Nuke，请从「抖音设置 → NukeApp-OSS」重试。</string>
     <string name="host_settings_title">功能设置</string>
-    <string name="host_profile_signed_out">未登录</string>
     <string name="host_settings_invalid">无法打开功能设置</string>
     <string name="host_settings_invalid_description">设置页与抖音的连接已断开。请从「抖音设置 → NukeApp-OSS」重新打开。</string>
     <string name="host_feature_options_pending">部分选项已保存，重启抖音后生效</string>
