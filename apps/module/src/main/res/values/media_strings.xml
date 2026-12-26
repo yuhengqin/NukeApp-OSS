@@ -14,7 +14,7 @@
     <string name="host_media_reset">Reset</string>
     <string name="host_media_scope">Applies to</string>
     <string name="host_media_pick_failed">Cannot keep read and write access to this folder. Your selection was unchanged. Choose another folder.</string>
-    <string name="host_media_hint">Tap a category to change where future module saves go. Existing files and Douyin downloads are unaffected. Resetting leaves Douyin folder permissions intact.</string>
+    <string name="host_media_hint">Tap a category to choose where the module saves new media. Existing files and built-in Douyin downloads stay unchanged. Resetting keeps the previous folder permission.</string>
     <string name="host_media_transfer">Receiving %1$s</string>
     <string name="host_media_retry">Retrying %1$s</string>
     <string name="host_media_convert">Converting</string>
@@ -30,7 +30,7 @@
     <string name="host_media_network">Download incomplete. Check the connection and try again.</string>
     <string name="host_media_invalid">Unexpected format or conversion failed.</string>
     <string name="host_download_post">Download post</string>
-    <string name="host_download_description">Save a video, the current photo or a separate soundtrack from the share panel</string>
+    <string name="host_download_description">Open Share → Download post to save a video, the current photo or a separate soundtrack when available. Only the displayed photo is saved from an album.</string>
     <string name="host_download_video">Download video</string>
     <string name="host_download_image">Download current photo</string>
     <string name="host_download_music">Download music</string>
@@ -40,9 +40,9 @@
     <string name="host_download_no_image">No source available for this photo</string>
     <string name="host_download_no_music">No separate soundtrack for this post</string>
     <string name="host_sticker_detail">Save stickers from details</string>
-    <string name="host_sticker_detail_description">Show a save button beside the share and add actions in sticker details</string>
+    <string name="host_sticker_detail_description">Open a sticker in comments, then tap Save sticker at the top of its details.</string>
     <string name="host_sticker_favorite">Download favorite stickers</string>
-    <string name="host_sticker_favorite_description">Press and hold a custom sticker, then press and hold the download action</string>
+    <string name="host_sticker_favorite_description">Hold a custom sticker in the comment picker, then press and hold “Hold to save” in the menu.</string>
     <string name="host_sticker_save">Save sticker</string>
     <string name="host_sticker_hold">Hold to save</string>
     <string name="host_sticker_hint">Press and hold this button to save the sticker.</string>

@@ -23,10 +23,10 @@
     <string name="script_failed_label">Stopped with an error</string>
     <string name="script_hold_grant">Waiting for authorization</string>
     <string name="script_hold_safe_mode">Not running in safe mode</string>
-    <string name="script_hold_locked">Locked after a failure; unlock it on the debug page</string>
+    <string name="script_hold_locked">Locked after an error. Unlock in Module diagnostics.</string>
 
     <string name="script_authorize_title">Authorize script</string>
-    <string name="script_authorization_request">%1$s asks for the following capabilities. Only authorize scripts you trust.</string>
+    <string name="script_authorization_request">%1$s requests the permissions below. Check why they are needed and approve only scripts you trust.</string>
     <string name="script_authorize_and_enable">Authorize and enable</string>
     <string name="script_authorize">Authorize</string>
     <string name="script_revoke_title">Revoke authorization</string>
@@ -38,11 +38,11 @@
     <string name="script_permission_network">Network access</string>
     <string name="script_permission_network_any">Any website</string>
     <string name="script_permission_network_private">Including your local network</string>
-    <string name="script_permission_java">Calling Douyin\'s own code</string>
+    <string name="script_permission_java">Run code from Douyin</string>
     <string name="script_permission_hook">Intercepting Douyin\'s methods</string>
-    <string name="script_permission_external_files">Files you pick</string>
-    <string name="script_permission_host_files">Douyin\'s private files</string>
-    <string name="script_permission_douyin_account">Your Douyin account</string>
+    <string name="script_permission_external_files">Access files you select (not yet supported)</string>
+    <string name="script_permission_host_files">Access private Douyin files</string>
+    <string name="script_permission_douyin_account">Read your Douyin account details</string>
     <string name="script_permission_douyin_messaging">Sending messages as you</string>
     <string name="script_permission_separator">, </string>
 
@@ -80,14 +80,14 @@
     <string name="script_settings_config_count">%1$d settings</string>
     <string name="script_settings_no_config">This script has no settings</string>
     <string name="script_settings_permissions_section">Permissions</string>
-    <string name="script_settings_declared">Declared</string>
+    <string name="script_settings_declared">Permissions that need no separate approval</string>
     <string name="script_settings_no_extra">None</string>
-    <string name="script_settings_dangerous">Sensitive capabilities</string>
-    <string name="script_settings_dangerous_granted">%1$d authorized; tap to revoke</string>
-    <string name="script_settings_dangerous_pending">%1$d waiting for authorization</string>
+    <string name="script_settings_dangerous">Sensitive permissions</string>
+    <string name="script_settings_dangerous_granted">%1$d granted. Tap to revoke access.</string>
+    <string name="script_settings_dangerous_pending">%1$d pending. Tap to review the request.</string>
     <string name="script_settings_management_section">Manage</string>
     <string name="script_settings_delete">Delete script</string>
-    <string name="script_settings_delete_summary">Removes the script with its settings and data</string>
+    <string name="script_settings_delete_summary">Also deletes the settings and data for this script</string>
     <string name="script_delete_title">Delete script</string>
     <string name="script_delete_message">Delete %1$s? Its settings and data are removed too.</string>
     <string name="script_delete_confirm">Delete</string>

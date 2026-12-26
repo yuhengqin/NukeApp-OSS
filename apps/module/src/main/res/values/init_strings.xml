@@ -1,15 +1,15 @@
 <resources>
     <string name="init_title">Welcome to Nuke</string>
-    <string name="init_intro">Nuke needs to adapt its features to this version of Douyin. Choose your preferences below. You can change them later in Nuke\'s settings. Douyin will restart automatically when adaptation is complete.</string>
+    <string name="init_intro">Choose your starting preferences. You can change them later in Nuke settings. Nuke will check compatibility with this version of Douyin and restart Douyin when done.</string>
     <string name="init_bug_reports">Anonymous bug reports</string>
-    <string name="init_bug_reports_description">Allow reports of failed features and lookups with the app version, without account data or chat content. This build has no report service yet, so nothing is sent.</string>
+    <string name="init_bug_reports_description">This version only saves your choice and sends no reports. Reports cover failed features, compatibility results and app versions, excluding account data and chats.</string>
     <string name="init_template">Starter template</string>
-    <string name="init_template_none">None</string>
-    <string name="init_template_none_description">Keep the defaults. You can turn on other features in Nuke\'s settings.</string>
+    <string name="init_template_none">Default</string>
+    <string name="init_template_none_description">Keep the default video shortcut and disable double-tap likes. You can turn on other features later.</string>
     <string name="init_template_essentials">Essentials</string>
-    <string name="init_template_essentials_description">Turns on %1$d features after the restart: skipping splash, short drama, chapter and mini app pop-up ads, and blocking update checks and the teen mode and notification prompts.</string>
+    <string name="init_template_essentials_description">Enable %1$d extra features after restart. Skip launch, episode, chapter and mini app pop-up ads. Stop automatic update checks and hide teen mode and notification prompts.</string>
     <string name="init_template_recommended">Recommended</string>
-    <string name="init_template_recommended_description">Turns on %1$d features after the restart: everything in Essentials, plus high quality playback, the progress bar with time, precise counts, clean copied comments and share links, direct external links, watermark-free downloads and more.</string>
+    <string name="init_template_recommended_description">Enable %1$d extra features after restart. Includes Essentials plus high quality playback, progress and exact counts, cleaner copied text, skipping external link warnings and preferring watermark-free downloads.</string>
     <string name="init_template_other_description">Turns on %1$d features after the restart.</string>
     <string name="init_continue">Start adaptation</string>
     <string name="init_analysis_title">Adapting NUKE features</string>

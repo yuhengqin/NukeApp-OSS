@@ -14,7 +14,7 @@
     <string name="host_media_reset">恢复默认</string>
     <string name="host_media_scope">适用范围</string>
     <string name="host_media_pick_failed">无法取得此目录的长期读写权限。已保留原设置，请选择其他目录。</string>
-    <string name="host_media_hint">点选类别可更改之后的保存位置。仅影响模块保存的文件，已有文件和抖音原生下载不变。恢复默认不会撤销抖音的目录权限。</string>
+    <string name="host_media_hint">点按类别选择新目录。只影响今后由模块保存的媒体，已有文件和抖音自带的下载不变。恢复默认后，抖音仍保留原目录的访问权限。</string>
     <string name="host_media_transfer">正在接收 %1$s</string>
     <string name="host_media_retry">正在重试 %1$s</string>
     <string name="host_media_convert">正在转换</string>
@@ -30,7 +30,7 @@
     <string name="host_media_network">未能完整接收文件，请检查网络后重试。</string>
     <string name="host_media_invalid">文件格式不符或无法转换。</string>
     <string name="host_download_post">作品下载</string>
-    <string name="host_download_description">在分享面板中保存视频、当前图片或独立配乐</string>
+    <string name="host_download_description">从「分享 → 作品下载」选择视频、当前图片或独立配乐。图集只保存当前这张图片。</string>
     <string name="host_download_video">下载视频</string>
     <string name="host_download_image">下载当前图片</string>
     <string name="host_download_music">下载音乐</string>
@@ -40,9 +40,9 @@
     <string name="host_download_no_image">当前图片没有可用的地址</string>
     <string name="host_download_no_music">此作品没有独立配乐</string>
     <string name="host_sticker_detail">从详情页保存表情</string>
-    <string name="host_sticker_detail_description">在表情详情的分享和添加操作旁显示保存按钮</string>
+    <string name="host_sticker_detail_description">点开评论中的表情，在详情页顶部点「保存表情」。</string>
     <string name="host_sticker_favorite">长按下载收藏表情</string>
-    <string name="host_sticker_favorite_description">长按自定义表情，在菜单中长按下载按钮保存</string>
+    <string name="host_sticker_favorite_description">在评论输入框的「自定义表情」里长按表情，再长按菜单中的「长按下载」。</string>
     <string name="host_sticker_save">保存表情</string>
     <string name="host_sticker_hold">长按下载</string>
     <string name="host_sticker_hint">请长按此按钮保存表情。</string>

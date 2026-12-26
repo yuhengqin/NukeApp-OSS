@@ -23,10 +23,10 @@
     <string name="script_failed_label">运行出错，已停止</string>
     <string name="script_hold_grant">等待授权</string>
     <string name="script_hold_safe_mode">安全模式下不运行</string>
-    <string name="script_hold_locked">因异常已锁定，请在调试页解锁</string>
+    <string name="script_hold_locked">脚本因异常已锁定，请在「模块调试」中解锁</string>
 
     <string name="script_authorize_title">授权脚本</string>
-    <string name="script_authorization_request">%1$s 请求以下能力，请只授权你信任的脚本。</string>
+    <string name="script_authorization_request">%1$s 请求以下权限。请核对用途，仅授权你信任的脚本。</string>
     <string name="script_authorize_and_enable">授权并启用</string>
     <string name="script_authorize">授权</string>
     <string name="script_revoke_title">撤销授权</string>
@@ -38,11 +38,11 @@
     <string name="script_permission_network">网络访问</string>
     <string name="script_permission_network_any">任意网站</string>
     <string name="script_permission_network_private">包括局域网</string>
-    <string name="script_permission_java">调用抖音自身代码</string>
+    <string name="script_permission_java">调用抖音内部代码</string>
     <string name="script_permission_hook">拦截抖音方法</string>
-    <string name="script_permission_external_files">你选择的文件</string>
-    <string name="script_permission_host_files">抖音私有文件</string>
-    <string name="script_permission_douyin_account">你的抖音账号信息</string>
+    <string name="script_permission_external_files">访问你选择的文件（当前版本暂不支持）</string>
+    <string name="script_permission_host_files">访问抖音私有文件</string>
+    <string name="script_permission_douyin_account">读取你的抖音账号信息</string>
     <string name="script_permission_douyin_messaging">以你的身份发送消息</string>
     <string name="script_permission_separator">、</string>
 
@@ -80,14 +80,14 @@
     <string name="script_settings_config_count">%1$d 项配置</string>
     <string name="script_settings_no_config">该脚本没有配置项</string>
     <string name="script_settings_permissions_section">权限</string>
-    <string name="script_settings_declared">声明的能力</string>
+    <string name="script_settings_declared">无需单独授权的权限</string>
     <string name="script_settings_no_extra">无</string>
-    <string name="script_settings_dangerous">敏感能力授权</string>
-    <string name="script_settings_dangerous_granted">已授权 %1$d 项，点击撤销</string>
-    <string name="script_settings_dangerous_pending">%1$d 项等待授权</string>
+    <string name="script_settings_dangerous">敏感权限</string>
+    <string name="script_settings_dangerous_granted">已授权 %1$d 项，点按可撤销授权</string>
+    <string name="script_settings_dangerous_pending">%1$d 项待授权，点按查看用途</string>
     <string name="script_settings_management_section">管理</string>
     <string name="script_settings_delete">删除脚本</string>
-    <string name="script_settings_delete_summary">移除脚本及其配置和数据</string>
+    <string name="script_settings_delete_summary">同时删除该脚本的设置和数据</string>
     <string name="script_delete_title">删除脚本</string>
     <string name="script_delete_message">删除 %1$s？其配置和数据也会一并删除。</string>
     <string name="script_delete_confirm">删除</string>

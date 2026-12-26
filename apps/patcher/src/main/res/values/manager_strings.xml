@@ -3,27 +3,27 @@
     <string name="manager_app_package" translatable="false">io.github.nuke.oss.patcher</string>
     <string name="manager_tab_patch">Patch</string>
     <string name="manager_tab_about">About</string>
-    <string name="manager_host_support_title">Current feature scope</string>
-    <string name="manager_host_support_description">Host support currently covers Douyin, com.ss.android.ugc.aweme, only. Patching any other app does not give it host features that have not been implemented.</string>
+    <string name="manager_host_support_title">Supported app</string>
+    <string name="manager_host_support_description">NukeApp-OSS currently supports only Douyin (com.ss.android.ugc.aweme). Module features will not run in other patched apps.</string>
     <string name="manager_patch_title">Patch an app</string>
     <string name="manager_patch_description">Embeds the NukeApp-OSS module in the target APK, signs it on this device and exports the result.</string>
     <string name="manager_input_title">Target APK</string>
     <string name="manager_input_empty">Waiting for a complete APK</string>
-    <string name="manager_input_empty_description">A single local APK file is supported. Prepare the complete APK first; split APKs, APKS and XAPK are not supported yet.</string>
+    <string name="manager_input_empty_description">Choose a single, complete APK file. Split APKs, APKS and XAPK are not supported.</string>
     <string name="manager_select_apk">Choose target APK</string>
     <string name="manager_change_apk">Choose another APK</string>
     <string name="manager_package_label">Package</string>
     <string name="manager_version_label">Version</string>
-    <string name="manager_patch_options_title">Patch settings</string>
+    <string name="manager_patch_options_title">How patching works</string>
     <string name="manager_module_label">Module</string>
-    <string name="manager_module_embedded">Embeds the chosen NukeApp-OSS module file</string>
+    <string name="manager_module_embedded">Embed the selected NukeApp-OSS APK</string>
     <string name="manager_signature_label">Signature</string>
-    <string name="manager_signature_local">Signing key generated on this device</string>
-    <string name="manager_android_label">Minimum system for patch mode</string>
+    <string name="manager_signature_local">Sign with a key generated on this device</string>
+    <string name="manager_android_label">Minimum Android version</string>
     <string name="manager_android_minimum">Android 9 (API 28)</string>
-    <string name="manager_patch_options_description">The module file and the target file are imported separately. NukeApp-OSS does not need to be installed and nothing connects to the network; the chosen files stay unchanged, and the result is exported separately.</string>
-    <string name="manager_signature_notice_title">The install signature will change</string>
-    <string name="manager_signature_notice">The patched APK is signed again with this device\'s key, so it usually cannot be installed over an existing install with a different signature; the app\'s signature checks, sign-in or data migration may also be affected. This tool never uninstalls an app or clears its data.</string>
+    <string name="manager_patch_options_description">Import the module and target APKs separately. Patching runs offline and leaves both files unchanged. You do not need to install the module. Export the new APK when ready.</string>
+    <string name="manager_signature_notice_title">The app signature will change</string>
+    <string name="manager_signature_notice">The new APK is signed on this device and usually cannot replace an app with a different signature. Sign-in, signature checks and data migration may be affected. NukePatcher never uninstalls the app or clears its data.</string>
     <string name="manager_patch_action">Patch and sign</string>
     <string name="manager_importing">Importing and analyzing the APK…</string>
     <string name="manager_patching">Patching and signing…</string>
@@ -67,7 +67,7 @@
     <string name="manager_module_input_title">Module APK</string>
     <string name="manager_module_empty">Waiting for a NukeApp-OSS file</string>
     <string name="manager_module_package" translatable="false">io.github.nuke.oss</string>
-    <string name="manager_module_source">The source is the local file you choose. Export it from the NukeApp-OSS home page or pick a downloaded module package; the identity and entry checks do not authenticate the file\'s publisher.</string>
+    <string name="manager_module_source">Choose an APK exported from NukeApp-OSS or downloaded from a trusted source. The patcher checks the package name and entry point but cannot verify the publisher.</string>
     <string name="manager_select_module">Choose module APK</string>
     <string name="manager_change_module">Choose another module APK</string>
     <string name="manager_error_module">The chosen file is not a compatible, complete NukeApp-OSS module APK. Check the package name, the API 102 entry and the module configuration, and do not choose the patcher or a patched app.</string>

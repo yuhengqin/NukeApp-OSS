@@ -1,26 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="host_feature_protocol_sender">自定义协议发送器</string>
-    <string name="host_feature_protocol_sender_description">编辑任意原始 PB，通过当前账号的 IM SDK 发送，查看并保存响应。</string>
-    <string name="host_packet_hint">填写 cmd、inboxType 和原始 PB。RequestBody 直接发送；业务 PB 需填写独立的 bodyTag。外层认证由宿主封装，仅点击发送才会提交。</string>
+    <string name="host_feature_protocol_sender_description">使用当前抖音账号手动发送 IM 协议请求，可查看或保存响应。打开开关不会自动发送。</string>
+    <string name="host_packet_hint">填写 cmd、inboxType 和原始 PB。完整的 RequestBody 可直接发送，业务 PB 还需单独填写 bodyTag。抖音会自动添加认证信息，点「发送」才会提交。</string>
     <string name="host_packet_account">当前账号：%1$s</string>
     <string name="host_packet_account_changed">账号已切换，请关闭后重新打开发送器。</string>
-    <string name="host_packet_not_ready">发送器未运行。请开启功能，等待应用完成后再发送。</string>
+    <string name="host_packet_not_ready">发送器未运行。请先在功能列表中打开开关，生效后再发送。</string>
     <string name="host_packet_business_pb">业务 PB</string>
     <string name="host_packet_body_tag">RequestBody 字段号 bodyTag（与 cmd 独立）</string>
-    <string name="host_packet_payload">原始字节，按所选 Hex / Base64 编码填写；允许空 PB</string>
+    <string name="host_packet_payload">按所选的 Hex 或 Base64 编码填写原始字节，允许留空。</string>
     <string name="host_packet_paste">从剪贴板载入</string>
     <string name="host_packet_clear">清空 PB</string>
     <string name="host_packet_imported">已载入完整 PB：%1$d 字节。清空后可重新编辑。</string>
-    <string name="host_packet_large_input">编辑框最多 65536 字符；较大 PB 请使用“从剪贴板载入”，支持最多 4 MiB。</string>
+    <string name="host_packet_large_input">最多输入 65536 个字符。较大的 PB 请点「从剪贴板载入」，最大支持 4 MiB。</string>
     <string name="host_packet_empty_clipboard">剪贴板没有文本。</string>
     <string name="host_packet_preview">待发送 RequestBody：%1$d 字节（下方预览前 256 字节）</string>
     <string name="host_packet_send">发送</string>
     <string name="host_packet_waiting">处理中…</string>
     <string name="host_packet_close">关闭</string>
-    <string name="host_packet_pending_hint">每次点击仅提交一次；等待响应最长 30 秒。关闭只停止本地等待，无法撤销已提交的请求。</string>
+    <string name="host_packet_pending_hint">每次点按只发送一次，最多等待 30 秒。关闭窗口只会停止等待，无法撤回请求。</string>
     <string name="host_packet_response">收到响应：%1$d 字节，status_code=%2$s</string>
-    <string name="host_packet_response_hint">预览前 4096 字节。收到响应不代表业务成功；大于 64 KiB 的响应请保存完整 PB。</string>
+    <string name="host_packet_response_hint">仅预览前 4096 字节。请检查响应内容确认操作是否成功。超过 64 KiB 时，请保存完整响应。</string>
     <string name="host_packet_copy_hex">复制 Hex</string>
     <string name="host_packet_copy_base64">复制 Base64</string>
     <string name="host_packet_copied">已复制完整响应。</string>

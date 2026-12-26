@@ -11,20 +11,20 @@
 
 
     <string name="manager_deploy_xposed_title">Xposed framework</string>
-    <string name="manager_deploy_xposed_description">Enable NukeApp-OSS in a framework that supports XP82 or libxposed API 102, select the target apps in its scope, then fully restart them.</string>
+    <string name="manager_deploy_xposed_description">Enable NukeApp-OSS in a framework that supports XP82 or libxposed API 102. Select Douyin in the module scope and fully restart Douyin.</string>
     <string name="manager_deploy_root_title">Root manager (Zygisk)</string>
-    <string name="manager_deploy_root_description">Export the module APK or copy the built one, change its extension from .apk to .zip, install it in Magisk or another root manager, enable Zygisk and reboot. Only arm64-v8a is supported.</string>
+    <string name="manager_deploy_root_description">Rename the module APK from .apk to .zip and install it in a root manager such as Magisk. Enable Zygisk and restart the device. Only arm64-v8a is supported.</string>
     <string name="manager_deploy_patch_title">APK patching</string>
-    <string name="manager_deploy_patch_description">In the separate NukePatcher app, choose the exported module APK and the target APK, then install the patched output. The patcher does not need NukeApp-OSS installed.</string>
+    <string name="manager_deploy_patch_description">Select the module APK and Douyin APK separately in NukePatcher. Export and install the patched APK. A separate NukeApp-OSS installation is optional.</string>
 
     <string name="manager_scope_tiktok">Douyin</string>
-    <string name="manager_scope_settings">Tap Nuke below Share on a video or open NukeApp-OSS in Douyin settings. Check each feature for when changes apply.</string>
-    <string name="manager_modes_explanation">The first entry to take effect in a process owns it; the others skip, so this module never hooks twice. After a failed start the host must be restarted; the entry never switches on its own.</string>
+    <string name="manager_scope_settings">By default, tap Nuke below Share on the right of a Douyin video. You can always open NukeApp-OSS from Douyin settings.</string>
+    <string name="manager_modes_explanation">Only the first active entry runs in each process. If it fails, restart Douyin. The module does not switch entries automatically.</string>
 
     <string name="manager_about_title">About NukeApp-OSS</string>
     <string name="manager_about_architecture">NukeApp-OSS provides XP82, libxposed API 102 and Zygisk entries with shared scheduling; APK patching is provided by the separate NukePatcher app.</string>
 
-    <string name="manager_features_where_title">Where to switch features</string>
+    <string name="manager_features_where_title">Where to find feature settings</string>
     <string name="manager_about_version">Version</string>
     <string name="manager_about_package">Package name</string>
     <string name="manager_search_placeholder">Search</string>
@@ -57,8 +57,8 @@
     <string name="manager_source_url" translatable="false">https://github.com/yuhengqin/NukeApp-OSS</string>
     <string name="manager_link_failed">No app can open the link.</string>
     <string name="manager_more">More options</string>
-    <string name="manager_launcher_hide">Hide launcher icon</string>
-    <string name="manager_launcher_show">Show launcher icon</string>
+    <string name="manager_launcher_hide">Hide module launcher icon</string>
+    <string name="manager_launcher_show">Show module launcher icon</string>
     <string name="manager_launcher_hidden">Launcher icon hidden. Open NukeApp-OSS from your Xposed manager.</string>
     <string name="manager_launcher_shown">Launcher icon shown.</string>
     <plurals name="manager_host_running">
