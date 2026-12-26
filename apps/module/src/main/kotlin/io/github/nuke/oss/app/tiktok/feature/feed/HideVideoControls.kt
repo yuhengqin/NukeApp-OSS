@@ -79,11 +79,17 @@ internal class HideVideoControls(
         val anchor = resolver.methods(hostClassLoader, FeedQueries.QUICK_SHARE).single()
         val overloads = anchor.declaringClass.declaredMethodsNamed(anchor.name)
         overloads.forEachIndexed { index, method ->
-            check(method.returnType == Void.TYPE) { "${method.declaringClass.name}.${method.name} returns ${method.returnType.name}, not void" }
+            val type = method.returnType
+            val result = when {
+                type == Void.TYPE -> null
+                // A boxed Unit belongs to the host's class loader, which may differ from ours.
+                type.name == "kotlin.Unit" -> checkNotNull(type.cast(type.getField("INSTANCE").get(null)))
+                else -> error("${method.declaringClass.name}.${method.name} returns ${type.name}, not void or kotlin.Unit")
+            }
             scope.hooks.install(method, HookSpec(
                 id = "SkipQuickShare$index",
                 requiredCapabilities = setOf(HookCapability.EARLY_RETURN),
-                before = { it.returnEarly(null) },
+                before = { it.returnEarly(result) },
             ))
         }
     }

@@ -10,6 +10,7 @@ import io.github.nuke.oss.app.tiktok.feature.screen.*
 import io.github.nuke.oss.app.tiktok.sdk.screen.*
 import org.junit.Assert.*
 import org.junit.Test
+import java.net.URLClassLoader
 
 // Tests for the clean mode rules on hand-built view snapshots, and for its play and pause handling.
 class CleanModeTest : HookHarness() {
@@ -333,6 +334,8 @@ class CleanModeTest : HookHarness() {
         var shown = 0
         fun show() { shown++ }
         fun show(flag: Boolean) { shown++ }
+        // A nullable Unit keeps the boxed return type in the JVM signature.
+        fun show(index: Int): Unit? { shown++; return Unit }
     }
     class ValueShare { fun show(): Boolean = true }
     class FollowAuthor(@JvmField var follow_status: Int)
@@ -352,7 +355,7 @@ class CleanModeTest : HookHarness() {
             FeedQueries.AWEME_CHANGED to listOf(method(Changer::class.java, "change", com.ss.android.ugc.aweme.feed.model.Aweme::class.java, String::class.java)),
             FeedQueries.PAGER_SELECT to listOf(method(PagerStub::class.java, "select", Int::class.javaPrimitiveType!!, Boolean::class.javaPrimitiveType!!, Boolean::class.javaPrimitiveType!!, Int::class.javaPrimitiveType!!)),
         ),
-        loader, FeedEvents(resolver(
+        checkNotNull(share.declaringClass.classLoader), FeedEvents(resolver(
             FeedQueries.AWEME_CHANGED to listOf(method(Changer::class.java, "change", com.ss.android.ugc.aweme.feed.model.Aweme::class.java, String::class.java)),
             FeedQueries.PAGER_SELECT to listOf(method(PagerStub::class.java, "select", Int::class.javaPrimitiveType!!, Boolean::class.javaPrimitiveType!!, Boolean::class.javaPrimitiveType!!, Int::class.javaPrimitiveType!!)),
         ), loader),
@@ -377,6 +380,22 @@ class CleanModeTest : HookHarness() {
         backend.call(method(QuickSharePresenter::class.java, "show"), host)
         backend.call(method(QuickSharePresenter::class.java, "show", Boolean::class.javaPrimitiveType!!), host, true)
         assertEquals(0, host.shown)
+    }
+
+    @Test fun `quick share skips both overload types and returns the host's own Unit`() {
+        val classes = listOf(QuickSharePresenter::class.java, Unit::class.java)
+        val urls = classes.map { checkNotNull(it.protectionDomain).codeSource.location }
+        URLClassLoader(urls.toTypedArray(), null).use { host ->
+            val presenter = host.loadClass(QuickSharePresenter::class.java.name)
+            val receiver = presenter.getConstructor().newInstance()
+            val show = method(presenter, "show", Int::class.javaPrimitiveType!!)
+            val hostUnit = show.returnType.getField("INSTANCE").get(null)
+            assertNotSame(Unit, hostUnit)
+            enable(hideControls(quickShare = true, share = show))
+            assertSame(hostUnit, backend.call(show, receiver, 1))
+            assertNull(backend.call(method(presenter, "show"), receiver))
+            assertEquals(0, method(presenter, "getShown").invoke(receiver))
+        }
     }
 
     @Test fun `a quick share method that returns a value fails the install`() {
