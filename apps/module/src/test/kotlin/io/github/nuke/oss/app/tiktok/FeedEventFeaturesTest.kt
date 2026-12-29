@@ -703,7 +703,7 @@ class FeedEventFeaturesTest : HookHarness() {
             assertEquals(1, labels.attached.size)
             backend.call(change, Player(), Aweme("a", duration = 90_000, create_time = 1_700_000_000), "")
             backend.call(progress, Progress(), "a", 30_000L, 90_000L)
-            assertEquals(listOf("2023-11-14 22:13 1:30|0:00/1:30", "2023-11-14 22:13 1:30|0:30/1:00"), labels.shown)
+            assertEquals(listOf("11-14 22:13 1:30|0:00/1:30", "11-14 22:13 1:30|0:30/1:00"), labels.shown)
         } finally {
             java.util.TimeZone.setDefault(timeZoneGuard)
         }
@@ -712,7 +712,7 @@ class FeedEventFeaturesTest : HookHarness() {
     @Test fun `a bad time pattern falls back to the default and no video shows nothing`() {
         java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("UTC"))
         try {
-            assertEquals("2023-11-14 22:13", renderBottomInfo("{published}", 1_700_000_000_000, "not a pattern!!", 0, 0))
+            assertEquals("11-14 22:13", renderBottomInfo("{published}", 1_700_000_000_000, "not a pattern!!", 0, 0))
             val labels = RecordingInfoLabels()
             enable(VideoBottomInfo(resolver(), loader, events(FeedQueries.PLAY_PROGRESS to listOf(progress)), values(VideoBottomInfo.ID, VideoBottomInfo.OPTIONS), { labels }, IntroLayout::class.java.name))
             backend.call(progress, Progress(), "a", 1_000L, 5_000L)

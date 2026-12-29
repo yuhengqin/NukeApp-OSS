@@ -479,7 +479,7 @@
     <string name="host_option_bottom_info_template">显示模板</string>
     <string name="host_option_bottom_info_template_description">{published} 发布时间，{location} IP 属地，{duration} 总时长，{played} 已播放时间，{remaining} 剩余时间。</string>
     <string name="host_option_bottom_info_pattern">发布时间格式</string>
-    <string name="host_option_bottom_info_pattern_description">使用 Java 日期格式，默认为 yyyy-MM-dd HH:mm。只影响模板中的 {published}。</string>
+    <string name="host_option_bottom_info_pattern_description">使用 Java 日期格式，默认为 MM-dd HH:mm。只影响模板中的 {published}。</string>
     <string name="host_feature_chat_bubble">自定义聊天气泡</string>
     <string name="host_feature_chat_bubble_description">替换自己发出的消息气泡。原本没有气泡的消息保持原样。</string>
     <string name="host_option_chat_bubble_id">气泡 ID</string>

@@ -481,7 +481,7 @@
     <string name="host_option_bottom_info_template">Template</string>
     <string name="host_option_bottom_info_template_description">Use {published} for posting time, {location} for IP location, {duration} for total length, {played} for elapsed time and {remaining} for time left.</string>
     <string name="host_option_bottom_info_pattern">Posting time format</string>
-    <string name="host_option_bottom_info_pattern_description">Use a Java date pattern. The default is yyyy-MM-dd HH:mm. This only affects {published}.</string>
+    <string name="host_option_bottom_info_pattern_description">Use a Java date pattern. The default is MM-dd HH:mm. This only affects {published}.</string>
     <string name="host_feature_chat_bubble">Custom chat bubble</string>
     <string name="host_feature_chat_bubble_description">Change the bubble on messages you send. Messages without a bubble stay unchanged.</string>
     <string name="host_option_chat_bubble_id">Bubble ID</string>

@@ -47,7 +47,7 @@ internal fun renderBottomInfo(
 
 internal object BottomInfoDefaults {
     const val TEMPLATE = "{published} {duration}|{played}/{remaining}"
-    const val PATTERN = "yyyy-MM-dd HH:mm"
+    const val PATTERN = "MM-dd HH:mm"
 }
 
 // The line under a feed video's description. attach is called with the intro layout the host built; show sets the text
