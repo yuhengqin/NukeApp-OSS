@@ -259,11 +259,7 @@ internal object FeedQueries {
         }
     }
 
-    // The danmaku bubble's action handler: the method that logs the impression next to the like and delete labels. It
-    // takes the danmaku, whose class prints itself as DanmakuStruct(danmakuId=...).
-    val DANMAKU_ACTION = method {
-        matcher { usingEqStrings("danmaku_inter_impression", "喜欢", "删除") }
-    }
+    // The item selected in the native details panel wraps this model.
     val DANMAKU_STRUCT = method {
         matcher { usingStrings("DanmakuStruct(danmakuId=") }
     }

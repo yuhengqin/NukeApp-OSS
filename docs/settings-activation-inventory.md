@@ -184,7 +184,7 @@
 | F083 | 评论 · 评论区外观 | `CommentPanelLook` | 刷新当前界面 | 当前评论页可定位则重套样式，否则等创建或重置。关闭恢复原文字、背景及分享入口。 | [CommentPanelLook.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/comment/CommentPanelLook.kt) L64 |
 | F086 | 评论 · 打开评论区暂停视频 | `PauseOnCommentOpen` | 下次事件 | 下一次评论打开且已识别播放器。关闭仅恢复由本功能暂停且仍属同一作品的播放。 | [PauseOnCommentOpen.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/comment/PauseOnCommentOpen.kt) L42 |
 | F087 | 评论 · 评论详情 | `CommentDetails` | 新数据或重绑 | 下次长按评论或打开分享面板。清理旧行、重试和失效点击，保留已有收藏文件。 | [CommentDetails.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/comment/CommentDetails.kt) L88 |
-| F092 | 弹幕 · 弹幕详情 | `DanmakuMoreInfo` | 新数据或重绑 | 下次弹幕长按菜单绑定。关闭删除新增行及监听，已打开菜单的旧点击不能执行。 | [DanmakuMoreInfo.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/playback/DanmakuMoreInfo.kt) L47 |
+| F092 | 弹幕 · 弹幕详情 | `DanmakuMoreInfo` | 新数据或重绑 | 下次打开弹幕三点菜单时，在「复制该弹幕」下方显示入口。关闭时恢复原菜单并移除新增行，旧点击不能执行。 | [DanmakuMoreInfo.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/playback/DanmakuMoreInfo.kt) L47 |
 | F094 | 消息 · 消息复读 | `RepeatMessage` | 新数据或重绑 | 聊天适配器和行重新绑定后显示复读按钮。关闭先阻断发送，移除按钮和布局监听，旧行点击不得发消息。 | [RepeatMessage.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/chat/RepeatMessage.kt) L57 |
 | F103 | 评论 · 保存语音评论 | `SaveCommentAudio` | 新数据或重绑 | 下次生成语音评论长按菜单。撤掉旧入口，已开始写文件的操作正常收尾。 | [CommentMediaSave.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/feed/CommentMediaSave.kt) L46 |
 | F104 | 评论 · 从详情页保存表情 | `SaveStickerDetail` | 新数据或重绑 | 下次表情详情绑定。关闭移除下载控件和点击监听，已开始的保存不打断。 | [SaveStickers.kt](../apps/module/src/main/kotlin/io/github/nuke/oss/app/tiktok/feature/feed/SaveStickers.kt) L71 |

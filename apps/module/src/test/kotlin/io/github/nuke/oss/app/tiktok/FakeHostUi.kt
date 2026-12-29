@@ -233,10 +233,10 @@ internal class RecordingCommentButtons : io.github.nuke.oss.app.tiktok.feature.c
 }
 
 internal class RecordingDanmakuMenu : io.github.nuke.oss.app.tiktok.feature.playback.DanmakuMenu {
-    val attached = ArrayList<Pair<Any, (Any) -> Unit>>()
-    val copied = ArrayList<String>()
-    override fun attach(popover: Any, onClick: (context: Any) -> Unit) { attached += popover to onClick }
-    override fun copy(context: Any, text: String) { copied += text }
+    val attached = ArrayList<Pair<android.view.View, io.github.nuke.oss.app.tiktok.feature.playback.DanmakuDetails?>>()
+    override fun attach(panel: android.view.View, details: io.github.nuke.oss.app.tiktok.feature.playback.DanmakuDetails?) {
+        attached += panel to details
+    }
 }
 
 internal class RecordingRepeatMarks : io.github.nuke.oss.app.tiktok.feature.chat.RepeatMarks {
