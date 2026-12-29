@@ -48,9 +48,16 @@ internal class RecordingPrompts : HostPrompts {
     val confirms = ArrayList<Triple<Int, List<Any>, () -> Unit>>()
     val unavailable = ArrayList<() -> Unit>()
     val countdowns = ArrayList<Countdown>()
+    private val installedScopes = mutableSetOf<FeatureScope>()
     var installs = 0
 
-    override fun install(scope: FeatureScope) { installs++ }
+    override fun install(scope: FeatureScope) {
+        // Each prompt instance owns one pair of Activity hooks per installation.
+        check(installedScopes.add(scope)) { "Duplicate prompt installation in the same feature scope" }
+        scope.own(AutoCloseable { installedScopes.remove(scope) })
+        installs++
+    }
+
     override fun toast(text: Int, vararg args: Any) { toasts += text to args.toList() }
     override fun confirm(title: Int, message: Int, messageArgs: Array<out Any>, confirm: Int, onUnavailable: () -> Unit, onConfirm: () -> Unit) {
         confirms += Triple(message, messageArgs.toList(), onConfirm)

@@ -472,6 +472,31 @@ class TikTokHostAdapterTest {
         assertEquals(0, searches)
     }
 
+    @Test fun `saved follow and live confirmations start together and survive a selection change`() {
+        val id = "ConfirmBeforeActions"
+        val follow = ConfirmActionsTest.BoolFollower::class.java.getDeclaredMethod("follow", String::class.java)
+        val live = ConfirmActionsTest.AvatarPresenter::class.java.getDeclaredMethod("open", Any::class.java, Any::class.java, Any::class.java)
+        val model = settings(services(enabled = { _, _ -> false }, written = stored, lookup = {
+            Result.success(DexMethod(when (it) {
+                "ConfirmQueries.FOLLOW" -> follow
+                "ConfirmQueries.LIVE_AVATAR" -> live
+                else -> method
+            }).serialize())
+        }))
+        assertTrue(model.setOptions(id, mapOf("events" to setOf("follow", "live"))))
+        assertEquals(FeatureDisplay.NEXT_EVENT, model.switch(id, true))
+        val follower = ConfirmActionsTest.BoolFollower()
+        val avatar = ConfirmActionsTest.AvatarPresenter()
+        val video = ConfirmActionsTest.LiveVideo(ConfirmActionsTest.Author(1))
+        assertEquals(false, backend.call(follow, follower, "user"))
+        assertEquals(true, backend.call(live, avatar, null, null, video))
+
+        assertTrue(model.setOptions(id, mapOf("events" to setOf("follow"))))
+        assertEquals(false, backend.call(follow, follower, "user"))
+        assertEquals(false, backend.call(live, avatar, null, null, video))
+        assertEquals(1, avatar.opened)
+    }
+
     @Test fun `both gesture switch orders take effect on the next tap without duplicate callbacks`() {
         val model = settings(services(lookup = ::gestures, enabled = { _, _ -> false }, written = stored))
         val initial = backend.attachments.get()

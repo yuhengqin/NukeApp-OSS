@@ -87,7 +87,6 @@ internal class ConfirmBeforeActions(
         val active = AtomicBoolean(true)
         prompts.install(scope)
         scope.own(AutoCloseable { active.set(false) })
-        prompts.install(scope)
         val found = resolver.methods(hostClassLoader, *picked.map { it.query }.toTypedArray())
         picked.zip(found).forEach { (event, anchor) ->
             val hooked = methodsOf(event, anchor)
