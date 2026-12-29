@@ -26,12 +26,17 @@ internal interface DanmakuMenu : AutoCloseable {
 
 internal data class DanmakuDetails(val text: String?, val senderId: String?, val danmakuId: String?, val raw: String) {
     companion object {
+        private val senderUid = Regex("[1-9][0-9]*")
+
         fun read(text: String?, raw: String): DanmakuDetails {
             // Only the prefix precedes user-controlled text. A message can itself contain ", userId=...".
-            val header = raw.removePrefix("DanmakuStruct(").substringBefore(", text=").removeSuffix(")").split(", ")
+            val header = if (raw.startsWith("DanmakuStruct(")) {
+                raw.removePrefix("DanmakuStruct(").removeSuffix(")").split(", ").takeWhile { !it.startsWith("text=") }
+            } else emptyList()
             fun id(name: String) = header.singleOrNull { it.startsWith("$name=") }?.substringAfter('=')
                 ?.takeIf { it.isNotBlank() && it != "null" && it != "0" }
-            return DanmakuDetails(text?.takeIf { it.isNotBlank() }, id("userId"), id("danmakuId"), raw)
+            val sender = id("userId")?.takeIf(senderUid::matches)
+            return DanmakuDetails(text?.takeIf { it.isNotBlank() }, sender, id("danmakuId"), raw)
         }
     }
 }

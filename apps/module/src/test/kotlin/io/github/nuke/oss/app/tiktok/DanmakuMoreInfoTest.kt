@@ -86,4 +86,12 @@ class DanmakuMoreInfoTest : HookHarness() {
         assertNull(missing.danmakuId)
         assertNull(missing.text)
     }
+
+    @Test fun onlyAnUnambiguousNumericSenderCanOpenAProfile() {
+        for (uid in listOf("-1", "0", "null", "123?uid=9", "12 34", "12, userId=34")) {
+            assertNull(DanmakuDetails.read("test", "DanmakuStruct(danmakuId=1, userId=$uid, text=test)").senderId)
+        }
+        assertNull(DanmakuDetails.read("userId=42", "userId=42").senderId)
+        assertNull(DanmakuDetails.read("hello, userId=42", "DanmakuStruct(text=hello, userId=42)").senderId)
+    }
 }

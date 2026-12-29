@@ -695,12 +695,15 @@
     <string name="host_option_hide_comment_tabs_types">要隐藏的页面类型编号</string>
     <string name="host_option_hide_comment_tabs_types_description">每行填写一个整数。设置后，可在模块日志中查看新出现的类型编号。</string>
     <string name="host_feature_danmaku_more_info">弹幕详情</string>
-    <string name="host_feature_danmaku_more_info_description">点按弹幕，再点右侧的「⋮」，选择「弹幕详情」查看并复制发送者 ID、弹幕 ID 或原始数据。</string>
+    <string name="host_feature_danmaku_more_info_description">点按弹幕，再点右侧的「⋮」选择「弹幕详情」。点按发送者一行查看主页，长按复制发送者 ID。</string>
     <string name="host_feature_colorful_danmaku">彩色弹幕</string>
     <string name="host_feature_colorful_danmaku_description">为新出现的弹幕随机分配浅色，约四分之一保持白色。</string>
     <string name="host_danmaku_back">返回</string>
     <string name="host_danmaku_text">弹幕内容</string>
     <string name="host_danmaku_sender">发送者 ID</string>
+    <string name="host_danmaku_profile">查看主页</string>
+    <string name="host_danmaku_sender_actions">发送者 ID %1$s，点按查看主页，长按复制 ID</string>
+    <string name="host_danmaku_profile_failed">无法打开主页，可长按复制发送者 ID。</string>
     <string name="host_danmaku_id">弹幕 ID</string>
     <string name="host_danmaku_raw">原始数据</string>
     <string name="host_danmaku_expand">查看原始数据</string>

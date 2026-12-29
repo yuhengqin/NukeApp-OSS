@@ -97,7 +97,7 @@ internal fun focusedHostActivity(packageName: String?): Activity? {
     return candidates.singleOrNull()
 }
 
-private fun activityOf(context: Context): Activity? {
+internal fun activityOf(context: Context): Activity? {
     var current = context
     val visited = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Context, Boolean>())
     while (current is ContextWrapper) {

@@ -3,6 +3,7 @@ package io.github.nuke.oss.app.tiktok.injector
 import android.app.Activity
 import android.content.ClipboardManager
 import android.content.Context
+import android.net.Uri
 import android.os.Looper
 import android.util.AttributeSet
 import android.view.KeyEvent
@@ -73,6 +74,7 @@ class DanmakuMenuRobolectricTest {
     }
 
     private fun find(text: String) = labels(panel).single { it.isShown && (it.text == text || it.contentDescription == text) }
+    private fun senderRow() = find("查看主页").parent as View
     private fun copied() = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
 
     @Test fun addsOneNativeRowBelowCopyAndBackRestoresOnlyTheVisibleControls() {
@@ -103,10 +105,42 @@ class DanmakuMenuRobolectricTest {
         assertFalse(entry.performClick())
     }
 
-    @Test fun copiesEachValueIndependentlyAndKeepsRawDataCollapsedUntilRequested() {
+    @Test fun tappingTheSenderOpensTheirProfileInTheSameTaskAndKeepsTheExpandedPage() {
+        val page = open()
+        (find("查看原始数据").parent as View).performClick()
+        val row = senderRow()
+        assertSame(row, find("234").parent.parent)
+        assertFalse(find("234").isClickable)
+        assertFalse(find("查看主页").isClickable)
+        assertTrue(row.performClick())
+        val intent = shadowOf(host).nextStartedActivity
+        assertEquals(host.packageName, intent.component?.packageName)
+        assertEquals("com.ss.android.ugc.aweme.profile.ui.UserProfileActivity", intent.component?.className)
+        assertEquals(Uri.parse("aweme://user/profile"), intent.data)
+        assertEquals("234", intent.getStringExtra("uid"))
+        assertEquals(0, intent.flags)
+        assertNull(copied())
+        assertSame(column, page.parent)
+        assertTrue(find(details.raw).isShown)
+        assertEquals(View.GONE, card.visibility)
+    }
+
+    @Test fun anUnavailableProfileKeepsTheSenderAvailableForCopying() {
+        open()
+        shadowOf(host.application).checkActivities(true)
+        val row = senderRow()
+        row.performClick()
+        assertEquals("无法打开主页，可长按复制发送者 ID。", ShadowToast.getTextOfLatestToast())
+        assertTrue(row.isShown)
+        assertTrue(row.performLongClick())
+        assertEquals("234", copied())
+    }
+
+    @Test fun longPressCopiesTheSenderWithoutNavigatingAndOtherCopyButtonsStayIndependent() {
         open()
         assertTrue(find("test").isShown)
-        find("复制发送者 ID").performClick()
+        assertTrue(senderRow().performLongClick())
+        assertNull(shadowOf(host).nextStartedActivity)
         assertEquals("234", copied())
         assertEquals("已复制发送者 ID", ShadowToast.getTextOfLatestToast())
         find("复制弹幕 ID").performClick()
@@ -123,15 +157,18 @@ class DanmakuMenuRobolectricTest {
 
     @Test fun rebindAndCloseReleaseThePageAndInvalidateOldActions() {
         open()
-        val stale = find("复制发送者 ID")
+        val stale = senderRow()
         ui.attach(panel, details.copy(senderId = null, danmakuId = "789"))
         main.idle()
         assertEquals(2, card.childCount)
         assertEquals(View.VISIBLE, card.visibility)
         card.getChildAt(1).performClick()
         assertFalse(labels(panel).any { it.isShown && it.text == "发送者 ID" })
+        assertFalse(labels(panel).any { it.isShown && it.text == "查看主页" })
         find("复制弹幕 ID").performClick()
         stale.performClick()
+        stale.performLongClick()
+        assertNull(shadowOf(host).nextStartedActivity)
         assertEquals("789", copied())
         ui.attach(panel, null)
         assertEquals(1, card.childCount)
