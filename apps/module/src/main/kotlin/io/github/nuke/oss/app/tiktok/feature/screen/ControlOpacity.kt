@@ -17,7 +17,7 @@ import io.github.nuke.oss.runtime.RuntimeFeature
 
 // The screen in front, for the opacity setting: a snapshot to plan from and the means to set and undo opacities.
 internal interface OpacityScreen {
-    fun install(scope: FeatureScope, featureId: String, capTitle: Boolean, refresh: () -> Unit)
+    fun install(scope: FeatureScope, featureId: String, capTitle: Boolean, refresh: () -> Unit, preload: (() -> Unit)?)
     fun snapshot(): CleanNode?
     fun bind(limits: Map<Any, Float>)
 }
@@ -45,7 +45,8 @@ internal class ControlOpacity(
         fun refresh() {
             for ((index, delay) in REAPPLY_MS.withIndex()) timers.replace("apply-$index", delay) { sweep() }
         }
-        screen.install(scope, ID, top < 1f, ::refresh)
+        val preload = bottom < 1f || caption < 1f || right < 1f
+        screen.install(scope, ID, top < 1f, ::refresh, if (preload) ::sweep else null)
         events.onVideoChanged(scope, ID) { refresh() }
     }
 
