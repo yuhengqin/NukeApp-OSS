@@ -14,7 +14,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import io.github.nuke.oss.R
 import io.github.nuke.oss.app.tiktok.feature.playback.DanmakuDetails
 import io.github.nuke.oss.core.BuildIdentity
 import io.github.nuke.oss.core.Logger
@@ -57,11 +56,14 @@ class DanmakuMenuRobolectricTest {
     private val ui = AndroidDanmakuMenu(build, Logger { log += it })
     private val main = shadowOf(Looper.getMainLooper())
 
-    private fun open(): ViewGroup {
-        ui.attach(panel, details)
+    private fun attach(selected: DanmakuDetails = details) {
+        ui.attach(panel, selected)
         main.idle()
-        assertEquals(log.toString(), 2, card.childCount)
-        assertTrue(card.getChildAt(1).performClick())
+        assertEquals(log.toString(), if (selected.senderId == null) 2 else 3, card.childCount)
+    }
+
+    private fun open(): ViewGroup {
+        assertTrue(card.getChildAt(card.childCount - 1).performClick())
         assertEquals(View.GONE, card.visibility)
         assertEquals(View.GONE, settings.visibility)
         return column.getChildAt(column.childCount - 1) as ViewGroup
@@ -74,21 +76,30 @@ class DanmakuMenuRobolectricTest {
     }
 
     private fun find(text: String) = labels(panel).single { it.isShown && (it.text == text || it.contentDescription == text) }
-    private fun senderRow() = find("查看主页").parent as View
+    private fun row(index: Int) = card.getChildAt(index) as DanmakuDetailPanelCommonItemView
     private fun copied() = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
 
-    @Test fun addsOneNativeRowBelowCopyAndBackRestoresOnlyTheVisibleControls() {
+    @Test fun addsTwoNativeRowsBelowCopyAndBackRestoresOnlyTheVisibleControls() {
         var copies = 0
         copy.setOnClickListener { copies++ }
-        val page = open()
-        val entry = card.getChildAt(1) as DanmakuDetailPanelCommonItemView
-        assertEquals(120, (entry.layoutParams as FrameLayout.LayoutParams).topMargin)
-        assertEquals(host.getString(R.string.host_feature_danmaku_more_info), entry.titleTextView.text)
-        assertTrue(entry.iconImageView.drawable.intrinsicWidth > 0)
-        assertTrue(entry.iconImageView.drawable.intrinsicHeight > 0)
+        attach()
+        val profile = row(1)
+        val entry = row(2)
+        assertEquals("查看发送者主页", profile.titleTextView.text)
+        assertEquals("弹幕详情", entry.titleTextView.text)
+        for (index in 1..2) {
+            val item = row(index)
+            assertEquals(index * 120, (item.layoutParams as FrameLayout.LayoutParams).topMargin)
+            assertTrue(item.iconImageView.drawable.intrinsicWidth > 0)
+            assertTrue(item.iconImageView.drawable.intrinsicHeight > 0)
+            assertEquals(View.VISIBLE, item.arrowTailImageView.visibility)
+            assertEquals(View.GONE, item.switchTail.visibility)
+            assertEquals(View.GONE, item.customTailContainer.visibility)
+        }
         assertEquals(View.VISIBLE, copy.bottomDivider.visibility)
-        assertEquals(View.VISIBLE, entry.arrowTailImageView.visibility)
-        assertEquals(View.GONE, entry.switchTail.visibility)
+        assertEquals(View.VISIBLE, profile.bottomDivider.visibility)
+        assertEquals(View.GONE, entry.bottomDivider.visibility)
+        val page = open()
         assertTrue(page.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK)))
         assertEquals(View.VISIBLE, settings.visibility)
         assertEquals(View.GONE, hidden.visibility)
@@ -103,16 +114,12 @@ class DanmakuMenuRobolectricTest {
         assertEquals(View.GONE, copy.bottomDivider.visibility)
         assertEquals(1, card.childCount)
         assertFalse(entry.performClick())
+        assertFalse(profile.performClick())
     }
 
-    @Test fun tappingTheSenderOpensTheirProfileInTheSameTaskAndKeepsTheExpandedPage() {
-        val page = open()
-        (find("查看原始数据").parent as View).performClick()
-        val row = senderRow()
-        assertSame(row, find("234").parent.parent)
-        assertFalse(find("234").isClickable)
-        assertFalse(find("查看主页").isClickable)
-        assertTrue(row.performClick())
+    @Test fun profileOpensFromTheMenuInTheSameTaskAndKeepsTheMenuVisible() {
+        attach()
+        assertTrue(row(1).performClick())
         val intent = shadowOf(host).nextStartedActivity
         assertEquals(host.packageName, intent.component?.packageName)
         assertEquals("com.ss.android.ugc.aweme.profile.ui.UserProfileActivity", intent.component?.className)
@@ -120,59 +127,82 @@ class DanmakuMenuRobolectricTest {
         assertEquals("234", intent.getStringExtra("uid"))
         assertEquals(0, intent.flags)
         assertNull(copied())
-        assertSame(column, page.parent)
-        assertTrue(find(details.raw).isShown)
-        assertEquals(View.GONE, card.visibility)
+        assertTrue(card.isShown)
+        assertTrue(find("弹幕详情").isShown)
+        assertEquals(3, column.childCount)
     }
 
     @Test fun anUnavailableProfileKeepsTheSenderAvailableForCopying() {
-        open()
+        attach()
         shadowOf(host.application).checkActivities(true)
-        val row = senderRow()
-        row.performClick()
-        assertEquals("无法打开主页，可长按复制发送者 ID。", ShadowToast.getTextOfLatestToast())
-        assertTrue(row.isShown)
-        assertTrue(row.performLongClick())
+        row(1).performClick()
+        assertEquals("无法打开主页，可在弹幕详情中复制发送者 ID。", ShadowToast.getTextOfLatestToast())
+        assertTrue(card.isShown)
+        open()
+        find("复制发送者 ID").performClick()
         assertEquals("234", copied())
     }
 
-    @Test fun longPressCopiesTheSenderWithoutNavigatingAndOtherCopyButtonsStayIndependent() {
+    @Test fun detailsShowRawDataImmediatelyAndCopyOriginalValuesWithoutRepeatingTheQuote() {
+        attach()
         open()
-        assertTrue(find("test").isShown)
-        assertTrue(senderRow().performLongClick())
+        val visible = labels(panel).filter { it.isShown }
+        assertFalse(visible.any { it.text in listOf("弹幕内容", "test", "查看原始数据", "收起原始数据", "查看发送者主页") })
+        assertEquals(3, visible.count { it.text == "复制" })
+        assertTrue(find("DanmakuStruct(\n  danmakuId=567,\n  userId=234,\n  text=test\n)").isShown)
+        assertSame(find("原始数据").parent, find("复制原始数据").parent)
+        assertTrue(find("复制发送者 ID").performClick())
         assertNull(shadowOf(host).nextStartedActivity)
         assertEquals("234", copied())
         assertEquals("已复制发送者 ID", ShadowToast.getTextOfLatestToast())
         find("复制弹幕 ID").performClick()
         assertEquals("567", copied())
         assertEquals("已复制弹幕 ID", ShadowToast.getTextOfLatestToast())
-        assertFalse(labels(panel).any { it.isShown && it.text == details.raw })
-        (find("查看原始数据").parent as View).performClick()
-        assertTrue(find(details.raw).isShown)
         find("复制原始数据").performClick()
         assertEquals(details.raw, copied())
-        (find("收起原始数据").parent as View).performClick()
-        assertFalse(labels(panel).any { it.isShown && it.text == details.raw })
+        assertEquals("已复制原始数据", ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test fun displayLineBreaksDoNotSplitFieldLikeTextInTheSelectedDanmaku() {
+        val text = "hello, userId=999, status=2) [test]"
+        val raw = "DanmakuStruct(danmakuId=10, userId=234, text=$text, status=1)"
+        attach(DanmakuDetails.read(text, raw))
+        open()
+        assertTrue(find("DanmakuStruct(\n  danmakuId=10,\n  userId=234,\n  text=$text,\n  status=1\n)").isShown)
+        find("复制原始数据").performClick()
+        assertEquals(raw, copied())
+    }
+
+    @Test fun withoutIdsTheMenuHasOnlyTheDetailsShortcutAndUnrecognizedRawDataStaysIntact() {
+        val raw = "OtherFormat(text=test, value=1)"
+        attach(DanmakuDetails.read("test", raw))
+        assertEquals(120, (row(1).layoutParams as FrameLayout.LayoutParams).topMargin)
+        assertEquals("弹幕详情", row(1).titleTextView.text)
+        open()
+        assertTrue(find(raw).isShown)
+        assertEquals(1, labels(panel).count { it.isShown && it.text == "复制" })
+        find("复制原始数据").performClick()
+        assertEquals(raw, copied())
     }
 
     @Test fun rebindAndCloseReleaseThePageAndInvalidateOldActions() {
+        attach()
+        val stale = row(1)
         open()
-        val stale = senderRow()
-        ui.attach(panel, details.copy(senderId = null, danmakuId = "789"))
-        main.idle()
-        assertEquals(2, card.childCount)
+        val oldButton = find("复制发送者 ID")
+        attach(DanmakuDetails.read("next", "DanmakuStruct(danmakuId=789, text=next)"))
         assertEquals(View.VISIBLE, card.visibility)
-        card.getChildAt(1).performClick()
+        open()
         assertFalse(labels(panel).any { it.isShown && it.text == "发送者 ID" })
-        assertFalse(labels(panel).any { it.isShown && it.text == "查看主页" })
         find("复制弹幕 ID").performClick()
         stale.performClick()
-        stale.performLongClick()
+        oldButton.performClick()
         assertNull(shadowOf(host).nextStartedActivity)
         assertEquals("789", copied())
         ui.attach(panel, null)
         assertEquals(1, card.childCount)
         assertEquals(3, column.childCount)
+        attach()
         open()
         val button = find("复制弹幕 ID")
         ui.close()
@@ -190,7 +220,7 @@ class DanmakuMenuRobolectricTest {
         main.idle()
         card.addView(copy)
         main.idleFor(300, TimeUnit.MILLISECONDS)
-        assertEquals(log.toString(), 2, card.childCount)
+        assertEquals(log.toString(), 3, card.childCount)
         assertTrue(log.isEmpty())
     }
 

@@ -1,8 +1,11 @@
 package io.github.nuke.oss.app.tiktok.injector
 
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.graphics.drawable.ShapeDrawable
 import android.graphics.drawable.shapes.PathShape
+import android.net.Uri
 import android.util.AttributeSet
 import android.view.View
 import android.view.ViewGroup
@@ -10,6 +13,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.VectorPath
@@ -19,8 +23,10 @@ import androidx.core.view.descendants
 import com.adamglin.PhosphorIcons
 import com.adamglin.phosphoricons.Regular
 import com.adamglin.phosphoricons.regular.Info
+import com.adamglin.phosphoricons.regular.User
 import io.github.nuke.oss.R
 import io.github.nuke.oss.app.shared.activity.ModulePackage
+import io.github.nuke.oss.app.shared.activity.activityOf
 import io.github.nuke.oss.app.tiktok.feature.playback.DanmakuDetails
 import io.github.nuke.oss.app.tiktok.feature.playback.DanmakuMenu
 import io.github.nuke.oss.app.tiktok.feature.playback.DanmakuMoreInfo
@@ -55,10 +61,20 @@ internal class AndroidDanmakuMenu(private val build: BuildIdentity, private val 
                 is ModulePackage.Opened.Unavailable -> return@bind skip(opened.reason)
             }
             val divider: View
+            val profile: ViewGroup?
             val entry = try {
                 divider = copy.javaClass.getMethod("getBottomDivider").invoke(copy) as? View
                     ?: return@bind skip("missing copy divider")
-                nativeRow(copy, module.getString(R.string.host_feature_danmaku_more_info))
+                profile = details.senderId?.let { uid ->
+                    val row = nativeRow(
+                        copy, module.getString(R.string.host_danmaku_profile), PhosphorIcons.Regular.User, showDivider = true,
+                    ) ?: return@bind skip("missing native profile controls")
+                    row.setOnClickListener {
+                        if (current() && it.isShown) openProfile(it.context, module, uid)
+                    }
+                    row
+                }
+                nativeRow(copy, module.getString(R.string.host_feature_danmaku_more_info), PhosphorIcons.Regular.Info, showDivider = false)
             } catch (failure: ReflectiveOperationException) {
                 return@bind skip("incompatible row: ${failure.javaClass.simpleName}")
             } ?: return@bind skip("missing native controls")
@@ -76,27 +92,52 @@ internal class AndroidDanmakuMenu(private val build: BuildIdentity, private val 
                 page = WeakReference(detailsPage)
                 detailsPage.show()
             }
-            // The frame can reuse its first row's measurement from before it had a sibling.
-            card.addView(entry, FrameLayout.LayoutParams(params).apply { topMargin += height })
-            track(entry)
+            // Use the host's fixed row height even before the frame is remeasured.
+            fun appendRow(row: ViewGroup) {
+                card.addView(row, FrameLayout.LayoutParams(params).apply { topMargin += height * card.childCount })
+                track(row)
+            }
+            if (profile != null) appendRow(profile)
+            appendRow(entry)
             divider.visibility = View.VISIBLE
             true
         }
     }
 
-    private fun nativeRow(copy: ViewGroup, title: String): ViewGroup? {
+    private fun nativeRow(copy: ViewGroup, title: String, glyph: ImageVector, showDivider: Boolean): ViewGroup? {
         val type = copy.javaClass
         val row = type.getConstructor(Context::class.java, AttributeSet::class.java).newInstance(copy.context, null)
         fun control(name: String) = type.getMethod(name).invoke(row) as? View
         val label = control("getTitleTextView") as? TextView ?: return null
         val icon = control("getIconImageView") as? ImageView ?: return null
         val arrow = control("getArrowTailImageView") ?: return null
+        val divider = control("getBottomDivider") ?: return null
         control("getSwitchTail")?.visibility = View.GONE
         control("getCustomTailContainer")?.visibility = View.GONE
         label.text = title
-        icon.setImageDrawable(PhosphorIcons.Regular.Info.danmakuIcon(label.currentTextColor))
+        icon.setImageDrawable(glyph.danmakuIcon(label.currentTextColor))
         arrow.visibility = View.VISIBLE
+        divider.visibility = if (showDivider) View.VISIBLE else View.GONE
         return row
+    }
+
+    private fun openProfile(context: Context, module: Context, uid: String) {
+        val host = activityOf(context)
+        if (host != null && !host.isFinishing && !host.isDestroyed) {
+            // Douyin 40.7.0 reads the scheme before the uid extra. Leave the original menu on the back stack.
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("aweme://user/profile"))
+                .setClassName(host, "com.ss.android.ugc.aweme.profile.ui.UserProfileActivity")
+                .putExtra("uid", uid)
+            try {
+                host.startActivity(intent)
+                return
+            } catch (_: ActivityNotFoundException) {
+                // A different host version may not provide this profile activity.
+            } catch (_: SecurityException) {
+                // The host can disallow navigation from this window.
+            }
+        }
+        Toast.makeText(context.applicationContext, module.getString(R.string.host_danmaku_profile_failed), Toast.LENGTH_SHORT).show()
     }
 
     private fun skip(reason: String): Boolean {

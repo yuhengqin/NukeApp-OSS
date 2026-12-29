@@ -1,15 +1,12 @@
 package io.github.nuke.oss.app.tiktok.injector
 
-import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
-import android.net.Uri
 import android.os.Build
 import android.util.TypedValue
 import android.view.Gravity
@@ -18,7 +15,6 @@ import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -27,11 +23,8 @@ import android.window.OnBackInvokedDispatcher
 import androidx.core.graphics.ColorUtils
 import com.adamglin.PhosphorIcons
 import com.adamglin.phosphoricons.Regular
-import com.adamglin.phosphoricons.regular.CaretDown
 import com.adamglin.phosphoricons.regular.CaretLeft
-import com.adamglin.phosphoricons.regular.CaretRight
 import io.github.nuke.oss.R
-import io.github.nuke.oss.app.shared.activity.activityOf
 import io.github.nuke.oss.app.tiktok.feature.playback.DanmakuDetails
 import kotlin.math.roundToInt
 
@@ -57,11 +50,10 @@ internal class DanmakuDetailsPage(
         setPadding(0, 0, 0, dp(24))
         addView(header(), MATCH_PARENT, dp(52))
         val fields = card()
-        details.text?.let { fields.field(R.string.host_danmaku_text, it) }
         details.senderId?.let { fields.field(R.string.host_danmaku_sender, it) }
         details.danmakuId?.let { fields.field(R.string.host_danmaku_id, it) }
         if (fields.childCount > 0) addView(fields, MATCH_PARENT, WRAP_CONTENT)
-        addView(rawCard(details.raw), LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+        addView(rawCard(details), LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
             if (fields.childCount > 0) topMargin = dp(12)
         })
     }
@@ -134,87 +126,47 @@ internal class DanmakuDetailsPage(
             addView(label(value, 16).apply { setPadding(0, dp(4), 0, 0) })
         }
         line.addView(content, LayoutParams(0, WRAP_CONTENT, 1f))
-        when (name) {
-            R.string.host_danmaku_sender -> line.bindSender(value)
-            R.string.host_danmaku_id -> line.addView(copyButton(name, value), WRAP_CONTENT, MATCH_PARENT)
-        }
+        line.addView(copyButton(name, value).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            setPadding(dp(16), dp(12), dp(16), 0)
+        }, WRAP_CONTENT, MATCH_PARENT)
         addView(line, MATCH_PARENT, WRAP_CONTENT)
     }
 
-    private fun LinearLayout.bindSender(uid: String) {
-        val profile = label(module.getString(R.string.host_danmaku_profile), 14).apply {
-            val arrow = PhosphorIcons.Regular.CaretRight.danmakuIcon(secondary).apply { setBounds(0, 0, dp(14), dp(14)) }
-            setCompoundDrawablesRelative(null, null, arrow, null)
-            compoundDrawablePadding = dp(4)
-            setPadding(0, 0, dp(16), 0)
-        }
-        addView(profile, WRAP_CONTENT, WRAP_CONTENT)
-        foreground = RippleDrawable(ripple, null, null)
-        contentDescription = module.getString(R.string.host_danmaku_sender_actions, uid)
-        setOnClickListener {
-            if (current() && it.isShown) openProfile(uid)
-        }
-        setOnLongClickListener {
-            if (current() && it.isShown) copyValue(module.getString(R.string.host_danmaku_sender), uid)
-            true
-        }
-    }
-
-    private fun openProfile(uid: String) {
-        val host = activityOf(context)
-        if (host != null && !host.isFinishing && !host.isDestroyed) {
-            // Douyin 40.7.0 reads the scheme before the uid extra. Keep the sheet on the current task's back stack.
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("aweme://user/profile"))
-                .setClassName(host, "com.ss.android.ugc.aweme.profile.ui.UserProfileActivity")
-                .putExtra("uid", uid)
-            try {
-                host.startActivity(intent)
-                return
-            } catch (_: ActivityNotFoundException) {
-                // A different host version may not provide this profile activity.
-            } catch (_: SecurityException) {
-                // The host can disallow navigation from this window.
-            }
-        }
-        Toast.makeText(context.applicationContext, module.getString(R.string.host_danmaku_profile_failed), Toast.LENGTH_SHORT).show()
-    }
-
-    private fun rawCard(raw: String) = card().apply {
+    private fun rawCard(details: DanmakuDetails) = card().apply {
         val heading = LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), 0, dp(16), 0)
-            foreground = RippleDrawable(ripple, null, null)
+            setPadding(dp(16), 0, 0, 0)
+            addView(label(module.getString(R.string.host_danmaku_raw), 16), LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(copyButton(R.string.host_danmaku_raw, details.raw), WRAP_CONTENT, MATCH_PARENT)
         }
-        val title = label(module.getString(R.string.host_danmaku_expand), 16)
-        val arrow = ImageView(context).apply { setImageDrawable(PhosphorIcons.Regular.CaretDown.danmakuIcon(secondary)) }
-        heading.addView(title, LayoutParams(0, WRAP_CONTENT, 1f))
-        heading.addView(arrow, dp(16), dp(16))
         addView(heading, MATCH_PARENT, dp(52))
-        val body = LinearLayout(context).apply {
-            orientation = VERTICAL
-            visibility = GONE
-            separate()
-            addView(label(raw, 13).apply {
-                typeface = Typeface.MONOSPACE
-                setPadding(dp(16), dp(12), dp(16), dp(12))
-                setLineSpacing(0f, 1.15f)
-            }, MATCH_PARENT, WRAP_CONTENT)
-            separate()
-            addView(copyButton(R.string.host_danmaku_raw, raw), MATCH_PARENT, dp(48))
-        }
-        addView(body, MATCH_PARENT, WRAP_CONTENT)
-        heading.setOnClickListener {
-            val expand = body.visibility != VISIBLE
-            body.visibility = if (expand) VISIBLE else GONE
-            arrow.rotation = if (expand) 180f else 0f
-            title.text = module.getString(if (expand) R.string.host_danmaku_collapse else R.string.host_danmaku_expand)
-        }
+        separate()
+        addView(label(details.displayRaw(), 13).apply {
+            typeface = Typeface.MONOSPACE
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            setLineSpacing(0f, 1.15f)
+        }, MATCH_PARENT, WRAP_CONTENT)
+    }
+
+    private fun DanmakuDetails.displayRaw(): String {
+        val prefix = "DanmakuStruct("
+        if (text == null || !raw.startsWith(prefix) || !raw.endsWith(')')) return raw
+        // Only reflow the fields outside the selected text. It may contain commas or field-like substrings.
+        val start = raw.indexOf(", text=")
+        val field = ", text=$text"
+        if (start < 0 || !raw.startsWith(field, start)) return raw
+        val end = start + field.length
+        if (end != raw.lastIndex && !raw.startsWith(", ", end)) return raw
+        val before = raw.substring(prefix.length, start).replace(", ", ",\n  ")
+        val after = raw.substring(end, raw.lastIndex).replace(", ", ",\n  ")
+        return "$prefix\n  $before,\n  text=$text$after\n)"
     }
 
     private fun copyButton(name: Int, value: String): TextView {
         val field = module.getString(name)
         val action = module.getString(R.string.host_danmaku_copy_field, field)
-        return label(if (name == R.string.host_danmaku_raw) action else module.getString(R.string.host_danmaku_copy), 14).apply {
+        return label(module.getString(R.string.host_danmaku_copy), 14).apply {
             contentDescription = action
             gravity = Gravity.CENTER
             setPadding(dp(16), 0, dp(16), 0)
