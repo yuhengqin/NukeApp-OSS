@@ -46,8 +46,8 @@ internal fun renderBottomInfo(
 }
 
 internal object BottomInfoDefaults {
-    const val TEMPLATE = "{published} {duration}|{played}"
-    const val PATTERN = "yyyy-MM-dd HH:mm:ss"
+    const val TEMPLATE = "{published} {duration}|{played}/{remaining}"
+    const val PATTERN = "MM-dd HH:mm"
 }
 
 // The line under a feed video's description. attach is called with the intro layout the host built; show sets the text
@@ -59,7 +59,7 @@ internal interface BottomInfoLabels : AutoCloseable {
 }
 
 // Shows the time and place of the current feed video under its description, in either or both of two ways: the line this
-// feature adds, whose template can hold the publish time, the IP location, the length and the position, and the host's
+// feature adds, whose template can hold the publish time, IP location, duration, elapsed and remaining time, and the host's
 // own time and location label, which the host hides in some places and this reveals. The two used to be separate
 // features; the line is on by default and the host label off, as they were. The line is one View that carries all of it,
 // so the host label is only revealed while the line is off; with both on, the line wins and the host label stays as the

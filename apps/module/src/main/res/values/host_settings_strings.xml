@@ -475,13 +475,13 @@
     <string name="host_feature_bottom_info">Video details below the caption</string>
     <string name="host_feature_bottom_info_description">Add a custom line below the caption or show the built-in label with the posting time and IP location.</string>
     <string name="host_option_bottom_info_line">Add a custom line</string>
-    <string name="host_option_bottom_info_line_description">Use the template below. By default it shows the posting time, duration and elapsed time.</string>
+    <string name="host_option_bottom_info_line_description">By default, the line shows the posting time, duration, elapsed time and time left.</string>
     <string name="host_option_bottom_info_host_label">Show the built-in time and location</string>
     <string name="host_option_bottom_info_host_label_description">Turn off “Add a custom line” first. Switch videos to reveal the posting time and IP location where Douyin hides them.</string>
     <string name="host_option_bottom_info_template">Template</string>
     <string name="host_option_bottom_info_template_description">Use {published} for posting time, {location} for IP location, {duration} for total length, {played} for elapsed time and {remaining} for time left.</string>
     <string name="host_option_bottom_info_pattern">Posting time format</string>
-    <string name="host_option_bottom_info_pattern_description">Use a Java date pattern such as yyyy-MM-dd HH:mm:ss. This only affects {published}.</string>
+    <string name="host_option_bottom_info_pattern_description">Use a Java date pattern. The default is MM-dd HH:mm. This only affects {published}.</string>
     <string name="host_feature_chat_bubble">Custom chat bubble</string>
     <string name="host_feature_chat_bubble_description">Change the bubble on messages you send. Messages without a bubble stay unchanged.</string>
     <string name="host_option_chat_bubble_id">Bubble ID</string>

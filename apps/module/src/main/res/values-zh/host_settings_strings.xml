@@ -473,13 +473,13 @@
     <string name="host_feature_bottom_info">视频底部信息</string>
     <string name="host_feature_bottom_info_description">在视频文案下方自定义一行信息，或显示抖音自带的发布时间和 IP 属地标签。</string>
     <string name="host_option_bottom_info_line">添加自定义信息行</string>
-    <string name="host_option_bottom_info_line_description">按模板显示内容，默认包含发布时间、总时长和已播放时间。</string>
+    <string name="host_option_bottom_info_line_description">默认依次显示发布时间、总时长、已播放时间和剩余时间。</string>
     <string name="host_option_bottom_info_host_label">显示抖音时间和属地标签</string>
     <string name="host_option_bottom_info_host_label_description">先关闭「添加自定义信息行」。切换视频后，显示抖音原本隐藏的发布时间和 IP 属地。</string>
     <string name="host_option_bottom_info_template">显示模板</string>
     <string name="host_option_bottom_info_template_description">{published} 发布时间，{location} IP 属地，{duration} 总时长，{played} 已播放时间，{remaining} 剩余时间。</string>
     <string name="host_option_bottom_info_pattern">发布时间格式</string>
-    <string name="host_option_bottom_info_pattern_description">使用 Java 日期格式，例如 yyyy-MM-dd HH:mm:ss。只影响模板中的 {published}。</string>
+    <string name="host_option_bottom_info_pattern_description">使用 Java 日期格式，默认为 MM-dd HH:mm。只影响模板中的 {published}。</string>
     <string name="host_feature_chat_bubble">自定义聊天气泡</string>
     <string name="host_feature_chat_bubble_description">替换自己发出的消息气泡。原本没有气泡的消息保持原样。</string>
     <string name="host_option_chat_bubble_id">气泡 ID</string>
