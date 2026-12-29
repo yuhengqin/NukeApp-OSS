@@ -5,45 +5,38 @@ import android.app.Instrumentation
 import android.content.Context
 import android.content.res.Resources
 import android.graphics.Rect
+import android.os.Looper
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.SeekBar
 import android.widget.TextView
-import com.ss.android.ugc.aweme.feed.model.Aweme
+import com.ss.android.ugc.aweme.feed.adapter.VideoViewHolder
+import com.ss.android.ugc.aweme.feed.desc.ui.FeedDescFrameLayout
+import com.ss.android.ugc.aweme.feed.ui.AwemeIntroInfoLayout
+import com.ss.android.ugc.aweme.homepage.tab.bottom.ui.tabbar.container.MainBottomTabContainer
 import io.github.nuke.oss.app.tiktok.HookHarness
-import io.github.nuke.oss.app.tiktok.ManualScheduler
 import io.github.nuke.oss.app.tiktok.feature.screen.ControlOpacity
-import io.github.nuke.oss.app.tiktok.query.FeedQueries
-import io.github.nuke.oss.app.tiktok.sdk.feed.FeedEvents
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33])
 class ControlOpacityRobolectricTest : HookHarness() {
     private class VideoViewHolderRootView(context: Context) : FrameLayout(context)
     private class FeedRightScaleView(context: Context) : FrameLayout(context)
-    private class AwemeIntroInfoLayout(context: Context) : FrameLayout(context)
-    private class FeedDescFrameLayout(context: Context) : FrameLayout(context)
-    class Player {
-        fun change(aweme: Aweme, from: String) {}
-        fun select(index: Int) {}
-    }
 
     private val host = Robolectric.buildActivity(Activity::class.java).setup().get()
     private val pager = FrameLayout(host).also { host.setContentView(it) }
-    private val scheduler = ManualScheduler()
+    private val main = shadowOf(Looper.getMainLooper())
     private val alphas = FeedAlphas()
     private val feature = ControlOpacity(
-        FeedEvents(resolverOf(
-            FeedQueries.AWEME_CHANGED to method(Player::class.java, "change", Aweme::class.java, String::class.java),
-            FeedQueries.PAGER_SELECT to method(Player::class.java, "select", Int::class.javaPrimitiveType!!),
-        ), loader),
-        AndroidOpacityScreen(loader, alphas), scheduler,
+        AndroidOpacityScreen(loader, alphas),
         values(ControlOpacity.ID, ControlOpacity.OPTIONS, "right" to 25L, "bottom" to 18L, "separate-caption" to true, "caption" to 22L),
     )
 
@@ -59,7 +52,7 @@ class ControlOpacityRobolectricTest : HookHarness() {
     private fun page(offset: Int): FrameLayout {
         val root = VideoViewHolderRootView(host)
         root.addView(FeedRightScaleView(host))
-        root.addView(AwemeIntroInfoLayout(host))
+        root.addView(AwemeIntroInfoLayout(host) {})
         pager.addView(root, FrameLayout.LayoutParams(300, 600).apply { topMargin = offset })
         return root
     }
@@ -74,7 +67,46 @@ class ControlOpacityRobolectricTest : HookHarness() {
         pager.viewTreeObserver.dispatchOnPreDraw()
     }
 
-    @Test fun adjacentPagesAreCappedBeforeSelectionAndStayCappedOffscreen() {
+    private fun select(root: View, during: () -> Unit = {}) {
+        backend.call(method(VideoViewHolder::class.java, "onPageSelected"), VideoViewHolder(root, during))
+        assertTrue(failures.toString(), failures.isEmpty())
+    }
+
+    private inline fun <reified T : View> createView(): T {
+        lateinit var view: T
+        val created: (T) -> Unit = { view = it }
+        backend.call(T::class.java.declaredConstructors.single(), null, host, created)
+        return view
+    }
+
+    @Test fun aLateFirstPageGetsItsInitialValuesEvenIfSelectionNeverFires() {
+        enable(feature)
+        lifecycle("callActivityOnResume")
+        main.idle()
+        val root = VideoViewHolderRootView(host)
+        root.addView(FeedRightScaleView(host))
+        root.addView(createView<AwemeIntroInfoLayout>())
+        pager.addView(root)
+        draw()
+        assertEquals(0.25f, root.getChildAt(0).alpha)
+        assertEquals(0.18f, root.getChildAt(1).alpha)
+        disable(feature)
+        assertEquals(1f, root.getChildAt(0).alpha)
+    }
+
+    @Test fun aBottomBarCreatedAfterResumeIsCappedOnItsFirstAttachment() {
+        enable(feature)
+        lifecycle("callActivityOnResume")
+        main.idle()
+        val bar = createView<MainBottomTabContainer>()
+        pager.addView(bar)
+        draw()
+        assertEquals(0.18f, bar.alpha)
+        disable(feature)
+        assertEquals(1f, bar.alpha)
+    }
+
+    @Test fun selectionCapsTheIncomingHolderSynchronouslyAndLeavesThePreviousPageAlone() {
         val current = page(0)
         val next = page(600)
         val other = SeekBar(host)
@@ -82,64 +114,132 @@ class ControlOpacityRobolectricTest : HookHarness() {
         enable(feature)
         lifecycle("callActivityOnResume")
         draw()
-        scheduler.advance(2_000)
+        select(current)
         assertTrue(current.getChildAt(0).getGlobalVisibleRect(Rect()))
         assertFalse(next.getChildAt(0).getGlobalVisibleRect(Rect()))
+        assertEquals(0.25f, current.getChildAt(0).alpha)
+        assertEquals(1f, next.getChildAt(0).alpha)
+        select(next) { next.getChildAt(0).alpha = 0.8f }
         assertEquals(0.25f, next.getChildAt(0).alpha)
         assertEquals(0.18f, next.getChildAt(1).alpha)
         assertEquals(1f, other.alpha)
 
         pager.scrollTo(0, 600)
-        backend.call(method(Player::class.java, "change", Aweme::class.java, String::class.java), Player(), Aweme("new"), "")
-        scheduler.advance(2_000)
+        draw()
         assertEquals(0.25f, current.getChildAt(0).alpha)
         assertEquals(0.18f, current.getChildAt(1).alpha)
         disable(feature)
         assertEquals(1f, current.getChildAt(0).alpha)
+        assertEquals(0.8f, next.getChildAt(0).alpha)
         assertEquals(1f, next.getChildAt(1).alpha)
     }
 
-    @Test fun lateAndRecycledPagesAreCappedByTheirFirstDrawWithoutAnotherVideoEvent() {
-        page(0)
+    @Test fun drawsAndTimeDoNotReapplyUntilTheHolderIsSelectedAgain() {
+        val current = page(0)
+        val rail = current.getChildAt(0)
         enable(feature)
         lifecycle("callActivityOnResume")
         draw()
-        scheduler.advance(2_000)
-        val next = page(600)
-        val rail = next.getChildAt(0)
-        draw()
+        main.idle()
+        select(current)
         assertEquals(0.25f, rail.alpha)
-        pager.removeView(next)
-        assertEquals(1f, rail.alpha)
         rail.alpha = 0.75f
-        pager.addView(next)
-        draw()
-        assertEquals(0.25f, rail.alpha)
-        lifecycle("callActivityOnPause")
-        draw()
+        repeat(20) { pager.viewTreeObserver.dispatchOnPreDraw() }
+        main.idleFor(2, TimeUnit.SECONDS)
         assertEquals(0.75f, rail.alpha)
+        select(current)
+        assertEquals(0.25f, rail.alpha)
+        disable(feature)
+        assertEquals(0.75f, rail.alpha)
+        select(current)
+        assertEquals(0.75f, rail.alpha)
+    }
+
+    @Test fun failedSelectionDoesNotApplyOpacity() {
+        val page = page(0)
+        enable(feature)
+        assertThrows(IllegalStateException::class.java) { select(page) { error("selection failed") } }
+        assertEquals(1f, page.getChildAt(0).alpha)
         disable(feature)
     }
 
-    @Test fun aReusedCaptionCanBecomeIdentifiableWithoutChangingTheViewHierarchy() {
-        val intro = page(600).getChildAt(1) as FrameLayout
-        val author = View(host)
-        val frame = FeedDescFrameLayout(host)
+    @Test fun aPreviouslySelectedHolderKeepsItsCapsInTheRecyclePoolUntilDisabled() {
+        val root = page(0)
+        val rail = root.getChildAt(0)
+        rail.alpha = 0.85f
+        enable(feature)
+        select(root)
+        pager.removeView(root)
+        pager.addView(root)
+        assertEquals(0.25f, rail.alpha)
+        pager.removeView(root)
+        disable(feature)
+        assertEquals(0.85f, rail.alpha)
+    }
+
+    @Test fun resumingRecoversTheVisiblePageAndSharedControlsWithoutSelectingTheNextPage() {
+        val current = page(0)
+        val next = page(600)
+        val seek = SeekBar(host)
+        pager.addView(seek, FrameLayout.LayoutParams(100, 60))
+        enable(feature)
+        draw()
+        lifecycle("callActivityOnResume")
+        main.idle()
+        assertEquals(0.18f, seek.alpha)
+        assertEquals(0.25f, current.getChildAt(0).alpha)
+        assertEquals(1f, next.getChildAt(0).alpha)
+        seek.alpha = 1f
+        select(next)
+        assertEquals(0.18f, seek.alpha)
+        lifecycle("callActivityOnPause")
+        assertEquals(1f, seek.alpha)
+        assertEquals(1f, next.getChildAt(0).alpha)
+        disable(feature)
+    }
+
+    private fun captionBody(): TextView {
         // Stand in for the host's desc resource, which the module APK does not declare.
         @Suppress("DEPRECATION")
         val ids = object : Resources(host.assets, host.resources.displayMetrics, host.resources.configuration) {
             override fun getResourceEntryName(id: Int) = if (id == android.R.id.text1) "desc" else super.getResourceEntryName(id)
         }
-        val body = object : TextView(host) {
+        return object : TextView(host) {
             override fun getResources(): Resources = ids
         }.apply { id = android.R.id.text1 }
+    }
+
+    @Test fun aCaptionInflatedAfterSelectionSplitsTheAlreadyCappedIntro() {
+        val current = page(0)
+        val intro = current.getChildAt(1) as FrameLayout
+        val author = View(host)
+        intro.addView(author)
+        enable(feature)
+        select(current)
+        assertEquals(0.18f, intro.alpha)
+        val frame = createView<FeedDescFrameLayout>()
+        frame.addView(captionBody().apply { text = "late" })
+        intro.addView(frame)
+        draw()
+        assertEquals(1f, intro.alpha)
+        assertEquals(0.18f, author.alpha)
+        assertEquals(0.22f, frame.alpha)
+        disable(feature)
+    }
+
+    @Test fun aReusedCaptionCanBecomeIdentifiableWithoutChangingTheViewHierarchy() {
+        val current = page(0)
+        val intro = current.getChildAt(1) as FrameLayout
+        val author = View(host)
+        val frame = FeedDescFrameLayout(host) {}
+        val body = captionBody()
         frame.addView(body)
         intro.addView(author)
         intro.addView(frame)
         enable(feature)
         lifecycle("callActivityOnResume")
         draw()
-        scheduler.advance(2_000)
+        select(current)
         assertEquals(0.18f, intro.alpha)
         body.text = "caption"
         draw()
@@ -151,25 +251,30 @@ class ControlOpacityRobolectricTest : HookHarness() {
         assertEquals(0.18f, intro.alpha)
         assertEquals(1f, frame.alpha)
         disable(feature)
+        body.text = "after disable"
+        assertEquals(1f, author.alpha)
+        assertEquals(1f, frame.alpha)
     }
 
-    @Test fun aRebindCannotShowAnUncappedFrameOrOverrideCleanMode() {
-        val rail = page(0).getChildAt(0)
+    @Test fun reselectingARecycledPageRespectsCleanModeAndHostFades() {
+        val current = page(0)
+        val rail = current.getChildAt(0)
         enable(feature)
         lifecycle("callActivityOnResume")
         draw()
-        scheduler.advance(2_000)
+        select(current)
         assertEquals(0.25f, rail.alpha)
-        rail.alpha = 1f
-        pager.viewTreeObserver.dispatchOnPreDraw()
+        pager.removeView(current)
+        pager.addView(current)
+        select(current) { rail.alpha = 1f }
         assertEquals(0.25f, rail.alpha)
         alphas.hide(rail, true)
-        pager.viewTreeObserver.dispatchOnPreDraw()
+        select(current)
         assertEquals(0f, rail.alpha)
         alphas.hide(rail, false)
         assertEquals(0.25f, rail.alpha)
         rail.alpha = 0.12f
-        pager.viewTreeObserver.dispatchOnPreDraw()
+        select(current)
         assertEquals(0.12f, rail.alpha)
         disable(feature)
         rail.alpha = 1f

@@ -279,36 +279,25 @@ class CleanModeTest : HookHarness() {
     @Test fun `only the caption and right controls allow zero`() {
         val ranges = ControlOpacity.OPTIONS.filterIsInstance<io.github.nuke.oss.app.shared.settings.NumberOption>().associate { it.key to it.min }
         assertEquals(mapOf("bottom" to 1L, "top" to 1L, "right" to 0L, "caption" to 0L), ranges)
-        opacity.root = root(node("FeedRightScaleView", Kind.LINEAR))
-        enable(opacity(right = 0))
-        backend.call(method(Changer::class.java, "change", com.ss.android.ugc.aweme.feed.model.Aweme::class.java, String::class.java), Changer(), com.ss.android.ugc.aweme.feed.model.Aweme("a"), "")
-        scheduler.advance(0)
-        assertEquals(0f, opacity.applied.single().second)
+        val rail = node("FeedRightScaleView", Kind.LINEAR)
+        val levels = OpacityLevels(values(ControlOpacity.ID, ControlOpacity.OPTIONS, "right" to 0L))
+        assertEquals(0f, levels.limits(root(rail))[rail.handle])
     }
-
-    private val opacity = RecordingOpacityScreen()
-
-    private fun opacity(bottom: Long = 100, top: Long = 100, right: Long = 100) = ControlOpacity(
-        FeedEvents(resolver(FeedQueries.AWEME_CHANGED to listOf(method(Changer::class.java, "change", com.ss.android.ugc.aweme.feed.model.Aweme::class.java, String::class.java)),
-            FeedQueries.PAGER_SELECT to listOf(method(PagerStub::class.java, "select", Int::class.javaPrimitiveType!!, Boolean::class.javaPrimitiveType!!, Boolean::class.javaPrimitiveType!!, Int::class.javaPrimitiveType!!))), loader),
-        opacity, scheduler, values(ControlOpacity.ID, ControlOpacity.OPTIONS, "bottom" to bottom, "top" to top, "right" to right),
-    )
 
     class Changer { fun change(aweme: com.ss.android.ugc.aweme.feed.model.Aweme?, from: String?) {} }
     class PagerStub { fun select(a: Int, b: Boolean, c: Boolean, d: Int) {} }
 
-    @Test fun `the chosen opacities are applied after each video change and again later`() {
-        opacity.root = root(node("MainTitleBar", Kind.FRAME), node("FeedRightScaleView", Kind.LINEAR), node("S", Kind.SEEK_BAR))
-        enable(opacity(bottom = 40, right = 70))
-        backend.call(method(Changer::class.java, "change", com.ss.android.ugc.aweme.feed.model.Aweme::class.java, String::class.java), Changer(), com.ss.android.ugc.aweme.feed.model.Aweme("a"), "")
-        scheduler.advance(2000)
-        // Four sweeps, each applying the bottom and right regions only: the top one is left at 100.
-        assertEquals(8, opacity.applied.size)
-        assertEquals(listOf(0.4f, 0.7f), opacity.applied.take(2).map { it.second })
+    @Test fun `only the chosen regions receive limits`() {
+        val title = node("MainTitleBar", Kind.FRAME)
+        val rail = node("FeedRightScaleView", Kind.LINEAR)
+        val bar = node("S", Kind.SEEK_BAR)
+        val levels = OpacityLevels(values(ControlOpacity.ID, ControlOpacity.OPTIONS, "bottom" to 40L, "right" to 70L))
+        assertEquals(mapOf(bar.handle to 0.4f, rail.handle to 0.7f), levels.limits(root(title, rail, bar)))
     }
 
     @Test fun `all regions at 100 hook nothing`() {
-        enable(opacity())
+        val screen = OpacityScreen { _, _, _ -> error("No opacity changes requested") }
+        enable(ControlOpacity(screen, values(ControlOpacity.ID, ControlOpacity.OPTIONS)))
         assertEquals(0, backend.attachments.get())
     }
 

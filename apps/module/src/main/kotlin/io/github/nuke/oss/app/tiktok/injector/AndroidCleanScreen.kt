@@ -93,7 +93,7 @@ private fun idNameOf(view: View): String? =
     if (view.id == View.NO_ID) null else try { view.resources.getResourceEntryName(view.id) } catch (_: android.content.res.Resources.NotFoundException) { null }
 
 // Takes a snapshot of a View and everything below it, for the rules in CleanRules to run on.
-internal fun snapshotOf(view: View): CleanNode {
+internal fun snapshotOf(view: View, include: (View) -> Boolean = { true }): CleanNode {
     val kind = when (view) {
         is SeekBar -> CleanNode.Kind.SEEK_BAR
         is EditText -> CleanNode.Kind.EDIT_TEXT
@@ -107,6 +107,9 @@ internal fun snapshotOf(view: View): CleanNode {
         view.javaClass.simpleName, view.javaClass.name, (view as? TextView)?.text?.toString(),
         (view as? EditText)?.hint?.toString(), kind, view, idNameOf(view),
     )
-    if (view is ViewGroup) for (index in 0 until view.childCount) node.add(snapshotOf(view.getChildAt(index)))
+    if (view is ViewGroup) for (index in 0 until view.childCount) {
+        val child = view.getChildAt(index)
+        if (include(child)) node.add(snapshotOf(child, include))
+    }
     return node
 }

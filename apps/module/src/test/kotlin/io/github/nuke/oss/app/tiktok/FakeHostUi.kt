@@ -115,7 +115,7 @@ internal fun testServices(
     prompts = { prompts }, systemBars = ::RecordingBars, foreground = ::FakeForeground, exit = RecordingExit(), scheduler = scheduler, memory = MemoryFeatureMemory(),
     covers = { RecordingCovers() },
     cleanScreen = { RecordingCleanScreen() },
-    opacityScreen = { RecordingOpacityScreen() },
+    opacityScreen = { io.github.nuke.oss.app.tiktok.feature.screen.OpacityScreen { _, _, _ -> } },
     dislikeButton = { RecordingDislikeButton() },
     autoPlayButton = { RecordingAutoPlayButton() },
     messageLabels = { RecordingMessageLabels() },
@@ -166,14 +166,6 @@ internal class RecordingCleanScreen : io.github.nuke.oss.app.tiktok.sdk.screen.C
     override fun snapshot() = root
     override fun hide(plan: io.github.nuke.oss.app.tiktok.sdk.screen.CleanPlan, keepClickable: Boolean) { hidden += plan to keepClickable }
     override fun restore() { restores++ }
-}
-
-internal class RecordingOpacityScreen : io.github.nuke.oss.app.tiktok.feature.screen.OpacityScreen {
-    var root: io.github.nuke.oss.app.tiktok.sdk.screen.CleanNode? = null
-    val applied = ArrayList<Pair<List<Any>, Float>>()
-    override fun install(scope: FeatureScope, featureId: String, capTitle: Boolean, refresh: () -> Unit, preload: (() -> Unit)?) {}
-    override fun snapshot() = root
-    override fun bind(limits: Map<Any, Float>) { limits.forEach { (view, alpha) -> applied += listOf(view) to alpha } }
 }
 
 internal class RecordingDislikeButton : io.github.nuke.oss.app.tiktok.feature.feed.DislikeButton {

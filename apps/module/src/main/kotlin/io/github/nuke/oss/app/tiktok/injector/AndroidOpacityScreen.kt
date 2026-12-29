@@ -1,18 +1,24 @@
 package io.github.nuke.oss.app.tiktok.injector
 
 import android.graphics.Rect
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.View
 import android.view.ViewGroup
-import android.view.ViewTreeObserver
 import android.widget.TextView
 import io.github.nuke.oss.app.shared.activity.ResumedActivity
 import io.github.nuke.oss.app.shared.activity.onMainForCleanup
+import io.github.nuke.oss.app.tiktok.feature.feed.HideFeedComponents
+import io.github.nuke.oss.app.tiktok.feature.feed.VideoBottomInfo
+import io.github.nuke.oss.app.tiktok.feature.playback.ProgressTime
+import io.github.nuke.oss.app.tiktok.feature.screen.OpacityLevels
 import io.github.nuke.oss.app.tiktok.feature.screen.OpacityScreen
-import io.github.nuke.oss.app.tiktok.sdk.screen.CleanNode
+import io.github.nuke.oss.hook.api.CallOutcome
 import io.github.nuke.oss.hook.api.HookCapability
 import io.github.nuke.oss.hook.api.HookSpec
 import io.github.nuke.oss.runtime.FeatureScope
 import java.lang.ref.WeakReference
+import java.lang.reflect.Modifier
 import java.util.WeakHashMap
 
 // The host request, the opacity cap and clean mode have distinct lifetimes. Neither a capped value
@@ -20,6 +26,7 @@ import java.util.WeakHashMap
 internal class AlphaState(private var requested: Float) {
     var limit = 1f
     var hidden = false
+    var page: WeakReference<View>? = null
     private var applied = requested
 
     fun request(value: Float): Float {
@@ -56,18 +63,15 @@ internal class FeedAlphas : View.OnAttachStateChangeListener {
     fun request(view: View, value: Float): Float? =
         if (view === writing) null else states[view]?.request(value)
 
-    fun bind(limits: Map<View, Float>) {
-        for (view in states.keys.toList()) {
-            if (view !in limits && states[view]?.limit != 1f) update(view) { limit = 1f }
+    fun limit(view: View, cap: Float, page: WeakReference<View>? = null) {
+        if (cap < 1f || states.containsKey(view)) update(view) {
+            limit = cap
+            this.page = page
         }
-        for ((view, cap) in limits) update(view) { limit = cap }
     }
 
-    // A missing binding means this holder was detached, possibly reattached in the same frame.
-    fun reapply(view: View): Boolean {
-        val state = states[view] ?: return false
-        if (view.alpha > state.limit || state.hidden && view.alpha != 0f) apply(view, state)
-        return true
+    fun clearLimits() {
+        for (view in states.keys.toList()) limit(view, 1f)
     }
 
     fun hide(view: View, hidden: Boolean) {
@@ -95,34 +99,209 @@ internal class FeedAlphas : View.OnAttachStateChangeListener {
         }
     }
 
-    override fun onViewAttachedToWindow(view: View) = Unit
-    override fun onViewDetachedFromWindow(view: View) = update(view) { hidden = false; limit = 1f }
+    override fun onViewAttachedToWindow(view: View) {
+        val page = states[view]?.page ?: return
+        if (!view.belongsTo(page.get())) limit(view, 1f)
+    }
+
+    // A recycled page keeps its controls. Clean mode, unlike the user's cap, ends on detach.
+    override fun onViewDetachedFromWindow(view: View) = update(view) {
+        hidden = false
+        if (page?.get() == null) limit = 1f
+    }
+}
+
+private fun View.belongsTo(root: View?): Boolean {
+    var current: View? = this
+    while (current != null) {
+        if (current === root) return true
+        current = current.parent as? View
+    }
+    return false
 }
 
 internal class AndroidOpacityScreen(private val loader: ClassLoader, private val alphas: FeedAlphas) : OpacityScreen {
     private val activities = ResumedActivity()
-    private var pages: FeedPages? = null
+    private val pages = WeakHashMap<View, Page>()
+    private val shared = WeakHashMap<View, Float>()
 
-    private fun release() {
-        pages?.close()
-        pages = null
-        alphas.bind(emptyMap())
-    }
+    override fun install(scope: FeatureScope, featureId: String, levels: OpacityLevels) {
+        if (levels.hasPageLimits) installSelection(scope, levels)
+        if (levels.top < 1f) installTitle(scope)
+        installInitialControls(scope, levels)
 
-    override fun install(scope: FeatureScope, featureId: String, capTitle: Boolean, refresh: () -> Unit, preload: (() -> Unit)?) {
-        activities.install(scope, featureId, resumedActivity = { activity ->
-            pages?.close()
-            pages = preload?.let { FeedPages(activity.window.decorView, alphas, it) }
-            refresh()
-        }, pausedActivity = { release() })
+        // A settings change or a return from the background may not select another holder.
+        fun refresh() {
+            val decor = activities.get()?.window?.decorView ?: return
+            decor.post {
+                if (scope.isClosed || activities.get()?.window?.decorView !== decor) return@post
+                val bounds = Rect()
+                val window = snapshotOf(decor) { view ->
+                    if (view.javaClass.simpleName != "VideoViewHolderRootView") return@snapshotOf true
+                    if (levels.hasPageLimits && view.getGlobalVisibleRect(bounds)) select(view, levels)
+                    false
+                }
+                for ((target, cap) in levels.limits(window)) {
+                    if (target is View && target.getGlobalVisibleRect(bounds)) {
+                        shared[target] = cap
+                        alphas.limit(target, cap)
+                    }
+                }
+            }
+        }
+        activities.install(scope, featureId, resumedActivity = { refresh() }, pausedActivity = { release() })
         scope.onActivated {
-            alphas.onControlsRestored = refresh
+            val restore = ::refresh
+            alphas.onControlsRestored = restore
             scope.own(AutoCloseable {
-                if (alphas.onControlsRestored === refresh) alphas.onControlsRestored = null
+                if (alphas.onControlsRestored === restore) alphas.onControlsRestored = null
                 onMainForCleanup(::release)
             })
         }
-        if (!capTitle) return
+    }
+
+    private fun installSelection(scope: FeatureScope, levels: OpacityLevels) {
+        val holder = loader.loadClass("com.ss.android.ugc.aweme.feed.adapter.VideoViewHolder")
+        val selected = holder.getDeclaredMethod("onPageSelected")
+        check(selected.returnType == Void.TYPE && !Modifier.isStatic(selected.modifiers)) {
+            "Unexpected VideoViewHolder.onPageSelected"
+        }
+        // On 40.7 the rail and intro are lazy references. The final item View identifies
+        // the selected page even while it is still clipped by the pager.
+        val item = holder.declaredFields.singleOrNull {
+            it.type == View::class.java && Modifier.isFinal(it.modifiers) && !Modifier.isStatic(it.modifiers)
+        }?.apply { isAccessible = true } ?: error("Expected one final item View on VideoViewHolder")
+        scope.hooks.install(selected, HookSpec(
+            id = "OpacityPageSelected",
+            after = { call ->
+                if (scope.isClosed || call.outcome !is CallOutcome.Returned) return@HookSpec
+                val page = item.get(call.receiver) as? ViewGroup ?: return@HookSpec
+                select(page, levels)
+                for ((view, cap) in shared) if (view.isAttachedToWindow) alphas.limit(view, cap)
+            },
+        ))
+    }
+
+    // The first holder may never receive a selection, and its content can arrive in
+    // stages. Observe each new control's first layout only, including late captions.
+    private fun installInitialControls(scope: FeatureScope, levels: OpacityLevels) {
+        val pending = WeakHashMap<View, Unit>()
+        val firstLayout = object : View.OnLayoutChangeListener {
+            override fun onLayoutChange(v: View, l: Int, t: Int, r: Int, b: Int, ol: Int, ot: Int, or: Int, ob: Int) {
+                ready(v)
+            }
+
+            fun ready(view: View) {
+                if (pending.remove(view) != null) view.removeOnLayoutChangeListener(this)
+                if (scope.isClosed) return
+                var root: View = view
+                while (root.javaClass.simpleName != "VideoViewHolderRootView") root = root.parent as? View ?: return
+                pages.getOrPut(root) { Page(root, levels) }.ready(view)
+            }
+        }
+        scope.own(AutoCloseable {
+            onMainForCleanup {
+                for (view in pending.keys) view.removeOnLayoutChangeListener(firstLayout)
+                pending.clear()
+            }
+        })
+        val pageControls = buildList {
+            if (levels.right < 1f) add(HideFeedComponents.RIGHT_BAR)
+            if (levels.bottom < 1f || levels.caption < 1f) add(VideoBottomInfo.INTRO_LAYOUT)
+            if (levels.caption != levels.bottom) add("com.ss.android.ugc.aweme.feed.desc.ui.FeedDescFrameLayout")
+        }
+        for (name in pageControls) observeCreation(scope, name) { view ->
+            if (view.isLaidOut) firstLayout.ready(view)
+            else if (pending.put(view, Unit) == null) view.addOnLayoutChangeListener(firstLayout)
+        }
+        if (levels.bottom < 1f) {
+            val bottom = "com.ss.android.ugc.aweme.homepage.tab.bottom.ui.tabbar.container.MainBottomTabContainer"
+            for (name in listOf(bottom) + ProgressTime.SEEK_BARS) observeCreation(scope, name) { view ->
+                shared[view] = levels.bottom
+                alphas.limit(view, levels.bottom)
+            }
+        }
+    }
+
+    private fun observeCreation(scope: FeatureScope, name: String, created: (View) -> Unit) {
+        val type = try { loader.loadClass(name) } catch (_: ClassNotFoundException) { return }
+        type.declaredConstructors.filterNot { it.isSynthetic }.forEachIndexed { index, constructor ->
+            scope.hooks.install(constructor, HookSpec(
+                id = "Opacity${type.simpleName}$index",
+                requiredCapabilities = setOf(HookCapability.CONSTRUCTOR_OBSERVE_AFTER),
+                after = { call ->
+                    val view = call.receiver as? View ?: return@HookSpec
+                    if (call.outcome is CallOutcome.Returned) onMainForCleanup { if (!scope.isClosed) created(view) }
+                },
+            ))
+        }
+    }
+
+    private fun select(root: View, levels: OpacityLevels) {
+        pages.getOrPut(root) { Page(root, levels) }.applyLimits()
+    }
+
+    private fun release() {
+        for (page in pages.values) page.close()
+        pages.clear()
+        shared.clear()
+        alphas.clearLimits()
+    }
+
+    // Discover the controls once per holder. Reselection writes directly to the same
+    // views until the host replaces them or changes which branch owns the caption.
+    private inner class Page(root: View, private val levels: OpacityLevels) : TextWatcher {
+        private val item = WeakReference(root)
+        private val controls = WeakHashMap<View, Float>()
+        private val bodies = WeakHashMap<TextView, Boolean>()
+
+        fun ready(view: View) {
+            if (controls.keys.none { it.belongsTo(view) } && bodies.keys.none { it.belongsTo(view) }) rebuild()
+        }
+
+        fun applyLimits() {
+            val root = item.get() ?: return
+            if (controls.isEmpty() || controls.keys.any { !it.belongsTo(root) }) rebuild()
+            else for ((view, cap) in controls) alphas.limit(view, cap, item)
+        }
+
+        private fun rebuild() {
+            val root = item.get() ?: return
+            val tree = snapshotOf(root)
+            val limits = levels.limits(tree)
+            for (view in controls.keys) if (view !in limits && view.belongsTo(root)) alphas.limit(view, 1f)
+            controls.clear()
+            for ((target, cap) in limits) if (target is View) {
+                controls[target] = cap
+                alphas.limit(target, cap, item)
+            }
+            if (levels.caption == levels.bottom) return
+            for (body in bodies.keys.toList()) if (!body.belongsTo(root)) {
+                body.removeTextChangedListener(this)
+                bodies.remove(body)
+            }
+            for (node in tree.descendants()) {
+                val body = node.handle
+                if (node.idName != "desc" || body !is TextView) continue
+                if (body !in bodies) body.addTextChangedListener(this)
+                bodies[body] = body.text.isNullOrBlank()
+            }
+        }
+
+        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+        override fun afterTextChanged(s: Editable?) {
+            if (bodies.any { (body, empty) -> body.text.isNullOrBlank() != empty }) rebuild()
+        }
+
+        fun close() {
+            for (body in bodies.keys) body.removeTextChangedListener(this)
+            bodies.clear()
+            controls.clear()
+        }
+    }
+
+    private fun installTitle(scope: FeatureScope) {
         val title = loader.loadClass("com.ss.android.ugc.aweme.homepage.tab.top.ui.titlebar.MainTitleBarContainer")
         val setter = title.getDeclaredMethod("setAlpha", Float::class.javaPrimitiveType)
         scope.hooks.install(setter, HookSpec(
@@ -134,99 +313,5 @@ internal class AndroidOpacityScreen(private val loader: ClassLoader, private val
                 alphas.request(view, value)?.let { if (it != value) call.setArgument(0, it) }
             },
         ))
-    }
-
-    override fun snapshot(): CleanNode? {
-        val root = activities.get()?.window?.decorView?.let(::snapshotOf) ?: return null
-        pages?.remember(root)
-        return root
-    }
-
-    override fun bind(limits: Map<Any, Float>) {
-        val bounds = Rect()
-        alphas.bind(buildMap {
-            for ((view, limit) in limits) {
-                if (view !is View || !view.isAttachedToWindow) continue
-                // Adjacent pages are clipped by the pager even though their controls are ready.
-                if (pages?.track(view) == true || view.getGlobalVisibleRect(bounds)) put(view, limit)
-            }
-        })
-    }
-}
-
-// Remember only feed containers and capped controls from the last plan. Ordinary draws
-// never need to traverse the window, including when another Activity is in front.
-private class FeedPages(root: View, private val alphas: FeedAlphas, private val preload: () -> Unit) :
-    ViewTreeObserver.OnPreDrawListener {
-    private val decor = WeakReference(root)
-    private val containers = WeakHashMap<ViewGroup, Int>()
-    private val captions = WeakHashMap<TextView, Boolean>()
-    private val controls = WeakHashMap<View, Unit>()
-    private var firstDraw = true
-
-    init {
-        root.viewTreeObserver.addOnPreDrawListener(this)
-    }
-
-    fun remember(root: CleanNode) {
-        controls.clear()
-        containers.clear()
-        captions.clear()
-        fun watch(view: Any?) {
-            if (view is ViewGroup && view.isAttachedToWindow) containers[view] = view.childCount
-        }
-        fun visit(node: CleanNode, inPage: Boolean, inCaption: Boolean) {
-            val page = inPage || node.simpleName == "VideoViewHolderRootView"
-            val caption = inCaption || node.simpleName == "FeedDescFrameLayout"
-            when (node.simpleName) {
-                "RTViewPager" -> watch(node.handle)
-                "VideoViewHolderRootView", "AwemeIntroInfoLayout", "FeedDescFrameLayout", "FeedRightScaleView" -> if (page) {
-                    watch(node.parent?.handle)
-                    watch(node.handle)
-                }
-            }
-            // An empty placeholder uses the bottom opacity until the host supplies the caption.
-            val body = node.handle
-            if (page && caption && node.idName == "desc" && body is TextView && body.isAttachedToWindow) {
-                captions[body] = node.text.isNullOrBlank()
-            }
-            for (child in node.children) visit(child, page, caption)
-        }
-        visit(root, false, false)
-    }
-
-    fun track(view: View): Boolean {
-        var parent = view.parent
-        while (parent is View) {
-            if (parent.javaClass.simpleName == "VideoViewHolderRootView") {
-                controls[view] = Unit
-                return true
-            }
-            parent = parent.parent
-        }
-        return false
-    }
-
-    override fun onPreDraw(): Boolean {
-        if (firstDraw || needsPlan()) {
-            firstDraw = false
-            preload()
-        }
-        return true
-    }
-
-    private fun needsPlan(): Boolean {
-        for ((view, count) in containers) if (!view.isAttachedToWindow || view.childCount != count) return true
-        for ((body, blank) in captions) if (!body.isAttachedToWindow || body.text.isNullOrBlank() != blank) return true
-        for (view in controls.keys) if (!alphas.reapply(view)) return true
-        return false
-    }
-
-    fun close() {
-        decor.get()?.viewTreeObserver?.removeOnPreDrawListener(this)
-        containers.clear()
-        captions.clear()
-        controls.clear()
-        decor.clear()
     }
 }
