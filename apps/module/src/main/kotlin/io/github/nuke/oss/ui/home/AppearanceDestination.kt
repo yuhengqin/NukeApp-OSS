@@ -3,13 +3,8 @@ package io.github.nuke.oss.ui.home
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -18,14 +13,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.nuke.oss.R
@@ -39,7 +31,7 @@ import io.github.nuke.oss.designsystem.NukeNavRow
 import io.github.nuke.oss.designsystem.NukeSelectRow
 import io.github.nuke.oss.designsystem.NukeSettingGroup
 import io.github.nuke.oss.designsystem.NukeSettingRow
-import io.github.nuke.oss.designsystem.NukeSlider
+import io.github.nuke.oss.designsystem.NukeSliderRow
 import io.github.nuke.oss.designsystem.NukeSwitch
 import io.github.nuke.oss.designsystem.NukeTheme
 import kotlinx.coroutines.launch
@@ -128,13 +120,13 @@ internal fun AppearanceDestination(
                     )
                 }
                 if (config.hasBackground) {
-                    SliderRow(stringResource(R.string.home_background_blur), config.backgroundBlur, 0f..40f, "%.1f".format(config.backgroundBlur)) {
+                    NukeSliderRow(stringResource(R.string.home_background_blur), config.backgroundBlur, 0f..40f, "%.1f".format(config.backgroundBlur)) {
                         onChange(config.copy(backgroundBlur = it))
                     }
-                    SliderRow(stringResource(R.string.home_background_scrim), config.backgroundScrim, 0f..1f, "%.2f".format(config.backgroundScrim)) {
+                    NukeSliderRow(stringResource(R.string.home_background_scrim), config.backgroundScrim, 0f..1f, "%.2f".format(config.backgroundScrim)) {
                         onChange(config.copy(backgroundScrim = it))
                     }
-                    SliderRow(stringResource(R.string.home_card_opacity), config.cardOpacity, 0.2f..1f, "%.2f".format(config.cardOpacity)) {
+                    NukeSliderRow(stringResource(R.string.home_card_opacity), config.cardOpacity, 0.2f..1f, "%.2f".format(config.cardOpacity)) {
                         onChange(config.copy(cardOpacity = it))
                     }
                     NukeSettingRow(
@@ -178,18 +170,4 @@ internal fun AppearanceDestination(
             picking = false
         },
     )
-}
-
-@Composable
-private fun SliderRow(title: String, value: Float, range: ClosedFloatingPointRange<Float>, text: String, onChange: (Float) -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        BasicText(title, style = TextStyle(color = NukeTheme.colors.textPrimary, fontSize = 15.sp, lineHeight = 20.sp,
-            fontWeight = FontWeight.SemiBold))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            NukeSlider(value, onChange, Modifier.weight(1f), valueRange = range)
-            Spacer(Modifier.width(10.dp))
-            BasicText(text, Modifier.width(42.dp), style = TextStyle(color = NukeTheme.colors.textSecondary, fontSize = 12.sp,
-                fontWeight = FontWeight.Medium, textAlign = TextAlign.End))
-        }
-    }
 }

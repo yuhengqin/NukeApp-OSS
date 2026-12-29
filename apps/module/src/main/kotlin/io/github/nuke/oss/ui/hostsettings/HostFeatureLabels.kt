@@ -182,7 +182,12 @@ internal val featureLabels = mapOf(
 )
 
 // Labels for a feature's options, keyed "<feature id>/<option key>". A choice with no label shows its raw ID.
-internal class OptionLabel(val title: Int, val description: Int? = null, val choices: Map<String, Int> = emptyMap())
+internal class OptionLabel(
+    val title: Int,
+    val description: Int? = null,
+    val choices: Map<String, Int> = emptyMap(),
+    val isPercentage: Boolean = false,
+)
 
 internal val optionLabels = mapOf<String, OptionLabel>(
     "PromptKeywords/words" to OptionLabel(R.string.host_prompt_keywords, R.string.host_prompt_hint),
@@ -311,11 +316,11 @@ internal val optionLabels = mapOf<String, OptionLabel>(
     "CleanMode/keep-video-info" to OptionLabel(R.string.host_option_clean_keep_info),
     "CleanMode/hide-status-bar" to OptionLabel(R.string.host_option_clean_hide_status),
     "CleanMode/keep-clickable" to OptionLabel(R.string.host_option_clean_keep_click, R.string.host_option_clean_keep_click_description),
-    "ControlOpacity/bottom" to OptionLabel(R.string.host_option_opacity_bottom, R.string.host_option_opacity_bottom_description),
+    "ControlOpacity/bottom" to OptionLabel(R.string.host_option_opacity_bottom, R.string.host_option_opacity_bottom_description, isPercentage = true),
     "ControlOpacity/separate-caption" to OptionLabel(R.string.host_option_opacity_separate, R.string.host_option_opacity_separate_description),
-    "ControlOpacity/caption" to OptionLabel(R.string.host_option_opacity_caption, R.string.host_option_opacity_caption_description),
-    "ControlOpacity/top" to OptionLabel(R.string.host_option_opacity_top, R.string.host_option_opacity_top_description),
-    "ControlOpacity/right" to OptionLabel(R.string.host_option_opacity_right, R.string.host_option_opacity_right_description),
+    "ControlOpacity/caption" to OptionLabel(R.string.host_option_opacity_caption, R.string.host_option_opacity_caption_description, isPercentage = true),
+    "ControlOpacity/top" to OptionLabel(R.string.host_option_opacity_top, R.string.host_option_opacity_top_description, isPercentage = true),
+    "ControlOpacity/right" to OptionLabel(R.string.host_option_opacity_right, R.string.host_option_opacity_right_description, isPercentage = true),
     "HideVideoControls/hidden" to OptionLabel(R.string.host_option_video_controls_hidden, R.string.host_option_video_controls_hidden_description, mapOf("feedback" to R.string.host_choice_video_controls_feedback, "search" to R.string.host_choice_video_controls_search, "menu" to R.string.host_choice_video_controls_menu, "danmaku" to R.string.host_choice_video_controls_danmaku, "full-screen" to R.string.host_choice_video_controls_full_screen)),
     "HideVideoControls/quick-share" to OptionLabel(R.string.host_option_video_controls_quick_share),
     "HideVideoControls/follow-button" to OptionLabel(R.string.host_option_video_controls_follow, R.string.host_option_video_controls_follow_description),

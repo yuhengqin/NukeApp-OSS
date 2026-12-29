@@ -45,9 +45,11 @@ import io.github.nuke.oss.designsystem.NukeNavRow
 import io.github.nuke.oss.designsystem.NukeSelectRow
 import io.github.nuke.oss.designsystem.NukeSettingGroup
 import io.github.nuke.oss.designsystem.NukeSettingRow
+import io.github.nuke.oss.designsystem.NukeSliderRow
 import io.github.nuke.oss.designsystem.NukeSwitch
 import io.github.nuke.oss.designsystem.NukeTextField
 import io.github.nuke.oss.designsystem.NukeTheme
+import kotlin.math.roundToLong
 
 @Composable
 internal fun optionsHint(feature: HostFeature): String = when (feature.display()) {
@@ -113,6 +115,7 @@ internal fun FeatureOptionsDialog(
             onDismiss = onDismiss,
             saveEnabled = draft != initial,
             hint = optionsHint(feature),
+            fitContent = options.any { optionLabel(feature.id, it.key)?.isPercentage == true },
             onSave = {
                 if (onSave(draft.filter { (key, value) -> initial[key] != value })) onDismiss()
             },
@@ -152,7 +155,19 @@ private fun OptionRow(featureId: String, option: Option, value: Any, onChange: (
         }
         is MultiOption -> NukeNavRow(title = title, subtitle = subtitle, onClick = onOpen,
             statusText = stringResource(R.string.host_option_selected_count, value.asSet().size))
-        is NumberOption -> NukeNavRow(title = title, subtitle = subtitle, onClick = onOpen, statusText = value.toString())
+        is NumberOption -> if (label?.isPercentage == true) {
+            NukeSliderRow(
+                title = title,
+                subtitle = subtitle,
+                value = (value as Long).toFloat(),
+                valueText = stringResource(R.string.host_option_percent, value),
+                range = option.min.toFloat()..option.max.toFloat(),
+                steps = (option.max - option.min).toInt() - 1,
+                onChange = { onChange(it.roundToLong()) },
+            )
+        } else {
+            NukeNavRow(title = title, subtitle = subtitle, onClick = onOpen, statusText = value.toString())
+        }
         is TextOption -> NukeNavRow(title = title, subtitle = subtitle, onClick = onOpen,
             statusText = (value as String).ifEmpty { stringResource(R.string.host_option_not_set) })
         is LinesOption -> NukeNavRow(title = title, subtitle = subtitle, onClick = onOpen,
@@ -162,7 +177,7 @@ private fun OptionRow(featureId: String, option: Option, value: Any, onChange: (
     }
 }
 
-// The dialog frame every options dialog shares: title, a scrolling body under a height cap, Cancel and Save.
+// The shared dialog frame keeps the actions outside the scrolling body.
 @Composable
 internal fun OptionsDialog(
     title: String,
@@ -170,6 +185,7 @@ internal fun OptionsDialog(
     onSave: () -> Unit,
     saveEnabled: Boolean = true,
     hint: String? = null,
+    fitContent: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     NukeDialog(
@@ -183,8 +199,9 @@ internal fun OptionsDialog(
             NukeDialogAccentButton(stringResource(R.string.home_save), onSave, Modifier.weight(1f), enabled = saveEnabled)
         },
     ) {
+        val bodySize = if (fitContent) Modifier.weight(1f, fill = false) else Modifier.heightIn(max = 420.dp)
         Column(
-            Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+            Modifier.fillMaxWidth().then(bodySize).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             content()
